@@ -158,6 +158,16 @@ export default async function publicCallsRouter(fastify: FastifyInstance) {
     }
   });
 
+  // Customer declines the call from the pre-join screen
+  fastify.post<{ Params: { token: string } }>('/:token/reject', async (req, reply) => {
+    try {
+      const data = await callService.guestRejectCall(req.params.token);
+      return reply.send({ success: true, data });
+    } catch (err: any) {
+      return reply.status(err?.statusCode || 500).send({ success: false, error: err.message });
+    }
+  });
+
   // Customer submits experience rating after the call
   fastify.post<{ Params: { token: string }; Body: { rating?: number; comment?: string } }>(
     '/:token/feedback',

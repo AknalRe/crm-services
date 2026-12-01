@@ -259,7 +259,20 @@ function roundOne(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
-export function buildCallAnalytics(rows: CallAnalyticsInputRow[]) {
+export function isCallExcludedFromMetrics(params: {
+  convExclude?: boolean | null;
+  convIsGroup?: boolean | null;
+  convExternalThreadId?: string | null;
+  contactExclude?: boolean | null;
+}): boolean {
+  if (params.convExclude) return true;
+  if (params.convIsGroup) return true;
+  if (params.convExternalThreadId?.toLowerCase().endsWith('@g.us')) return true;
+  if (params.contactExclude) return true;
+  return false;
+}
+
+export function buildCallAnalytics(rows: CallAnalyticsInputRow[], excludedCount = 0) {
   const total = rows.length;
   const answeredRows = rows.filter((r) => Boolean(r.answeredAt));
   const missed = rows.filter((r) => r.status === 'MISSED').length;
@@ -324,6 +337,7 @@ export function buildCallAnalytics(rows: CallAnalyticsInputRow[]) {
 
   return {
     total,
+    excludedCount,
     answered: answeredRows.length,
     missed,
     rejected,
@@ -2264,13 +2278,20 @@ export class CallService {
         channel: conversations.channel,
         wahaSession: conversations.wahaSession,
         labels: conversations.labels,
+        excludeFromMetrics: conversations.excludeFromMetrics,
+        isGroup: conversations.isGroup,
+        externalThreadId: conversations.externalThreadId,
       })
       .from(conversations)
       .where(eq(conversations.id, row.conversationId))
       .limit(1);
 
     const [contactRow] = await db
-      .select({ namaLengkap: contacts.namaLengkap, namaPanggilan: contacts.namaPanggilan })
+      .select({
+        namaLengkap: contacts.namaLengkap,
+        namaPanggilan: contacts.namaPanggilan,
+        excludeFromMetrics: contacts.excludeFromMetrics,
+      })
       .from(contacts)
       .where(eq(contacts.id, row.contactId))
       .limit(1);
@@ -2307,6 +2328,12 @@ export class CallService {
       status: isExpired ? ('MISSED' as CallStatus) : (row.status as CallStatus),
       expired: Boolean(isExpired),
       answered: Boolean(row.answeredAt),
+      excludedFromMetrics: isCallExcludedFromMetrics({
+        convExclude: convRow?.excludeFromMetrics,
+        convIsGroup: convRow?.isGroup,
+        convExternalThreadId: convRow?.externalThreadId,
+        contactExclude: contactRow?.excludeFromMetrics,
+      }),
       feedbackSubmitted: row.feedbackRating !== null && row.feedbackRating !== undefined,
       iceServers: callConfig.iceServers,
     };
@@ -2369,6 +2396,7 @@ export class CallService {
     start?: Date | null;
     end?: Date | null;
     channel?: string | null;
+    session?: string | null;
   }) {
     const companyId = getActiveCompanyId(params.companyId);
     const rows = await db
@@ -2379,7 +2407,10 @@ export class CallService {
       .limit(5000);
 
     const channelFilter = params.channel ? params.channel.trim().toUpperCase() : null;
-    const filtered = rows.filter((r) => {
+    const sessionFilter =
+      params.session && params.session !== 'all' ? params.session.trim().toLowerCase() : null;
+
+    const timeAndChannelFiltered = rows.filter((r) => {
       if (channelFilter && (r.channel || '').toUpperCase() !== channelFilter) return false;
       const t = r.startedAt.getTime();
       if (params.start && t < params.start.getTime()) return false;
@@ -2387,24 +2418,85 @@ export class CallService {
       return true;
     });
 
-    const contactIds = Array.from(new Set(filtered.slice(0, 200).map((r) => r.contactId)));
-    const contactNameById = new Map<string, string>();
+    const convIds = Array.from(new Set(timeAndChannelFiltered.map((r) => r.conversationId)));
+    const convById = new Map<
+      string,
+      {
+        excludeFromMetrics: boolean;
+        isGroup: boolean;
+        externalThreadId: string | null;
+        wahaSession: string | null;
+      }
+    >();
+    if (convIds.length > 0) {
+      const convRows = await db
+        .select({
+          id: conversations.id,
+          excludeFromMetrics: conversations.excludeFromMetrics,
+          isGroup: conversations.isGroup,
+          externalThreadId: conversations.externalThreadId,
+          wahaSession: conversations.wahaSession,
+        })
+        .from(conversations)
+        .where(inArray(conversations.id, convIds));
+      for (const c of convRows) {
+        convById.set(c.id, {
+          excludeFromMetrics: Boolean(c.excludeFromMetrics),
+          isGroup: Boolean(c.isGroup),
+          externalThreadId: c.externalThreadId,
+          wahaSession: c.wahaSession,
+        });
+      }
+    }
+
+    const contactIds = Array.from(new Set(timeAndChannelFiltered.map((r) => r.contactId)));
+    const contactById = new Map<string, { name: string; excludeFromMetrics: boolean }>();
     if (contactIds.length > 0) {
       const contactRows = await db
         .select({
           id: contacts.id,
           namaLengkap: contacts.namaLengkap,
           namaPanggilan: contacts.namaPanggilan,
+          excludeFromMetrics: contacts.excludeFromMetrics,
         })
         .from(contacts)
         .where(inArray(contacts.id, contactIds));
       for (const c of contactRows) {
-        contactNameById.set(c.id, c.namaPanggilan || c.namaLengkap);
+        contactById.set(c.id, {
+          name: c.namaPanggilan || c.namaLengkap,
+          excludeFromMetrics: Boolean(c.excludeFromMetrics),
+        });
       }
     }
 
-    return buildCallAnalytics(
-      filtered.map((r) => ({
+    const sessionFiltered = sessionFilter
+      ? timeAndChannelFiltered.filter((r) => {
+          const sess = (r.wahaSession || convById.get(r.conversationId)?.wahaSession || '')
+            .trim()
+            .toLowerCase();
+          return sess === sessionFilter;
+        })
+      : timeAndChannelFiltered;
+
+    let excludedCount = 0;
+    const assessedRows: CallAnalyticsInputRow[] = [];
+
+    for (const r of sessionFiltered) {
+      const conv = convById.get(r.conversationId);
+      const contact = contactById.get(r.contactId);
+      if (
+        isCallExcludedFromMetrics({
+          convExclude: conv?.excludeFromMetrics,
+          convIsGroup: conv?.isGroup,
+          convExternalThreadId: conv?.externalThreadId,
+          contactExclude: contact?.excludeFromMetrics,
+        })
+      ) {
+        excludedCount += 1;
+        continue;
+      }
+
+      assessedRows.push({
         id: r.id,
         channel: r.channel,
         mediaType: r.mediaType,
@@ -2413,13 +2505,15 @@ export class CallService {
         answeredAt: r.answeredAt,
         durationSec: r.durationSec,
         agentName: r.assignedAgentName,
-        contactName: contactNameById.get(r.contactId) || 'Pelanggan',
+        contactName: contact?.name || 'Pelanggan',
         feedbackRating: r.feedbackRating,
         feedbackComment: r.feedbackComment,
         feedbackSubmittedAt: r.feedbackSubmittedAt,
         startedAt: r.startedAt,
-      }))
-    );
+      });
+    }
+
+    return buildCallAnalytics(assessedRows, excludedCount);
   }
 
   public async guestJoinCall(token: string) {
@@ -2498,6 +2592,25 @@ export class CallService {
       companyId: row.companyId,
       from: 'guest',
       reason: 'caller_hangup',
+    });
+    return { ok: true };
+  }
+
+  public async guestRejectCall(token: string) {
+    const clean = String(token || '').trim();
+    const [row] = await db
+      .select()
+      .from(callSessions)
+      .where(eq(callSessions.guestToken, clean))
+      .limit(1);
+    if (!row) return { ok: true };
+    if (row.status === 'ENDED' || row.status === 'REJECTED' || row.status === 'MISSED') {
+      return { ok: true };
+    }
+    await this.rejectCall({
+      callId: row.id,
+      companyId: row.companyId,
+      reason: 'caller_rejected',
     });
     return { ok: true };
   }

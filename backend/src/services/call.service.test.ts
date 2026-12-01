@@ -9,6 +9,7 @@ import {
   extractMetaPermissionReplies,
   extractMetaWebhookCallEvents,
   formatCallDuration,
+  isCallExcludedFromMetrics,
   pickBestPublicCallBaseUrl,
   renderCallTemplate,
   resetWahaInboundCooldownForTests,
@@ -295,8 +296,23 @@ test('buildCallAnalytics aggregates answer rate, durations, ratings per channel/
   assert.equal(sari?.avgRating, 4);
   assert.equal(analytics.recentFeedback[0].id, 'c2');
 
-  const empty = buildCallAnalytics([]);
+  const empty = buildCallAnalytics([], 2);
   assert.equal(empty.total, 0);
+  assert.equal(empty.excludedCount, 2);
   assert.equal(empty.avgRating, null);
   assert.equal(empty.answerRate, 0);
+
+  assert.equal(isCallExcludedFromMetrics({ convExclude: true }), true);
+  assert.equal(isCallExcludedFromMetrics({ contactExclude: true }), true);
+  assert.equal(isCallExcludedFromMetrics({ convIsGroup: true }), true);
+  assert.equal(isCallExcludedFromMetrics({ convExternalThreadId: '120363001@g.us' }), true);
+  assert.equal(
+    isCallExcludedFromMetrics({
+      convExclude: false,
+      contactExclude: false,
+      convIsGroup: false,
+      convExternalThreadId: '628123456@c.us',
+    }),
+    false
+  );
 });

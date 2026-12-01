@@ -48,6 +48,8 @@ export const PublicCallPage: React.FC = () => {
   const [isSwapped, setIsSwapped] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [joining, setJoining] = useState(false);
+  const [declining, setDeclining] = useState(false);
+  const [wasDeclined, setWasDeclined] = useState(false);
   const [wasConnected, setWasConnected] = useState(false);
   const [rating, setRating] = useState(0);
   const [hoverRating, setHoverRating] = useState(0);
@@ -220,6 +222,20 @@ export const PublicCallPage: React.FC = () => {
     }
   }, [cleanup, token]);
 
+  const handleDecline = useCallback(async () => {
+    if (!token || declining) return;
+    setDeclining(true);
+    try {
+      await api.rejectPublicCall(token);
+      setWasDeclined(true);
+      setPhase('ended');
+    } catch (err: any) {
+      setError(err?.response?.data?.error || 'Gagal menolak panggilan.');
+    } finally {
+      setDeclining(false);
+    }
+  }, [token, declining]);
+
   const handleSendFeedback = async () => {
     if (!token || rating < 1 || sendingFeedback) return;
     setSendingFeedback(true);
@@ -332,7 +348,10 @@ export const PublicCallPage: React.FC = () => {
   }
 
   if (phase === 'ended') {
-    const canRate = (wasConnected || Boolean(info?.answered)) && !info?.feedbackSubmitted;
+    const canRate =
+      (wasConnected || Boolean(info?.answered)) &&
+      !info?.feedbackSubmitted &&
+      !info?.excludedFromMetrics;
     const ratingLabels = ['', 'Sangat kurang', 'Kurang', 'Cukup', 'Baik', 'Sangat baik'];
     const shownRating = hoverRating || rating;
 
@@ -343,10 +362,14 @@ export const PublicCallPage: React.FC = () => {
             <div className="w-12 h-12 rounded-full bg-slate-800 text-slate-300 mx-auto flex items-center justify-center">
               <PhoneOff className="w-6 h-6" />
             </div>
-            <h1 className="text-base font-semibold">Panggilan Berakhir</h1>
+            <h1 className="text-base font-semibold">
+              {wasDeclined ? 'Panggilan Ditolak' : 'Panggilan Berakhir'}
+            </h1>
             <p className="text-sm text-slate-400">
-              Terima kasih telah menghubungi {info?.brandName || 'layanan kami'}.
-              {elapsedSec > 0 ? ` Durasi panggilan ${formatTimer(elapsedSec)}.` : ''}
+              {wasDeclined
+                ? `Anda telah menolak panggilan dari ${info?.brandName || 'layanan kami'}.`
+                : `Terima kasih telah menghubungi ${info?.brandName || 'layanan kami'}.`}
+              {!wasDeclined && elapsedSec > 0 ? ` Durasi panggilan ${formatTimer(elapsedSec)}.` : ''}
             </p>
           </div>
 
@@ -448,15 +471,27 @@ export const PublicCallPage: React.FC = () => {
             </div>
           )}
 
-          <button
-            type="button"
-            disabled={joining}
-            onClick={() => void handleJoin()}
-            className="w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
-          >
-            {isVideo ? <Video className="w-5 h-5" /> : <Phone className="w-5 h-5" />}
-            <span>{joining ? 'Menghubungkan...' : 'Gabung Panggilan'}</span>
-          </button>
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              disabled={joining || declining}
+              onClick={() => void handleJoin()}
+              className="w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+            >
+              {isVideo ? <Video className="w-5 h-5" /> : <Phone className="w-5 h-5" />}
+              <span>{joining ? 'Menghubungkan...' : 'Gabung Panggilan'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={joining || declining}
+              onClick={() => void handleDecline()}
+              className="w-full h-11 rounded-xl bg-slate-800 hover:bg-rose-600/20 border border-slate-700 hover:border-rose-500/50 text-rose-300 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+            >
+              <PhoneOff className="w-4 h-4" />
+              <span>{declining ? 'Menolak...' : 'Tolak Panggilan'}</span>
+            </button>
+          </div>
 
           <p className="text-xs text-center text-slate-400 leading-relaxed">
             Pastikan Anda mengizinkan akses {isVideo ? 'mikrofon dan kamera' : 'mikrofon'} saat diminta oleh browser.

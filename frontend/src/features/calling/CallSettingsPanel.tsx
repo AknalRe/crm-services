@@ -304,7 +304,7 @@ export const CallSettingsPanel: React.FC<CallSettingsPanelProps> = ({ canEdit })
             {form.iceServers.map((srv, idx) => (
               <div
                 key={idx}
-                className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center p-2.5 rounded-lg bg-slate-50 border border-gray-200"
+                className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-12 gap-2 items-center p-2.5 rounded-lg bg-slate-50 border border-gray-200"
               >
                 <input
                   type="text"
@@ -312,7 +312,7 @@ export const CallSettingsPanel: React.FC<CallSettingsPanelProps> = ({ canEdit })
                   value={Array.isArray(srv.urls) ? srv.urls.join(',') : srv.urls}
                   onChange={(e) => updateIceServer(idx, { urls: e.target.value })}
                   placeholder="stun:stun.l.google.com:19302 atau turn:turn.domain.com:3478"
-                  className="md:col-span-5 h-8 px-2.5 rounded border border-gray-300 bg-white text-xs font-mono focus:outline-none focus:border-indigo-500"
+                  className="sm:col-span-2 md:col-span-5 h-9 md:h-8 px-2.5 rounded border border-gray-300 bg-white text-xs font-mono focus:outline-none focus:border-indigo-500 min-w-0"
                 />
                 <input
                   type="text"
@@ -320,7 +320,7 @@ export const CallSettingsPanel: React.FC<CallSettingsPanelProps> = ({ canEdit })
                   value={srv.username || ''}
                   onChange={(e) => updateIceServer(idx, { username: e.target.value })}
                   placeholder="Username TURN (opsional)"
-                  className="md:col-span-3 h-8 px-2.5 rounded border border-gray-300 bg-white text-xs font-mono focus:outline-none focus:border-indigo-500"
+                  className="md:col-span-3 h-9 md:h-8 px-2.5 rounded border border-gray-300 bg-white text-xs font-mono focus:outline-none focus:border-indigo-500 min-w-0"
                 />
                 <input
                   type="password"
@@ -328,15 +328,15 @@ export const CallSettingsPanel: React.FC<CallSettingsPanelProps> = ({ canEdit })
                   value={srv.credential || ''}
                   onChange={(e) => updateIceServer(idx, { credential: e.target.value })}
                   placeholder="Credential TURN (opsional)"
-                  className="md:col-span-3 h-8 px-2.5 rounded border border-gray-300 bg-white text-xs font-mono focus:outline-none focus:border-indigo-500"
+                  className="md:col-span-3 h-9 md:h-8 px-2.5 rounded border border-gray-300 bg-white text-xs font-mono focus:outline-none focus:border-indigo-500 min-w-0"
                 />
-                <div className="md:col-span-1 flex justify-end">
+                <div className="sm:col-span-2 md:col-span-1 flex justify-end">
                   {canEdit && form.iceServers.length > 1 && (
                     <button
                       type="button"
                       onClick={() => removeIceServer(idx)}
                       title="Hapus server"
-                      className="h-8 w-8 rounded border border-gray-200 bg-white hover:bg-rose-50 hover:text-rose-600 text-gray-500 inline-flex items-center justify-center"
+                      className="h-9 w-9 md:h-8 md:w-8 rounded border border-gray-200 bg-white hover:bg-rose-50 hover:text-rose-600 text-gray-500 inline-flex items-center justify-center"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

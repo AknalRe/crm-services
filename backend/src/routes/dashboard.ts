@@ -194,7 +194,13 @@ export default async function dashboardRouter(fastify: FastifyInstance) {
 
   // Voice & video call analytics including customer experience ratings
   fastify.get<{
-    Querystring: { period?: string; startDate?: string; endDate?: string; channel?: string };
+    Querystring: {
+      period?: string;
+      startDate?: string;
+      endDate?: string;
+      channel?: string;
+      session?: string;
+    };
   }>('/calls', async (req, reply) => {
     try {
       const companyId = getRequestCompanyId(req);
@@ -202,11 +208,14 @@ export default async function dashboardRouter(fastify: FastifyInstance) {
       const range = getPeriodDateRange(period, req.query?.startDate, req.query?.endDate);
       const channel =
         req.query?.channel && req.query.channel !== 'all' ? req.query.channel : null;
+      const session =
+        req.query?.session && req.query.session !== 'all' ? req.query.session : null;
       const data = await callService.getCallAnalytics({
         companyId,
         start: range.start,
         end: range.end,
         channel,
+        session,
       });
       return reply.send({ success: true, data });
     } catch (error: any) {

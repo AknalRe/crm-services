@@ -177,6 +177,8 @@ export const CallProvider: React.FC<CallProviderProps> = ({
           setIsExpanded(false);
           if (call.status === 'MISSED') {
             toast.info(`Panggilan dengan ${call.contactName} tidak terjawab.`);
+          } else if (call.status === 'REJECTED') {
+            toast.info(`Panggilan ditolak oleh ${call.contactName}.`);
           } else if (call.status === 'ENDED') {
             toast.info(`Panggilan dengan ${call.contactName} selesai.`);
           }

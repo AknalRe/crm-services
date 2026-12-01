@@ -104,11 +104,11 @@ export const ConversationCallActions: React.FC<ConversationCallActionsProps> = (
   };
 
   const btnBase = compact
-    ? 'h-8 w-8 rounded-md border border-gray-200 bg-white hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 text-gray-600 inline-flex items-center justify-center shrink-0 transition-colors disabled:opacity-50'
+    ? 'h-9 w-9 rounded-md border border-gray-200 bg-white hover:bg-emerald-50 active:bg-emerald-100 hover:text-emerald-700 hover:border-emerald-200 text-gray-600 inline-flex items-center justify-center shrink-0 transition-colors disabled:opacity-50'
     : 'h-7 px-2 rounded-md border border-gray-200 bg-white hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 text-slate-700 text-[11px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors disabled:opacity-50';
 
   return (
-    <div className="relative inline-flex items-center gap-1 shrink-0">
+    <div className="relative inline-flex items-center gap-1.5 sm:gap-1 shrink-0">
       <button
         type="button"
         disabled={busy || inAnotherCall}
@@ -134,7 +134,7 @@ export const ConversationCallActions: React.FC<ConversationCallActionsProps> = (
           aria-label="Video Call"
           className={
             compact
-              ? 'h-8 w-8 rounded-md border border-gray-200 bg-white hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200 text-gray-600 inline-flex items-center justify-center shrink-0 transition-colors disabled:opacity-50'
+              ? 'h-9 w-9 rounded-md border border-gray-200 bg-white hover:bg-indigo-50 active:bg-indigo-100 hover:text-indigo-700 hover:border-indigo-200 text-gray-600 inline-flex items-center justify-center shrink-0 transition-colors disabled:opacity-50'
               : 'h-7 px-2 rounded-md border border-gray-200 bg-white hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200 text-slate-700 text-[11px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors disabled:opacity-50'
           }
         >

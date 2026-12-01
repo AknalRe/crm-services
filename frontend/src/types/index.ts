@@ -1559,6 +1559,7 @@ export interface PublicCallInfo {
   status: CallStatus;
   expired: boolean;
   answered?: boolean;
+  excludedFromMetrics?: boolean;
   feedbackSubmitted?: boolean;
   iceServers: CallIceServer[];
 }
@@ -1572,6 +1573,7 @@ export interface CallAnalyticsGroup {
 
 export interface CallAnalytics {
   total: number;
+  excludedCount?: number;
   answered: number;
   missed: number;
   rejected: number;

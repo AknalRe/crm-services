@@ -203,8 +203,8 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
       <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
 
       {isExpanded ? (
-        <div className="fixed inset-0 z-[95] bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5">
-          <div className="w-full max-w-4xl rounded-xl bg-white border border-gray-200 overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
+        <div className="fixed inset-0 z-[95] bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-0 sm:p-5">
+          <div className="w-full h-full sm:h-auto sm:max-w-4xl rounded-none sm:rounded-xl bg-white border-0 sm:border sm:border-gray-200 overflow-hidden shadow-2xl flex flex-col sm:max-h-[90vh]">
             {/* Clean Light CRM Header */}
             <div className="px-4 py-3 bg-white border-b border-gray-200 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
@@ -357,7 +357,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
             </div>
 
             {/* Clean Light CRM Control Bar */}
-            <div className="px-4 py-3 bg-white border-t border-gray-200 flex items-center justify-between gap-2 flex-wrap">
+            <div className="px-3 sm:px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:py-3 bg-white border-t border-gray-200 flex items-center justify-between gap-2 flex-wrap shrink-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
@@ -427,10 +427,10 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
           </div>
         </div>
       ) : (
-        /* Light, Draggable Floating Mini-Dock (positioned above chat composer) */
+        /* Light, Draggable Floating Mini-Dock (edge-safe on mobile, positioned above chat composer on desktop) */
         <div
           style={{ transform: `translate3d(${dockOffset.x}px, ${dockOffset.y}px, 0)` }}
-          className="fixed bottom-20 right-4 z-[85] w-[320px] max-w-[calc(100vw-2rem)] rounded-xl bg-white text-gray-900 border border-gray-200 shadow-xl overflow-hidden select-none"
+          className="fixed bottom-16 sm:bottom-20 left-3 right-3 sm:left-auto sm:right-4 z-[85] sm:w-[330px] rounded-xl bg-white text-gray-900 border border-gray-200 shadow-xl overflow-hidden select-none"
         >
           {/* Draggable Header */}
           <div

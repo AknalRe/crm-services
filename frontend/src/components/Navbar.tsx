@@ -40,7 +40,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             type="button"
             onClick={onMenuClick}
-            className="lg:hidden p-1.5 -ml-1 rounded-md text-gray-600 hover:bg-gray-100 hover:text-gray-900 shrink-0"
+            className="lg:hidden h-10 w-10 -ml-1.5 rounded-lg text-gray-600 hover:bg-gray-100 active:bg-gray-200 hover:text-gray-900 inline-flex items-center justify-center shrink-0 transition-colors"
             aria-label="Buka Menu"
           >
             <Menu className="w-5 h-5" />
@@ -99,16 +99,18 @@ export const Navbar: React.FC<NavbarProps> = ({
         )}
 
         {onOpenLanding && (
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={onOpenLanding}
-            title="Kembali ke Halaman Utama / Landing Page CRM"
-            aria-label="Halaman Utama CRM"
-          >
-            <Home className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden md:inline">Halaman Utama</span>
-          </Button>
+          <div className="hidden sm:block">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={onOpenLanding}
+              title="Kembali ke Halaman Utama / Landing Page CRM"
+              aria-label="Halaman Utama CRM"
+            >
+              <Home className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden md:inline">Halaman Utama</span>
+            </Button>
+          </div>
         )}
 
         <Button

@@ -7,6 +7,7 @@ import type { CallAnalytics } from '../../types';
 interface CallAnalyticsPanelProps {
   period: string;
   channel: string;
+  session?: string;
 }
 
 const CHANNEL_LABELS: Record<string, string> = {
@@ -40,7 +41,11 @@ function RatingStars({ value, size = 'w-3.5 h-3.5' }: { value: number; size?: st
   );
 }
 
-export const CallAnalyticsPanel: React.FC<CallAnalyticsPanelProps> = ({ period, channel }) => {
+export const CallAnalyticsPanel: React.FC<CallAnalyticsPanelProps> = ({
+  period,
+  channel,
+  session = 'all',
+}) => {
   const [data, setData] = useState<CallAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -50,6 +55,7 @@ export const CallAnalyticsPanel: React.FC<CallAnalyticsPanelProps> = ({ period, 
       const res = await api.getCallAnalytics({
         period: period !== 'all' ? period : undefined,
         channel: channel !== 'all' ? channel : undefined,
+        session: session !== 'all' ? session : undefined,
       });
       setData(res);
       setError(null);
@@ -58,7 +64,7 @@ export const CallAnalyticsPanel: React.FC<CallAnalyticsPanelProps> = ({ period, 
     } finally {
       setLoading(false);
     }
-  }, [period, channel]);
+  }, [period, channel, session]);
 
   useEffect(() => {
     setLoading(true);
@@ -85,6 +91,11 @@ export const CallAnalyticsPanel: React.FC<CallAnalyticsPanelProps> = ({ period, 
             Jumlah panggilan, durasi, dan penilaian pengalaman yang diberikan pelanggan setelah panggilan.
           </p>
         </div>
+        {data && (data.excludedCount || 0) > 0 && (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-gray-100 border border-gray-200 text-[11px] text-gray-600">
+            {data.excludedCount} panggilan Non-Penilaian dikecualikan
+          </span>
+        )}
       </div>
 
       {loading && !data ? (
@@ -231,7 +242,9 @@ export const CallAnalyticsPanel: React.FC<CallAnalyticsPanelProps> = ({ period, 
                         </span>
                       </div>
                     </div>
-                    {fb.comment && <p className="text-xs text-gray-600 leading-relaxed">{fb.comment}</p>}
+                    {fb.comment && (
+                      <p className="text-xs text-gray-600 leading-relaxed break-words">{fb.comment}</p>
+                    )}
                   </div>
                 ))}
               </div>

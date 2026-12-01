@@ -475,41 +475,43 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {/* Operator Filter Toolbar */}
       <div className="bg-white border border-gray-200 rounded-lg p-2.5 sm:p-3 flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Period selector */}
-          <div className="inline-flex items-center rounded-md border border-gray-200 bg-gray-50/80 p-0.5 text-xs">
-            {[
-              { id: 'all', label: 'Semua Waktu' },
-              { id: 'today', label: 'Hari Ini' },
-              { id: '7d', label: '7 Hari' },
-              { id: '30d', label: '30 Hari' },
-              { id: 'month', label: 'Bulan Ini' },
-            ].map((p) => {
-              const active = period === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => setPeriod(p.id)}
-                  className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
-                    active
-                      ? 'bg-white text-indigo-700 shadow-xs font-semibold'
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  {p.label}
-                </button>
-              );
-            })}
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          {/* Period selector (horizontally scrollable on narrow mobile screens) */}
+          <div className="w-full sm:w-auto overflow-x-auto pb-0.5 sm:pb-0">
+            <div className="inline-flex items-center rounded-md border border-gray-200 bg-gray-50/80 p-0.5 text-xs min-w-max">
+              {[
+                { id: 'all', label: 'Semua Waktu' },
+                { id: 'today', label: 'Hari Ini' },
+                { id: '7d', label: '7 Hari' },
+                { id: '30d', label: '30 Hari' },
+                { id: 'month', label: 'Bulan Ini' },
+              ].map((p) => {
+                const active = period === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setPeriod(p.id)}
+                    className={`h-8 sm:h-7 px-2.5 rounded text-xs font-medium whitespace-nowrap transition-colors ${
+                      active
+                        ? 'bg-white text-indigo-700 shadow-xs font-semibold'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Omnichannel Channel filter dropdown */}
-          <div className="inline-flex items-center gap-1 text-xs">
+          <div className="inline-flex items-center gap-1.5 text-xs flex-1 sm:flex-none min-w-[140px]">
             <Globe2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
             <select
               value={selectedChannel}
               onChange={(e) => setSelectedChannel(e.target.value)}
-              className="h-7 px-2 py-0.5 rounded-md border border-gray-200 bg-white text-xs font-medium text-gray-800 focus:outline-none focus:border-indigo-500"
+              className="h-9 sm:h-7 w-full sm:w-auto px-2 py-0.5 rounded-md border border-gray-200 bg-white text-xs font-medium text-gray-800 focus:outline-none focus:border-indigo-500"
             >
               <option value="all">Semua Channel</option>
               {channelOptionsList.map((ch) => (
@@ -522,12 +524,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
           {/* Session filter dropdown for WAHA sessions */}
           {availableSessions.length > 0 && (
-            <div className="inline-flex items-center gap-1 text-xs">
+            <div className="inline-flex items-center gap-1.5 text-xs flex-1 sm:flex-none min-w-[140px]">
               <Smartphone className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
               <select
                 value={selectedSession}
                 onChange={(e) => setSelectedSession(e.target.value)}
-                className="h-7 px-2 py-0.5 rounded-md border border-gray-200 bg-white text-xs font-medium text-gray-800 focus:outline-none focus:border-indigo-500"
+                className="h-9 sm:h-7 w-full sm:w-auto px-2 py-0.5 rounded-md border border-gray-200 bg-white text-xs font-medium text-gray-800 focus:outline-none focus:border-indigo-500"
               >
                 <option value="all">Semua Sesi / Akun WA</option>
                 {availableSessions.map((s) => (
@@ -1219,7 +1221,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       </div>
 
       {/* Voice & video call analytics with customer experience ratings */}
-      <CallAnalyticsPanel period={period} channel={selectedChannel} />
+      <CallAnalyticsPanel period={period} channel={selectedChannel} session={selectedSession} />
 
       {/* Chatwoot-style Conversation, SLA & CSAT Analytics */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 sm:gap-5">
