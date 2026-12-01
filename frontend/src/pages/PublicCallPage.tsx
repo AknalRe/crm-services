@@ -45,6 +45,7 @@ export const PublicCallPage: React.FC = () => {
   const [isMuted, setIsMuted] = useState(false);
   const [isVideoOn, setIsVideoOn] = useState(false);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
+  const [isSwapped, setIsSwapped] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [joining, setJoining] = useState(false);
   const [wasConnected, setWasConnected] = useState(false);
@@ -251,22 +252,32 @@ export const PublicCallPage: React.FC = () => {
 
   const toggleScreenShare = useCallback(async () => {
     if (!engineRef.current) return;
+    if (!canShareScreen) {
+      setActionNotice(
+        'Browser ponsel ini belum mengizinkan berbagi layar. Gunakan browser laptop/PC (Chrome atau Edge) untuk berbagi layar.'
+      );
+      return;
+    }
     try {
       const next = await engineRef.current.setScreenShare(!isScreenSharing);
       setIsScreenSharing(next);
     } catch (err: any) {
-      setActionNotice(
-        err?.message || 'Perangkat atau browser Anda belum mendukung berbagi layar.'
-      );
+      if (err?.name === 'NotAllowedError') {
+        setActionNotice('Berbagi layar dibatalkan.');
+      } else {
+        setActionNotice(
+          err?.message || 'Perangkat atau browser Anda belum mendukung berbagi layar.'
+        );
+      }
     }
-  }, [isScreenSharing]);
+  }, [canShareScreen, isScreenSharing]);
 
   const switchCamera = async () => {
     if (!engineRef.current) return;
     try {
       await engineRef.current.switchCamera();
-    } catch {
-      // Ignore if single camera device
+    } catch (err: any) {
+      setActionNotice(err?.message || 'Tidak dapat mengganti kamera pada perangkat ini.');
     }
   };
 
@@ -456,6 +467,8 @@ export const PublicCallPage: React.FC = () => {
   }
 
   const mirrorLocal = shouldMirrorLocalPreview(localStream, isScreenSharing);
+  const hasLocalVideo = Boolean((isVideoOn || isScreenSharing) && localStream);
+  const effectiveSwapped = isSwapped && hasLocalVideo;
 
   return (
     <div className="fixed inset-0 bg-slate-950 text-white flex flex-col font-sans overflow-hidden overscroll-none select-none">
@@ -499,16 +512,42 @@ export const PublicCallPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Zero-Scroll Main Stage (video always mounted so renegotiated tracks render immediately) */}
+      {/* Zero-Scroll Main Stage (tap small PiP preview to swap main/PiP positions) */}
       <div className="relative flex-1 min-h-0 bg-slate-950 flex items-center justify-center overflow-hidden">
-        <video
-          ref={remoteVideoRef}
-          autoPlay
-          playsInline
-          className={`w-full h-full object-contain ${hasRemoteVideo ? 'block' : 'hidden'}`}
-        />
+        {/* Remote Video: Main stage by default, or tappable corner PiP when swapped */}
+        <div
+          onClick={effectiveSwapped ? () => setIsSwapped(false) : undefined}
+          className={
+            effectiveSwapped
+              ? 'absolute bottom-3 right-3 z-20 w-24 sm:w-40 aspect-[3/4] sm:aspect-video rounded-xl overflow-hidden border border-white/25 bg-slate-900 shadow-lg cursor-pointer flex items-center justify-center'
+              : hasRemoteVideo
+              ? 'w-full h-full flex items-center justify-center'
+              : 'hidden'
+          }
+        >
+          <video
+            ref={remoteVideoRef}
+            autoPlay
+            playsInline
+            className={
+              effectiveSwapped
+                ? `w-full h-full object-cover ${hasRemoteVideo ? 'block' : 'hidden'}`
+                : `w-full h-full object-contain ${hasRemoteVideo ? 'block' : 'hidden'}`
+            }
+          />
+          {effectiveSwapped && !hasRemoteVideo && (
+            <span className="text-xs font-semibold text-white">
+              {(info?.agentName || 'CS').slice(0, 2).toUpperCase()}
+            </span>
+          )}
+          {effectiveSwapped && (
+            <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/65 text-[10px] font-medium text-white truncate max-w-[88%]">
+              {info?.agentName || 'CS'}
+            </span>
+          )}
+        </div>
 
-        {!hasRemoteVideo && (
+        {!effectiveSwapped && !hasRemoteVideo && (
           <div className="flex flex-col items-center gap-3 text-center px-6">
             <div className="w-20 h-20 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-2xl font-bold text-slate-200">
               {(info?.agentName || 'CS').slice(0, 2).toUpperCase()}
@@ -525,20 +564,35 @@ export const PublicCallPage: React.FC = () => {
         )}
 
         {actionNotice && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 max-w-[90%] px-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700 text-xs text-slate-100 text-center">
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[90%] px-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700 text-xs text-slate-100 text-center">
             {actionNotice}
           </div>
         )}
 
-        {(isVideoOn || isScreenSharing) && localStream && (
-          <div className="absolute bottom-3 right-3 w-24 sm:w-40 aspect-[3/4] sm:aspect-video rounded-xl overflow-hidden border border-white/20 bg-slate-900 shadow-lg">
+        {/* Local Video: Tappable corner PiP by default, or Main stage when swapped */}
+        {hasLocalVideo && (
+          <div
+            onClick={!effectiveSwapped ? () => setIsSwapped(true) : undefined}
+            className={
+              effectiveSwapped
+                ? 'w-full h-full flex items-center justify-center relative'
+                : 'absolute bottom-3 right-3 z-20 w-24 sm:w-40 aspect-[3/4] sm:aspect-video rounded-xl overflow-hidden border border-white/25 bg-slate-900 shadow-lg cursor-pointer'
+            }
+          >
             <video
               ref={localVideoRef}
               autoPlay
               muted
               playsInline
-              className={`w-full h-full object-cover ${mirrorLocal ? '-scale-x-100' : ''}`}
+              className={
+                effectiveSwapped
+                  ? `w-full h-full object-contain ${mirrorLocal ? '-scale-x-100' : ''}`
+                  : `w-full h-full object-cover ${mirrorLocal ? '-scale-x-100' : ''}`
+              }
             />
+            <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/65 text-[10px] font-medium text-white">
+              {isScreenSharing ? 'Layar Anda' : 'Anda'}
+            </span>
           </div>
         )}
       </div>
@@ -582,20 +636,19 @@ export const PublicCallPage: React.FC = () => {
           </button>
         )}
 
-        {canShareScreen && (
-          <button
-            type="button"
-            onClick={() => void toggleScreenShare()}
-            className={`h-11 w-11 rounded-full inline-flex items-center justify-center transition-colors ${
-              isScreenSharing
-                ? 'bg-amber-600 text-white'
-                : 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700'
-            }`}
-            aria-label={isScreenSharing ? 'Hentikan berbagi layar' : 'Bagikan layar'}
-          >
-            <MonitorUp className="w-5 h-5" />
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => void toggleScreenShare()}
+          className={`h-11 w-11 rounded-full inline-flex items-center justify-center transition-colors ${
+            isScreenSharing
+              ? 'bg-amber-600 text-white'
+              : 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700'
+          }`}
+          aria-label={isScreenSharing ? 'Hentikan berbagi layar' : 'Bagikan layar'}
+          title={isScreenSharing ? 'Hentikan berbagi layar' : 'Bagikan layar'}
+        >
+          <MonitorUp className="w-5 h-5" />
+        </button>
 
         <button
           type="button"

@@ -29,7 +29,10 @@ export function shouldMirrorLocalPreview(
   const track = stream.getVideoTracks()[0];
   if (!track) return false;
   const facing = track.getSettings?.().facingMode;
-  return facing !== 'environment';
+  if (facing === 'environment') return false;
+  const label = String(track.label || '').toLowerCase();
+  if (/\b(back|rear|environment|belakang)\b/.test(label)) return false;
+  return true;
 }
 
 export function waitForIceGathering(pc: RTCPeerConnection, timeoutMs = 3000): Promise<void> {
@@ -332,24 +335,98 @@ export class WebRtcCallEngine {
 
   public async switchCamera(): Promise<void> {
     if (!this.localStream || !this.pc) return;
-    this.facingMode = this.facingMode === 'user' ? 'environment' : 'user';
-    const newStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: this.facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
-    });
-    const newTrack = newStream.getVideoTracks()[0];
-    if (!newTrack) return;
 
     const oldTracks = this.localStream.getVideoTracks();
+    const currentTrack = oldTracks[0] || null;
+    const currentSettings = currentTrack?.getSettings?.() || {};
+    const currentDeviceId = currentSettings.deviceId || '';
+    const currentFacing = currentSettings.facingMode || this.facingMode;
+    const nextFacing: 'user' | 'environment' =
+      currentFacing === 'environment' ? 'user' : 'environment';
+
+    // Locate video sender BEFORE stopping tracks so replaceTrack always has a handle
+    const videoSender =
+      this.pc.getSenders().find((s) => s.track?.kind === 'video') ||
+      this.pc
+        .getTransceivers()
+        .find((t) => t.receiver.track?.kind === 'video' || t.sender.track?.kind === 'video')
+        ?.sender ||
+      null;
+
+    // Discover available video input devices (handles both mobile front/back and multi-cam desktop)
+    let nextDeviceId: string | null = null;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const videoInputs = devices.filter((d) => d.kind === 'videoinput' && d.deviceId);
+      if (videoInputs.length > 1) {
+        const curIdx = videoInputs.findIndex((d) => d.deviceId === currentDeviceId);
+        const target = videoInputs[(curIdx + 1) % videoInputs.length];
+        if (target?.deviceId && target.deviceId !== currentDeviceId) {
+          nextDeviceId = target.deviceId;
+        }
+      }
+    } catch {
+      // Fall back to facingMode constraints below
+    }
+
+    // IMPORTANT on Android/iOS: release hardware camera before opening the other lens
     for (const old of oldTracks) {
       old.stop();
       this.localStream.removeTrack(old);
     }
+
+    const attempts: MediaTrackConstraints[] = [];
+    if (nextDeviceId) {
+      attempts.push({
+        deviceId: { exact: nextDeviceId },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      });
+    }
+    attempts.push(
+      { facingMode: { exact: nextFacing }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      { facingMode: nextFacing, width: { ideal: 1280 }, height: { ideal: 720 } },
+      { video: true } as any
+    );
+
+    let newStream: MediaStream | null = null;
+    let lastError: unknown = null;
+    for (const videoConstraint of attempts) {
+      try {
+        newStream = await navigator.mediaDevices.getUserMedia({
+          video: videoConstraint === (attempts[attempts.length - 1]) ? true : videoConstraint,
+          audio: false,
+        });
+        if (newStream.getVideoTracks().length > 0) break;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+
+    const newTrack = newStream?.getVideoTracks()[0];
+    if (!newTrack) {
+      throw lastError instanceof Error
+        ? lastError
+        : new Error('Tidak dapat mengganti kamera pada perangkat ini.');
+    }
+
+    this.facingMode =
+      (newTrack.getSettings?.().facingMode as 'user' | 'environment' | undefined) || nextFacing;
     this.localStream.addTrack(newTrack);
 
-    const videoSender = this.pc.getSenders().find((s) => s.track?.kind === 'video');
     if (videoSender) {
       await videoSender.replaceTrack(newTrack);
+    } else {
+      this.pc.addTrack(newTrack, this.localStream);
+      const offer = await this.pc.createOffer();
+      await this.pc.setLocalDescription(offer);
+      await this.callbacks.onSignalOut?.({
+        kind: 'renegotiate',
+        sdp: offer.sdp,
+        mediaType: 'VIDEO',
+      });
     }
+
     this.isVideoOn = true;
     this.callbacks.onLocalStream?.(new MediaStream(this.localStream.getTracks()));
   }
@@ -385,7 +462,13 @@ export class WebRtcCallEngine {
       void this.setScreenShare(false);
     };
 
-    const videoSender = this.pc.getSenders().find((s) => s.track?.kind === 'video');
+    const videoSender =
+      this.pc.getSenders().find((s) => s.track?.kind === 'video') ||
+      this.pc
+        .getTransceivers()
+        .find((t) => t.receiver.track?.kind === 'video' || t.sender.track?.kind === 'video')
+        ?.sender ||
+      null;
     if (videoSender) {
       await videoSender.replaceTrack(screenTrack);
     } else if (this.localStream) {

@@ -64,6 +64,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [isSwapped, setIsSwapped] = useState(false);
 
   // Draggable offset for the floating mini-dock so it never blocks CRM controls
   const [dockOffset, setDockOffset] = useState({ x: 0, y: 0 });
@@ -72,8 +73,16 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
   const hasRemoteVideo = Boolean(
     remoteStream && remoteStream.getVideoTracks().some((t) => t.readyState === 'live')
   );
+  const hasLocalVideo = Boolean((isVideoOn || isScreenSharing) && localStream);
+  const effectiveSwapped = isSwapped && hasLocalVideo;
   const isMetaNative = call.provider === 'META_CLOUD';
   const channelText = isMetaNative ? 'WhatsApp Official' : call.channelLabel;
+
+  useEffect(() => {
+    if (!hasLocalVideo && isSwapped) {
+      setIsSwapped(false);
+    }
+  }, [hasLocalVideo, isSwapped]);
 
   useEffect(() => {
     if (remoteAudioRef.current) {
@@ -88,7 +97,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
         void remoteVideoRef.current.play().catch(() => {});
       }
     }
-  }, [remoteStream, isExpanded, hasRemoteVideo]);
+  }, [remoteStream, isExpanded, hasRemoteVideo, effectiveSwapped]);
 
   useEffect(() => {
     if (localVideoRef.current) {
@@ -97,7 +106,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
         void localVideoRef.current.play().catch(() => {});
       }
     }
-  }, [localStream, isExpanded, isVideoOn, isScreenSharing]);
+  }, [localStream, isExpanded, isVideoOn, isScreenSharing, effectiveSwapped]);
 
   useEffect(() => {
     if (call.status !== 'ACTIVE' && connectionState !== 'connected') {
@@ -265,17 +274,46 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
               </div>
             </div>
 
-            {/* Video Stage (video always mounted so renegotiated tracks render immediately) */}
+            {/* Video Stage (click small PiP preview to swap main/PiP positions) */}
             <div className="relative flex-1 bg-slate-900 min-h-[340px] sm:min-h-[430px] flex items-center justify-center overflow-hidden p-2 sm:p-3">
-              <video
-                ref={remoteVideoRef}
-                autoPlay
-                playsInline
-                className={`max-w-full max-h-[62vh] rounded-lg object-contain bg-black shadow-md ${
-                  hasRemoteVideo ? 'block' : 'hidden'
-                }`}
-              />
-              {!hasRemoteVideo && (
+              {/* Remote Video: Main stage by default, or clickable corner PiP when swapped */}
+              <div
+                onClick={effectiveSwapped ? () => setIsSwapped(false) : undefined}
+                title={effectiveSwapped ? 'Klik untuk menukar tampilan video' : undefined}
+                className={
+                  effectiveSwapped
+                    ? 'absolute bottom-3 right-3 z-20 w-36 sm:w-48 aspect-video rounded-lg overflow-hidden border border-white/25 bg-slate-950 shadow-lg cursor-pointer hover:border-indigo-400 transition-colors flex items-center justify-center'
+                    : hasRemoteVideo
+                    ? 'w-full h-full flex items-center justify-center'
+                    : 'hidden'
+                }
+              >
+                <video
+                  ref={remoteVideoRef}
+                  autoPlay
+                  playsInline
+                  className={
+                    effectiveSwapped
+                      ? `w-full h-full object-cover ${hasRemoteVideo ? 'block' : 'hidden'}`
+                      : `max-w-full max-h-[62vh] rounded-lg object-contain bg-black shadow-md ${
+                          hasRemoteVideo ? 'block' : 'hidden'
+                        }`
+                  }
+                />
+                {effectiveSwapped && !hasRemoteVideo && (
+                  <div className="flex flex-col items-center justify-center text-white text-xs font-semibold">
+                    {(call.contactName || 'P').slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+                {effectiveSwapped && (
+                  <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/65 text-[10px] font-medium text-white truncate max-w-[85%]">
+                    {call.contactName}
+                  </span>
+                )}
+              </div>
+
+              {/* Audio-only placeholder on main stage when not swapped and no remote video */}
+              {!effectiveSwapped && !hasRemoteVideo && (
                 <div className="flex flex-col items-center justify-center gap-3 text-center px-6 py-10">
                   <div className="w-20 h-20 rounded-full bg-slate-800 border border-slate-700 text-white flex items-center justify-center text-2xl font-bold">
                     {(call.contactName || 'P').slice(0, 2).toUpperCase()}
@@ -287,17 +325,31 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                 </div>
               )}
 
-              {/* Local self-preview PiP */}
-              {(isVideoOn || isScreenSharing) && localStream && (
-                <div className="absolute bottom-3 right-3 w-36 sm:w-48 aspect-video rounded-lg overflow-hidden border border-white/20 bg-slate-900 shadow-lg">
+              {/* Local Video: Clickable corner PiP by default, or Main stage when swapped */}
+              {hasLocalVideo && (
+                <div
+                  onClick={!effectiveSwapped ? () => setIsSwapped(true) : undefined}
+                  title={!effectiveSwapped ? 'Klik untuk memperbesar video Anda' : undefined}
+                  className={
+                    effectiveSwapped
+                      ? 'w-full h-full flex items-center justify-center relative'
+                      : 'absolute bottom-3 right-3 z-20 w-36 sm:w-48 aspect-video rounded-lg overflow-hidden border border-white/25 bg-slate-950 shadow-lg cursor-pointer hover:border-indigo-400 transition-colors'
+                  }
+                >
                   <video
                     ref={localVideoRef}
                     autoPlay
                     muted
                     playsInline
-                    className={`w-full h-full object-cover ${mirrorLocal ? '-scale-x-100' : ''}`}
+                    className={
+                      effectiveSwapped
+                        ? `max-w-full max-h-[62vh] rounded-lg object-contain bg-black shadow-md ${
+                            mirrorLocal ? '-scale-x-100' : ''
+                          }`
+                        : `w-full h-full object-cover ${mirrorLocal ? '-scale-x-100' : ''}`
+                    }
                   />
-                  <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/60 text-[10px] font-medium text-white">
+                  <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/65 text-[10px] font-medium text-white">
                     {isScreenSharing ? 'Layar Anda' : 'Anda'}
                   </span>
                 </div>
