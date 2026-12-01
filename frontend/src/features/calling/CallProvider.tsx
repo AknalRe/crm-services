@@ -109,6 +109,7 @@ export const CallProvider: React.FC<CallProviderProps> = ({
         },
         onRemoteStream: (s) => setRemoteStream(s),
         onConnectionStateChange: (st) => setConnectionState(st),
+        onScreenShareChange: (sharing) => setIsScreenSharing(sharing),
         onSignalOut: async (signal) => {
           try {
             await api.sendAgentCallSignal(callId, signal);

@@ -12,6 +12,7 @@ export interface WebRtcEngineCallbacks {
   onLocalStream?: (stream: MediaStream | null) => void;
   onRemoteStream?: (stream: MediaStream | null) => void;
   onConnectionStateChange?: (state: WebRtcConnectionState) => void;
+  onScreenShareChange?: (sharing: boolean) => void;
   onSignalOut?: (signal: {
     kind: 'offer' | 'answer' | 'ice' | 'renegotiate';
     sdp?: string;
@@ -340,6 +341,7 @@ export class WebRtcCallEngine {
       this.screenStream?.getTracks().forEach((t) => t.stop());
       this.screenStream = null;
       this.isScreenSharing = false;
+      this.callbacks.onScreenShareChange?.(false);
       const camTrack = this.localStream?.getVideoTracks()[0] || null;
       const videoSender = this.pc.getSenders().find((s) => s.track?.kind === 'video');
       if (videoSender) {
@@ -358,6 +360,7 @@ export class WebRtcCallEngine {
     if (!screenTrack) return false;
     this.screenStream = screen;
     this.isScreenSharing = true;
+    this.callbacks.onScreenShareChange?.(true);
 
     screenTrack.onended = () => {
       void this.setScreenShare(false);

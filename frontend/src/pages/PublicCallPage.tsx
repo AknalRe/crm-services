@@ -3,8 +3,10 @@ import {
   AlertCircle,
   Mic,
   MicOff,
+  MonitorUp,
   Phone,
   PhoneOff,
+  PictureInPicture2,
   RefreshCw,
   Star,
   Video,
@@ -18,6 +20,7 @@ import {
   WebRtcCallEngine,
   WebRtcConnectionState,
 } from '../features/calling/webrtcEngine';
+import { useCallBackgroundSupport } from '../features/calling/pipManager';
 
 function formatTimer(seconds: number): string {
   const m = Math.floor(seconds / 60);
@@ -34,12 +37,14 @@ export const PublicCallPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [info, setInfo] = useState<PublicCallInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [phase, setPhase] = useState<'prejoin' | 'connecting' | 'active' | 'ended'>('prejoin');
   const [connectionState, setConnectionState] = useState<WebRtcConnectionState>('idle');
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [isMuted, setIsMuted] = useState(false);
   const [isVideoOn, setIsVideoOn] = useState(false);
+  const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [joining, setJoining] = useState(false);
   const [wasConnected, setWasConnected] = useState(false);
@@ -56,6 +61,10 @@ export const PublicCallPage: React.FC = () => {
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
 
+  const canShareScreen =
+    typeof navigator !== 'undefined' &&
+    Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function');
+
   const cleanup = useCallback(() => {
     if (eventSourceRef.current) {
       eventSourceRef.current.close();
@@ -67,6 +76,7 @@ export const PublicCallPage: React.FC = () => {
     }
     setLocalStream(null);
     setRemoteStream(null);
+    setIsScreenSharing(false);
   }, []);
 
   useEffect(() => {
@@ -116,7 +126,7 @@ export const PublicCallPage: React.FC = () => {
       localVideoRef.current.srcObject = localStream || null;
       if (localStream) void localVideoRef.current.play().catch(() => {});
     }
-  }, [localStream, isVideoOn, phase]);
+  }, [localStream, isVideoOn, isScreenSharing, phase]);
 
   useEffect(() => {
     if (connectionState !== 'connected') return;
@@ -128,6 +138,12 @@ export const PublicCallPage: React.FC = () => {
     }, 1000);
     return () => clearInterval(id);
   }, [connectionState]);
+
+  useEffect(() => {
+    if (!actionNotice) return;
+    const t = setTimeout(() => setActionNotice(null), 3500);
+    return () => clearTimeout(t);
+  }, [actionNotice]);
 
   const handleJoin = async () => {
     if (!token || !info || joining) return;
@@ -144,6 +160,7 @@ export const PublicCallPage: React.FC = () => {
         },
         onRemoteStream: (s) => setRemoteStream(s),
         onConnectionStateChange: (st) => setConnectionState(st),
+        onScreenShareChange: (sharing) => setIsScreenSharing(sharing),
         onSignalOut: async (signal) => {
           try {
             await api.sendGuestCallSignal(token, signal);
@@ -154,7 +171,6 @@ export const PublicCallPage: React.FC = () => {
       });
       engineRef.current = engine;
 
-      // Subscribe to public SSE stream for agent answer, ICE candidates, and hangup status
       const apiBase = getApiBaseUrl(window.location.pathname);
       const es = new EventSource(`${apiBase}/public/calls/${encodeURIComponent(token)}/events`);
       eventSourceRef.current = es;
@@ -175,7 +191,6 @@ export const PublicCallPage: React.FC = () => {
         }
       });
 
-      // Customer initiates offer so CS responder can connect immediately with zero race condition
       await engine.startRoomAsInitiator(joined.mediaType);
 
       for (const sig of joined.bufferedSignals || []) {
@@ -196,13 +211,13 @@ export const PublicCallPage: React.FC = () => {
     }
   };
 
-  const handleLeave = async () => {
+  const handleLeave = useCallback(async () => {
     cleanup();
     setPhase('ended');
     if (token) {
       await api.leavePublicCall(token).catch(() => {});
     }
-  };
+  }, [cleanup, token]);
 
   const handleSendFeedback = async () => {
     if (!token || rating < 1 || sendingFeedback) return;
@@ -220,17 +235,31 @@ export const PublicCallPage: React.FC = () => {
     }
   };
 
-  const toggleMute = () => {
-    const next = !isMuted;
-    engineRef.current?.setMuted(next);
-    setIsMuted(next);
-  };
+  const toggleMute = useCallback(() => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      engineRef.current?.setMuted(next);
+      return next;
+    });
+  }, []);
 
-  const toggleVideo = async () => {
+  const toggleVideo = useCallback(async () => {
     if (!engineRef.current) return;
     const next = await engineRef.current.setVideoEnabled(!isVideoOn);
     setIsVideoOn(next);
-  };
+  }, [isVideoOn]);
+
+  const toggleScreenShare = useCallback(async () => {
+    if (!engineRef.current) return;
+    try {
+      const next = await engineRef.current.setScreenShare(!isScreenSharing);
+      setIsScreenSharing(next);
+    } catch (err: any) {
+      setActionNotice(
+        err?.message || 'Perangkat atau browser Anda belum mendukung berbagi layar.'
+      );
+    }
+  }, [isScreenSharing]);
 
   const switchCamera = async () => {
     if (!engineRef.current) return;
@@ -244,10 +273,34 @@ export const PublicCallPage: React.FC = () => {
   const hasRemoteVideo = Boolean(
     remoteStream && remoteStream.getVideoTracks().some((t) => t.readyState === 'live')
   );
+  const isCallInProgress = phase === 'connecting' || phase === 'active';
+  const timerLabel =
+    connectionState === 'connected' ? formatTimer(elapsedSec) : 'Menghubungkan...';
+
+  const { isPipSupported, isInPip, togglePip } = useCallBackgroundSupport({
+    active: isCallInProgress,
+    title: info?.agentName || 'Tim Layanan',
+    subtitle: info?.brandName || 'Layanan Pelanggan',
+    timerText: timerLabel,
+    remoteVideoEl: remoteVideoRef.current,
+    hasRemoteVideo,
+    isMuted,
+    isVideoOn,
+    onToggleMute: toggleMute,
+    onToggleVideo: () => void toggleVideo(),
+    onHangup: () => void handleLeave(),
+  });
+
+  const handleTogglePip = async () => {
+    const ok = await togglePip();
+    if (!ok && !isInPip) {
+      setActionNotice('Mode jendela mengambang belum didukung di browser ini.');
+    }
+  };
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-200 flex items-center justify-center p-4 font-sans">
+      <div className="fixed inset-0 h-[100dvh] w-full bg-slate-950 text-slate-200 flex items-center justify-center p-4 font-sans overflow-hidden">
         <p className="text-sm text-slate-300">Menyiapkan ruang panggilan...</p>
       </div>
     );
@@ -255,7 +308,7 @@ export const PublicCallPage: React.FC = () => {
 
   if (error && !info) {
     return (
-      <div className="min-h-screen bg-slate-50 text-slate-900 flex items-center justify-center p-4 font-sans">
+      <div className="min-h-[100dvh] bg-slate-50 text-slate-900 flex items-center justify-center p-4 font-sans">
         <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-6 text-center space-y-3">
           <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 mx-auto flex items-center justify-center">
             <AlertCircle className="w-6 h-6" />
@@ -273,7 +326,7 @@ export const PublicCallPage: React.FC = () => {
     const shownRating = hoverRating || rating;
 
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-4 font-sans">
+      <div className="min-h-[100dvh] bg-slate-950 text-white flex items-center justify-center p-4 font-sans overflow-y-auto">
         <div className="max-w-sm w-full bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
           <div className="text-center space-y-2">
             <div className="w-12 h-12 rounded-full bg-slate-800 text-slate-300 mx-auto flex items-center justify-center">
@@ -360,7 +413,7 @@ export const PublicCallPage: React.FC = () => {
   if (phase === 'prejoin' && info) {
     const isVideo = info.mediaType === 'VIDEO';
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-4 font-sans">
+      <div className="fixed inset-0 h-[100dvh] w-full bg-slate-950 text-white flex items-center justify-center p-4 font-sans overflow-hidden">
         <div className="max-w-sm w-full bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-5">
           <div className="text-center space-y-2">
             <div className="w-14 h-14 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 mx-auto flex items-center justify-center">
@@ -402,27 +455,52 @@ export const PublicCallPage: React.FC = () => {
     );
   }
 
+  const mirrorLocal = shouldMirrorLocalPreview(localStream, isScreenSharing);
+
   return (
-    <div className="min-h-screen h-dvh bg-slate-950 text-white flex flex-col font-sans overflow-hidden">
+    <div className="fixed inset-0 h-[100dvh] w-full bg-slate-950 text-white flex flex-col font-sans overflow-hidden overscroll-none select-none">
       <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
 
-      <div className="px-4 py-3 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+      {/* Compact Top Header */}
+      <div className="px-4 py-2.5 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
         <div className="min-w-0">
-          <p className="text-sm font-semibold text-white truncate">{info?.brandName || 'Layanan Pelanggan'}</p>
+          <p className="text-sm font-semibold text-white truncate">
+            {info?.brandName || 'Layanan Pelanggan'}
+          </p>
           <p className="text-xs text-slate-400 truncate">
             {connectionState === 'connected'
               ? `${info?.agentName || 'CS'} • ${formatTimer(elapsedSec)}`
-              : 'Menunggu CS terhubung...'}
+              : 'Menunggu petugas terhubung...'}
           </p>
         </div>
-        <span
-          className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-            connectionState === 'connected' ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
-          }`}
-        />
+
+        <div className="flex items-center gap-2 shrink-0">
+          {isPipSupported && (
+            <button
+              type="button"
+              onClick={() => void handleTogglePip()}
+              title="Jendela mengambang saat keluar browser"
+              aria-label="Jendela mengambang"
+              className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors ${
+                isInPip
+                  ? 'bg-indigo-600 border-indigo-500 text-white'
+                  : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+              }`}
+            >
+              <PictureInPicture2 className="w-4 h-4" />
+              <span className="hidden sm:inline">Pop-out</span>
+            </button>
+          )}
+          <span
+            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+              connectionState === 'connected' ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
+            }`}
+          />
+        </div>
       </div>
 
-      <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden">
+      {/* Zero-Scroll Main Stage */}
+      <div className="relative flex-1 min-h-0 bg-black flex items-center justify-center overflow-hidden">
         {hasRemoteVideo ? (
           <video
             ref={remoteVideoRef}
@@ -446,26 +524,31 @@ export const PublicCallPage: React.FC = () => {
           </div>
         )}
 
-        {isVideoOn && localStream && (
-          <div className="absolute bottom-4 right-4 w-28 sm:w-40 aspect-[3/4] sm:aspect-video rounded-xl overflow-hidden border border-slate-600 bg-slate-900 shadow-lg">
+        {actionNotice && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 max-w-[90%] px-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700 text-xs text-slate-100 text-center">
+            {actionNotice}
+          </div>
+        )}
+
+        {(isVideoOn || isScreenSharing) && localStream && (
+          <div className="absolute bottom-3 right-3 w-24 sm:w-40 aspect-[3/4] sm:aspect-video rounded-xl overflow-hidden border border-white/20 bg-slate-900 shadow-lg">
             <video
               ref={localVideoRef}
               autoPlay
               muted
               playsInline
-              className={`w-full h-full object-cover ${
-                shouldMirrorLocalPreview(localStream) ? '-scale-x-100' : ''
-              }`}
+              className={`w-full h-full object-cover ${mirrorLocal ? '-scale-x-100' : ''}`}
             />
           </div>
         )}
       </div>
 
-      <div className="px-4 py-4 pb-6 bg-slate-900 border-t border-slate-800 flex items-center justify-center gap-3 shrink-0">
+      {/* Fixed Bottom Controls (Fits inside 100dvh with Safe-Area Padding) */}
+      <div className="px-3 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] bg-slate-900 border-t border-slate-800 flex items-center justify-center gap-2.5 shrink-0">
         <button
           type="button"
           onClick={toggleMute}
-          className={`h-12 w-12 rounded-full inline-flex items-center justify-center transition-colors ${
+          className={`h-11 w-11 rounded-full inline-flex items-center justify-center transition-colors ${
             isMuted
               ? 'bg-rose-600 text-white'
               : 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700'
@@ -478,7 +561,7 @@ export const PublicCallPage: React.FC = () => {
         <button
           type="button"
           onClick={() => void toggleVideo()}
-          className={`h-12 w-12 rounded-full inline-flex items-center justify-center transition-colors ${
+          className={`h-11 w-11 rounded-full inline-flex items-center justify-center transition-colors ${
             isVideoOn
               ? 'bg-indigo-600 text-white'
               : 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700'
@@ -488,23 +571,38 @@ export const PublicCallPage: React.FC = () => {
           {isVideoOn ? <Video className="w-5 h-5" /> : <VideoOff className="w-5 h-5" />}
         </button>
 
-        {isVideoOn && (
+        {isVideoOn && !isScreenSharing && (
           <button
             type="button"
             onClick={() => void switchCamera()}
-            className="h-12 w-12 rounded-full bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 inline-flex items-center justify-center"
+            className="h-11 w-11 rounded-full bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 inline-flex items-center justify-center"
             aria-label="Balik kamera"
           >
             <RefreshCw className="w-5 h-5" />
           </button>
         )}
 
+        {canShareScreen && (
+          <button
+            type="button"
+            onClick={() => void toggleScreenShare()}
+            className={`h-11 w-11 rounded-full inline-flex items-center justify-center transition-colors ${
+              isScreenSharing
+                ? 'bg-amber-600 text-white'
+                : 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700'
+            }`}
+            aria-label={isScreenSharing ? 'Hentikan berbagi layar' : 'Bagikan layar'}
+          >
+            <MonitorUp className="w-5 h-5" />
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => void handleLeave()}
-          className="h-12 px-6 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold inline-flex items-center gap-2"
+          className="h-11 px-5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold inline-flex items-center gap-1.5"
         >
-          <PhoneOff className="w-5 h-5" />
+          <PhoneOff className="w-4 h-4" />
           <span>Tutup</span>
         </button>
       </div>

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Copy,
+  GripHorizontal,
   Maximize2,
   Mic,
   MicOff,
@@ -8,6 +9,7 @@ import {
   MonitorUp,
   Phone,
   PhoneOff,
+  PictureInPicture2,
   RefreshCw,
   Video,
   VideoOff,
@@ -15,6 +17,7 @@ import {
 import type { CallSessionItem } from '../../types';
 import type { WebRtcConnectionState } from './webrtcEngine';
 import { shouldMirrorLocalPreview } from './webrtcEngine';
+import { useCallBackgroundSupport } from './pipManager';
 import { useToast } from '../../components/ui/ToastProvider';
 
 interface ActiveCallDockProps {
@@ -62,10 +65,15 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
 
+  // Draggable offset for the floating mini-dock so it never blocks CRM controls
+  const [dockOffset, setDockOffset] = useState({ x: 0, y: 0 });
+  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+
   const hasRemoteVideo = Boolean(
     remoteStream && remoteStream.getVideoTracks().some((t) => t.readyState === 'live')
   );
   const isMetaNative = call.provider === 'META_CLOUD';
+  const channelText = isMetaNative ? 'WhatsApp Official' : call.channelLabel;
 
   useEffect(() => {
     if (remoteAudioRef.current) {
@@ -80,7 +88,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
         void remoteVideoRef.current.play().catch(() => {});
       }
     }
-  }, [remoteStream, isExpanded]);
+  }, [remoteStream, isExpanded, hasRemoteVideo]);
 
   useEffect(() => {
     if (localVideoRef.current) {
@@ -111,10 +119,31 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
       : connectionState === 'reconnecting'
       ? 'Menyambung ulang...'
       : call.status === 'RINGING' && call.provider === 'WEBRTC_ROOM'
-      ? 'Menunggu pelanggan membuka tautan...'
+      ? 'Menunggu pelanggan...'
       : call.status === 'RINGING'
       ? 'Berdering...'
       : 'Menghubungkan...';
+
+  const { isPipSupported, isInPip, togglePip } = useCallBackgroundSupport({
+    active: true,
+    title: call.contactName,
+    subtitle: channelText,
+    timerText: statusText,
+    remoteVideoEl: remoteVideoRef.current,
+    hasRemoteVideo,
+    isMuted,
+    isVideoOn,
+    onToggleMute,
+    onToggleVideo,
+    onHangup: onEnd,
+  });
+
+  const handleTogglePip = async () => {
+    const entered = await togglePip();
+    if (!entered && !isInPip) {
+      toast.info('Browser belum mengizinkan mode pop-out. Coba lagi setelah panggilan tersambung.');
+    }
+  };
 
   const copyGuestLink = async () => {
     if (!call.guestUrl) return;
@@ -126,27 +155,76 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
     }
   };
 
+  const onDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: dockOffset.x,
+      origY: dockOffset.y,
+    };
+  };
+
+  const onDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current) return;
+    const dx = e.clientX - dragRef.current.startX;
+    const dy = e.clientY - dragRef.current.startY;
+    setDockOffset({
+      x: Math.min(20, Math.max(-window.innerWidth + 360, dragRef.current.origX + dx)),
+      y: Math.min(60, Math.max(-window.innerHeight + 160, dragRef.current.origY + dy)),
+    });
+  };
+
+  const onDragEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const isConnected = connectionState === 'connected';
+  const mirrorLocal = shouldMirrorLocalPreview(localStream, isScreenSharing);
+
   return (
     <>
       <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
 
       {isExpanded ? (
-        <div className="fixed inset-0 z-[95] bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6">
-          <div className="w-full max-w-4xl rounded-xl bg-slate-900 border border-slate-700 overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
-            <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`w-2 h-2 rounded-full shrink-0 ${
-                      connectionState === 'connected' ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
-                    }`}
-                  />
-                  <h3 className="text-sm font-semibold text-white truncate">{call.contactName}</h3>
-                  <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 shrink-0">
-                    {isMetaNative ? 'WhatsApp Official' : call.channelLabel}
-                  </span>
+        <div className="fixed inset-0 z-[95] bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5">
+          <div className="w-full max-w-4xl rounded-xl bg-white border border-gray-200 overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
+            {/* Clean Light CRM Header */}
+            <div className="px-4 py-3 bg-white border-b border-gray-200 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 font-semibold text-xs flex items-center justify-center shrink-0">
+                  {(call.contactName || 'P').slice(0, 2).toUpperCase()}
                 </div>
-                <p className="text-xs text-slate-400 font-mono mt-0.5">{statusText}</p>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-semibold text-gray-900 truncate">
+                      {call.contactName}
+                    </h3>
+                    <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-gray-100 text-gray-700 border border-gray-200 shrink-0">
+                      {channelText}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 mt-0.5">
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        isConnected ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'
+                      }`}
+                    />
+                    <span className="text-xs text-gray-500 font-mono">{statusText}</span>
+                    {isInPip && (
+                      <span className="text-[10px] font-medium text-indigo-600 ml-1">
+                        • Mode Pop-out Aktif
+                      </span>
+                    )}
+                  </div>
+                </div>
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
@@ -154,36 +232,52 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                   <button
                     type="button"
                     onClick={() => void copyGuestLink()}
-                    className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 border border-slate-700"
+                    className="h-8 px-2.5 rounded-lg bg-white hover:bg-gray-50 text-gray-700 text-xs font-medium inline-flex items-center gap-1.5 border border-gray-200 transition-colors"
                     title="Salin tautan ruang panggilan"
                   >
-                    <Copy className="w-3.5 h-3.5" />
+                    <Copy className="w-3.5 h-3.5 text-gray-500" />
                     <span className="hidden sm:inline">Salin Tautan</span>
+                  </button>
+                )}
+                {isPipSupported && (
+                  <button
+                    type="button"
+                    onClick={() => void handleTogglePip()}
+                    className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors ${
+                      isInPip
+                        ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
+                        : 'bg-white hover:bg-gray-50 text-gray-700 border-gray-200'
+                    }`}
+                    title="Tampilkan sebagai jendela mengambang di luar browser"
+                  >
+                    <PictureInPicture2 className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Pop-out</span>
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={onToggleExpand}
-                  className="h-8 w-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 inline-flex items-center justify-center border border-slate-700"
-                  title="Perkecil jendela panggilan"
+                  className="h-8 w-8 rounded-lg bg-white hover:bg-gray-50 text-gray-600 inline-flex items-center justify-center border border-gray-200 transition-colors"
+                  title="Perkecil ke dock mengambang"
                 >
                   <Minimize2 className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
-            <div className="relative flex-1 bg-slate-950 min-h-[340px] sm:min-h-[440px] flex items-center justify-center overflow-hidden">
+            {/* Video Stage (Dark Canvas only for Media) */}
+            <div className="relative flex-1 bg-slate-950 min-h-[340px] sm:min-h-[430px] flex items-center justify-center overflow-hidden">
               {hasRemoteVideo ? (
                 <video
                   ref={remoteVideoRef}
                   autoPlay
                   playsInline
-                  className="w-full h-full object-contain bg-black"
+                  className="w-full h-full max-h-[62vh] object-contain"
                 />
               ) : (
-                <div className="flex flex-col items-center justify-center gap-3 text-center px-6">
-                  <div className="w-20 h-20 rounded-full bg-slate-800 border border-slate-700 text-slate-200 flex items-center justify-center text-2xl font-bold">
-                    {(call.contactName || 'P').slice(0, 1).toUpperCase()}
+                <div className="flex flex-col items-center justify-center gap-3 text-center px-6 py-10">
+                  <div className="w-20 h-20 rounded-full bg-slate-800 border border-slate-700 text-white flex items-center justify-center text-2xl font-bold">
+                    {(call.contactName || 'P').slice(0, 2).toUpperCase()}
                   </div>
                   <div>
                     <p className="text-base font-semibold text-white">{call.contactName}</p>
@@ -194,80 +288,84 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
 
               {/* Local self-preview PiP */}
               {(isVideoOn || isScreenSharing) && localStream && (
-                <div className="absolute bottom-3 right-3 w-32 sm:w-44 aspect-video rounded-lg overflow-hidden border border-slate-600 bg-black shadow-lg">
+                <div className="absolute bottom-3 right-3 w-36 sm:w-48 aspect-video rounded-lg overflow-hidden border border-white/20 bg-slate-900 shadow-lg">
                   <video
                     ref={localVideoRef}
                     autoPlay
                     muted
                     playsInline
-                    className={`w-full h-full object-cover ${
-                      shouldMirrorLocalPreview(localStream, isScreenSharing) ? '-scale-x-100' : ''
-                    }`}
+                    className={`w-full h-full object-cover ${mirrorLocal ? '-scale-x-100' : ''}`}
                   />
+                  <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/60 text-[10px] font-medium text-white">
+                    {isScreenSharing ? 'Layar Anda' : 'Anda'}
+                  </span>
                 </div>
               )}
             </div>
 
-            <div className="px-4 py-3 bg-slate-900 border-t border-slate-800 flex items-center justify-center gap-2.5 flex-wrap">
-              <button
-                type="button"
-                onClick={onToggleMute}
-                className={`h-10 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                  isMuted
-                    ? 'bg-rose-600 text-white hover:bg-rose-700'
-                    : 'bg-slate-800 text-slate-100 hover:bg-slate-700 border border-slate-700'
-                }`}
-              >
-                {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-                <span>{isMuted ? 'Suara Mati' : 'Mikrofon'}</span>
-              </button>
+            {/* Clean Light CRM Control Bar */}
+            <div className="px-4 py-3 bg-white border-t border-gray-200 flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={onToggleMute}
+                  className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors ${
+                    isMuted
+                      ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                      : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
+                  }`}
+                >
+                  {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                  <span>{isMuted ? 'Suara Mati' : 'Mikrofon'}</span>
+                </button>
 
-              {!isMetaNative && (
-                <>
-                  <button
-                    type="button"
-                    onClick={onToggleVideo}
-                    className={`h-10 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                      isVideoOn
-                        ? 'bg-indigo-600 text-white hover:bg-indigo-700'
-                        : 'bg-slate-800 text-slate-100 hover:bg-slate-700 border border-slate-700'
-                    }`}
-                  >
-                    {isVideoOn ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
-                    <span>{isVideoOn ? 'Kamera Aktif' : 'Aktifkan Kamera'}</span>
-                  </button>
-
-                  {isVideoOn && (
+                {!isMetaNative && (
+                  <>
                     <button
                       type="button"
-                      onClick={onSwitchCamera}
-                      className="h-10 px-3 rounded-lg bg-slate-800 text-slate-100 hover:bg-slate-700 border border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
-                      title="Ganti kamera"
+                      onClick={onToggleVideo}
+                      className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors ${
+                        isVideoOn
+                          ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                          : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
+                      }`}
                     >
-                      <RefreshCw className="w-4 h-4" />
-                      <span className="hidden sm:inline">Ganti Kamera</span>
+                      {isVideoOn ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
+                      <span>{isVideoOn ? 'Kamera Aktif' : 'Kamera'}</span>
                     </button>
-                  )}
 
-                  <button
-                    type="button"
-                    onClick={onToggleScreenShare}
-                    className={`h-10 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                      isScreenSharing
-                        ? 'bg-amber-600 text-white hover:bg-amber-700'
-                        : 'bg-slate-800 text-slate-100 hover:bg-slate-700 border border-slate-700'
-                    }`}
-                  >
-                    <MonitorUp className="w-4 h-4" />
-                    <span>{isScreenSharing ? 'Hentikan Layar' : 'Bagikan Layar'}</span>
-                  </button>
-                </>
-              )}
+                    {isVideoOn && (
+                      <button
+                        type="button"
+                        onClick={onSwitchCamera}
+                        className="h-9 px-2.5 rounded-lg bg-white text-gray-700 hover:bg-gray-50 border border-gray-200 text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                        title="Ganti kamera"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span className="hidden md:inline">Ganti Kamera</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={onToggleScreenShare}
+                      className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors ${
+                        isScreenSharing
+                          ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                          : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
+                      }`}
+                    >
+                      <MonitorUp className="w-4 h-4" />
+                      <span>{isScreenSharing ? 'Hentikan Layar' : 'Bagikan Layar'}</span>
+                    </button>
+                  </>
+                )}
+              </div>
 
               <button
                 type="button"
                 onClick={onEnd}
-                className="h-10 px-4 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                className="h-9 px-4 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
               >
                 <PhoneOff className="w-4 h-4" />
                 <span>Akhiri Panggilan</span>
@@ -276,60 +374,113 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
           </div>
         </div>
       ) : (
-        <div className="fixed bottom-4 right-4 z-[85] w-[330px] max-w-[calc(100vw-2rem)] rounded-xl bg-slate-900 text-white border border-slate-700 shadow-2xl overflow-hidden">
-          <div className="p-3 flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-full bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 flex items-center justify-center shrink-0">
-                {call.mediaType === 'VIDEO' ? (
-                  <Video className="w-4 h-4" />
-                ) : (
-                  <Phone className="w-4 h-4" />
-                )}
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-white truncate">{call.contactName}</p>
-                <p className="text-[11px] text-slate-300 font-mono truncate">{statusText}</p>
-              </div>
+        /* Light, Draggable Floating Mini-Dock (positioned above chat composer) */
+        <div
+          style={{ transform: `translate3d(${dockOffset.x}px, ${dockOffset.y}px, 0)` }}
+          className="fixed bottom-20 right-4 z-[85] w-[320px] max-w-[calc(100vw-2rem)] rounded-xl bg-white text-gray-900 border border-gray-200 shadow-xl overflow-hidden select-none"
+        >
+          {/* Draggable Header */}
+          <div
+            onPointerDown={onDragStart}
+            onPointerMove={onDragMove}
+            onPointerUp={onDragEnd}
+            className="px-3 py-2 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <GripHorizontal className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  isConnected ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'
+                }`}
+              />
+              <span className="text-xs font-semibold text-gray-900 truncate">
+                {call.contactName}
+              </span>
             </div>
 
-            <button
-              type="button"
-              onClick={onToggleExpand}
-              title="Perbesar tampilan panggilan"
-              className="h-8 w-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 inline-flex items-center justify-center shrink-0"
-            >
-              <Maximize2 className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <span className="text-[11px] font-mono text-gray-500 mr-1">{statusText}</span>
+              {isPipSupported && (
+                <button
+                  type="button"
+                  onClick={() => void handleTogglePip()}
+                  title="Pop-out (tetap tampil di luar browser)"
+                  className={`h-7 w-7 rounded-md inline-flex items-center justify-center border transition-colors ${
+                    isInPip
+                      ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
+                      : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-100'
+                  }`}
+                >
+                  <PictureInPicture2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onToggleExpand}
+                title="Perbesar tampilan panggilan"
+                className="h-7 w-7 rounded-md bg-white hover:bg-gray-100 text-gray-600 border border-gray-200 inline-flex items-center justify-center transition-colors"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
-          <div className="px-3 pb-3 flex items-center justify-between gap-1.5">
-            <div className="flex items-center gap-1.5">
+          {/* Live Remote Video Preview when Video is Active */}
+          {hasRemoteVideo && (
+            <div className="relative bg-slate-950 aspect-video w-full overflow-hidden">
+              <video
+                ref={remoteVideoRef}
+                autoPlay
+                playsInline
+                className="w-full h-full object-contain"
+              />
+            </div>
+          )}
+
+          {/* Compact Action Row */}
+          <div className="px-3 py-2.5 flex items-center justify-between gap-1.5 bg-white">
+            <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={onToggleMute}
                 title={isMuted ? 'Nyalakan mikrofon' : 'Bisukan mikrofon'}
-                className={`h-8 w-8 rounded-lg inline-flex items-center justify-center transition-colors ${
+                className={`h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors ${
                   isMuted
-                    ? 'bg-rose-600 text-white'
-                    : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                    ? 'bg-rose-50 border-rose-200 text-rose-700'
+                    : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
                 }`}
               >
                 {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
               </button>
 
               {!isMetaNative && (
-                <button
-                  type="button"
-                  onClick={onToggleVideo}
-                  title={isVideoOn ? 'Matikan kamera' : 'Aktifkan kamera'}
-                  className={`h-8 w-8 rounded-lg inline-flex items-center justify-center transition-colors ${
-                    isVideoOn
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-                  }`}
-                >
-                  {isVideoOn ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={onToggleVideo}
+                    title={isVideoOn ? 'Matikan kamera' : 'Aktifkan kamera'}
+                    className={`h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors ${
+                      isVideoOn
+                        ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
+                        : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
+                    }`}
+                  >
+                    {isVideoOn ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onToggleScreenShare}
+                    title={isScreenSharing ? 'Hentikan berbagi layar' : 'Bagikan layar'}
+                    className={`h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors ${
+                      isScreenSharing
+                        ? 'bg-amber-50 border-amber-300 text-amber-800'
+                        : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
+                    }`}
+                  >
+                    <MonitorUp className="w-4 h-4" />
+                  </button>
+                </>
               )}
 
               {call.guestUrl && (
@@ -337,9 +488,9 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                   type="button"
                   onClick={() => void copyGuestLink()}
                   title="Salin tautan panggilan"
-                  className="h-8 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium inline-flex items-center gap-1"
+                  className="h-8 px-2 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-[11px] font-medium inline-flex items-center gap-1 transition-colors"
                 >
-                  <Copy className="w-3.5 h-3.5" />
+                  <Copy className="w-3.5 h-3.5 text-gray-500" />
                   <span>Salin</span>
                 </button>
               )}
@@ -348,7 +499,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
             <button
               type="button"
               onClick={onEnd}
-              className="h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              className="h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
             >
               <PhoneOff className="w-3.5 h-3.5" />
               <span>Tutup</span>
