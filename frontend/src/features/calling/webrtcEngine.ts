@@ -20,6 +20,17 @@ export interface WebRtcEngineCallbacks {
   }) => void | Promise<void>;
 }
 
+export function shouldMirrorLocalPreview(
+  stream: MediaStream | null,
+  isScreenSharing = false
+): boolean {
+  if (!stream || isScreenSharing) return false;
+  const track = stream.getVideoTracks()[0];
+  if (!track) return false;
+  const facing = track.getSettings?.().facingMode;
+  return facing !== 'environment';
+}
+
 export function waitForIceGathering(pc: RTCPeerConnection, timeoutMs = 3000): Promise<void> {
   if (pc.iceGatheringState === 'complete') return Promise.resolve();
   return new Promise((resolve) => {

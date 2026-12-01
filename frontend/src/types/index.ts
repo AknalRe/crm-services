@@ -1557,7 +1557,48 @@ export interface PublicCallInfo {
   direction: CallDirection;
   status: CallStatus;
   expired: boolean;
+  answered?: boolean;
+  feedbackSubmitted?: boolean;
   iceServers: CallIceServer[];
+}
+
+export interface CallAnalyticsGroup {
+  count: number;
+  answered: number;
+  ratingCount: number;
+  avgRating: number | null;
+}
+
+export interface CallAnalytics {
+  total: number;
+  answered: number;
+  missed: number;
+  rejected: number;
+  failed: number;
+  answerRate: number;
+  inbound: number;
+  outbound: number;
+  voiceCount: number;
+  videoCount: number;
+  totalDurationSec: number;
+  avgDurationSec: number;
+  feedbackCount: number;
+  feedbackRate: number;
+  avgRating: number | null;
+  distribution: Record<number, number>;
+  byChannel: Array<CallAnalyticsGroup & { channel: string }>;
+  byAgent: Array<CallAnalyticsGroup & { agentName: string }>;
+  recentFeedback: Array<{
+    id: string;
+    contactName: string;
+    channel: string;
+    mediaType: string;
+    agentName?: string | null;
+    rating: number;
+    comment?: string | null;
+    durationSec: number;
+    submittedAt: string;
+  }>;
 }
 
 

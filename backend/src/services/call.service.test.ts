@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildPublicCallUrl,
+  buildCallAnalytics,
   callSignalHub,
   checkAndTouchWahaInboundCooldown,
   DEFAULT_CALL_CONFIG,
@@ -247,4 +248,55 @@ test('pickBestPublicCallBaseUrl prefers live CRM domain over legacy csat_base_ur
     }),
     'https://call.company.id'
   );
+});
+
+test('buildCallAnalytics aggregates answer rate, durations, ratings per channel/agent, and recent feedback', () => {
+  const t = (iso: string) => new Date(iso);
+  const analytics = buildCallAnalytics([
+    {
+      id: 'c1', channel: 'WHATSAPP', mediaType: 'VOICE', direction: 'OUTBOUND', status: 'ENDED',
+      answeredAt: t('2026-12-01T01:00:00Z'), durationSec: 120, agentName: 'Sari', contactName: 'Budi',
+      feedbackRating: 5, feedbackComment: 'Cepat dan jelas', feedbackSubmittedAt: t('2026-12-01T01:03:00Z'),
+      startedAt: t('2026-12-01T00:59:00Z'),
+    },
+    {
+      id: 'c2', channel: 'WHATSAPP_CLOUD', mediaType: 'VIDEO', direction: 'INBOUND', status: 'ENDED',
+      answeredAt: t('2026-12-01T02:00:00Z'), durationSec: 60, agentName: 'Sari', contactName: 'Ani',
+      feedbackRating: 3, feedbackComment: null, feedbackSubmittedAt: t('2026-12-01T02:02:00Z'),
+      startedAt: t('2026-12-01T01:59:00Z'),
+    },
+    {
+      id: 'c3', channel: 'WHATSAPP', mediaType: 'VOICE', direction: 'INBOUND', status: 'MISSED',
+      answeredAt: null, durationSec: 0, agentName: null, contactName: 'Dewi',
+      feedbackRating: null, feedbackComment: null, feedbackSubmittedAt: null,
+      startedAt: t('2026-12-01T03:00:00Z'),
+    },
+  ]);
+
+  assert.equal(analytics.total, 3);
+  assert.equal(analytics.answered, 2);
+  assert.equal(analytics.missed, 1);
+  assert.equal(analytics.answerRate, 66.7);
+  assert.equal(analytics.avgDurationSec, 90);
+  assert.equal(analytics.totalDurationSec, 180);
+  assert.equal(analytics.voiceCount, 2);
+  assert.equal(analytics.videoCount, 1);
+  assert.equal(analytics.feedbackCount, 2);
+  assert.equal(analytics.feedbackRate, 100);
+  assert.equal(analytics.avgRating, 4);
+  assert.equal(analytics.distribution[5], 1);
+  assert.equal(analytics.distribution[3], 1);
+
+  const wa = analytics.byChannel.find((c) => c.channel === 'WHATSAPP');
+  assert.equal(wa?.count, 2);
+  assert.equal(wa?.avgRating, 5);
+  const sari = analytics.byAgent.find((a) => a.agentName === 'Sari');
+  assert.equal(sari?.count, 2);
+  assert.equal(sari?.avgRating, 4);
+  assert.equal(analytics.recentFeedback[0].id, 'c2');
+
+  const empty = buildCallAnalytics([]);
+  assert.equal(empty.total, 0);
+  assert.equal(empty.avgRating, null);
+  assert.equal(empty.answerRate, 0);
 });

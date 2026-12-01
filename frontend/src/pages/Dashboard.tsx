@@ -32,6 +32,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import StatCard from '../components/StatCard';
+import { CallAnalyticsPanel } from '../features/calling/CallAnalyticsPanel';
 import { Button } from '../components/ui/Button';
 import { useToast } from '../components/ui/ToastProvider';
 import { LoadingState, ErrorState, EmptyState } from '../components/ui/StateBlocks';
@@ -1216,6 +1217,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Voice & video call analytics with customer experience ratings */}
+      <CallAnalyticsPanel period={period} channel={selectedChannel} />
 
       {/* Chatwoot-style Conversation, SLA & CSAT Analytics */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 sm:gap-5">

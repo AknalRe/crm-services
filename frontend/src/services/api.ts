@@ -2102,6 +2102,20 @@ export const api = {
   leavePublicCall: async (token: string): Promise<void> => {
     await client.post(`/public/calls/${encodeURIComponent(token)}/leave`);
   },
+  submitPublicCallFeedback: async (
+    token: string,
+    payload: { rating: number; comment?: string }
+  ): Promise<{ ok: boolean; alreadySubmitted: boolean }> => {
+    const res = await client.post(`/public/calls/${encodeURIComponent(token)}/feedback`, payload);
+    return res.data.data;
+  },
+  getCallAnalytics: async (params?: {
+    period?: string;
+    channel?: string;
+  }): Promise<import('../types').CallAnalytics> => {
+    const res = await client.get('/dashboard/calls', { params });
+    return res.data.data;
+  },
 };
 
 export default api;

@@ -157,4 +157,21 @@ export default async function publicCallsRouter(fastify: FastifyInstance) {
       return reply.status(err?.statusCode || 500).send({ success: false, error: err.message });
     }
   });
+
+  // Customer submits experience rating after the call
+  fastify.post<{ Params: { token: string }; Body: { rating?: number; comment?: string } }>(
+    '/:token/feedback',
+    async (req, reply) => {
+      try {
+        const data = await callService.submitGuestFeedback({
+          token: req.params.token,
+          rating: Number(req.body?.rating),
+          comment: req.body?.comment,
+        });
+        return reply.send({ success: true, data });
+      } catch (err: any) {
+        return reply.status(err?.statusCode || 500).send({ success: false, error: err.message });
+      }
+    }
+  );
 }

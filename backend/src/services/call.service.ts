@@ -235,6 +235,134 @@ export function buildPublicCallUrl(baseUrl: string | null | undefined, token: st
   return cleanBase ? `${cleanBase}/call?token=${encoded}` : `/call?token=${encoded}`;
 }
 
+export interface CallAnalyticsInputRow {
+  id: string;
+  channel: string;
+  mediaType: string;
+  direction: string;
+  status: string;
+  answeredAt: Date | null;
+  durationSec: number;
+  agentName: string | null;
+  contactName: string;
+  feedbackRating: number | null;
+  feedbackComment: string | null;
+  feedbackSubmittedAt: Date | null;
+  startedAt: Date;
+}
+
+function roundOne(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+export function buildCallAnalytics(rows: CallAnalyticsInputRow[]) {
+  const total = rows.length;
+  const answeredRows = rows.filter((r) => Boolean(r.answeredAt));
+  const missed = rows.filter((r) => r.status === 'MISSED').length;
+  const rejected = rows.filter((r) => r.status === 'REJECTED').length;
+  const failed = rows.filter((r) => r.status === 'FAILED').length;
+  const totalDurationSec = answeredRows.reduce((sum, r) => sum + (r.durationSec || 0), 0);
+
+  const ratedRows = rows.filter(
+    (r) => typeof r.feedbackRating === 'number' && r.feedbackRating >= 1 && r.feedbackRating <= 5
+  );
+  const distribution: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  for (const r of ratedRows) distribution[r.feedbackRating as number] += 1;
+  const avgRating = ratedRows.length
+    ? roundOne(ratedRows.reduce((s, r) => s + (r.feedbackRating as number), 0) / ratedRows.length)
+    : null;
+
+  const byChannelMap = new Map<
+    string,
+    { channel: string; count: number; answered: number; ratingSum: number; ratingCount: number }
+  >();
+  const byAgentMap = new Map<
+    string,
+    { agentName: string; count: number; answered: number; ratingSum: number; ratingCount: number }
+  >();
+
+  for (const r of rows) {
+    const ch = (r.channel || 'WHATSAPP').toUpperCase();
+    const c = byChannelMap.get(ch) || { channel: ch, count: 0, answered: 0, ratingSum: 0, ratingCount: 0 };
+    c.count += 1;
+    if (r.answeredAt) c.answered += 1;
+    if (typeof r.feedbackRating === 'number') {
+      c.ratingSum += r.feedbackRating;
+      c.ratingCount += 1;
+    }
+    byChannelMap.set(ch, c);
+
+    const agentName = (r.agentName || '').trim();
+    if (agentName) {
+      const a = byAgentMap.get(agentName) || {
+        agentName,
+        count: 0,
+        answered: 0,
+        ratingSum: 0,
+        ratingCount: 0,
+      };
+      a.count += 1;
+      if (r.answeredAt) a.answered += 1;
+      if (typeof r.feedbackRating === 'number') {
+        a.ratingSum += r.feedbackRating;
+        a.ratingCount += 1;
+      }
+      byAgentMap.set(agentName, a);
+    }
+  }
+
+  const finalizeGroup = <T extends { count: number; answered: number; ratingSum: number; ratingCount: number }>(
+    g: T
+  ) => ({
+    ...g,
+    avgRating: g.ratingCount ? roundOne(g.ratingSum / g.ratingCount) : null,
+  });
+
+  return {
+    total,
+    answered: answeredRows.length,
+    missed,
+    rejected,
+    failed,
+    answerRate: total ? roundOne((answeredRows.length / total) * 100) : 0,
+    inbound: rows.filter((r) => r.direction === 'INBOUND').length,
+    outbound: rows.filter((r) => r.direction === 'OUTBOUND').length,
+    voiceCount: rows.filter((r) => r.mediaType === 'VOICE').length,
+    videoCount: rows.filter((r) => r.mediaType === 'VIDEO').length,
+    totalDurationSec,
+    avgDurationSec: answeredRows.length ? Math.round(totalDurationSec / answeredRows.length) : 0,
+    feedbackCount: ratedRows.length,
+    feedbackRate: answeredRows.length ? roundOne((ratedRows.length / answeredRows.length) * 100) : 0,
+    avgRating,
+    distribution,
+    byChannel: Array.from(byChannelMap.values())
+      .map(finalizeGroup)
+      .sort((a, b) => b.count - a.count),
+    byAgent: Array.from(byAgentMap.values())
+      .map(finalizeGroup)
+      .sort((a, b) => b.count - a.count),
+    recentFeedback: ratedRows
+      .slice()
+      .sort(
+        (a, b) =>
+          (b.feedbackSubmittedAt?.getTime() || b.startedAt.getTime()) -
+          (a.feedbackSubmittedAt?.getTime() || a.startedAt.getTime())
+      )
+      .slice(0, 10)
+      .map((r) => ({
+        id: r.id,
+        contactName: r.contactName,
+        channel: (r.channel || 'WHATSAPP').toUpperCase(),
+        mediaType: r.mediaType,
+        agentName: r.agentName,
+        rating: r.feedbackRating as number,
+        comment: r.feedbackComment,
+        durationSec: r.durationSec,
+        submittedAt: (r.feedbackSubmittedAt || r.startedAt).toISOString(),
+      })),
+  };
+}
+
 export function formatCallDuration(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds || 0));
   const mins = Math.floor(total / 60);
@@ -2143,8 +2271,120 @@ export class CallService {
       direction: row.direction as CallDirection,
       status: isExpired ? ('MISSED' as CallStatus) : (row.status as CallStatus),
       expired: Boolean(isExpired),
+      answered: Boolean(row.answeredAt),
+      feedbackSubmitted: row.feedbackRating !== null && row.feedbackRating !== undefined,
       iceServers: callConfig.iceServers,
     };
+  }
+
+  public async submitGuestFeedback(params: {
+    token: string;
+    rating: number;
+    comment?: string | null;
+  }) {
+    const clean = String(params.token || '').trim();
+    const rating = Math.round(Number(params.rating));
+    if (!clean || !Number.isFinite(rating) || rating < 1 || rating > 5) {
+      const err: any = new Error('Nilai pengalaman harus antara 1 sampai 5 bintang.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const [row] = await db
+      .select()
+      .from(callSessions)
+      .where(eq(callSessions.guestToken, clean))
+      .limit(1);
+    if (!row) {
+      const err: any = new Error('Ruang panggilan tidak ditemukan.');
+      err.statusCode = 404;
+      throw err;
+    }
+    if (!row.answeredAt) {
+      const err: any = new Error('Penilaian hanya dapat diberikan setelah panggilan tersambung.');
+      err.statusCode = 409;
+      throw err;
+    }
+    if (row.feedbackRating !== null && row.feedbackRating !== undefined) {
+      return { ok: true, alreadySubmitted: true };
+    }
+
+    const comment = String(params.comment || '').trim().slice(0, 500) || null;
+    const now = new Date();
+    await db
+      .update(callSessions)
+      .set({
+        feedbackRating: rating,
+        feedbackComment: comment,
+        feedbackSubmittedAt: now,
+        updatedAt: now,
+      })
+      .where(eq(callSessions.id, row.id));
+
+    liveEvents.emitForCompany(row.companyId, 'calls:update', {
+      action: 'feedback_submitted',
+      callId: row.id,
+      rating,
+    });
+    return { ok: true, alreadySubmitted: false };
+  }
+
+  public async getCallAnalytics(params: {
+    companyId?: string;
+    start?: Date | null;
+    end?: Date | null;
+    channel?: string | null;
+  }) {
+    const companyId = getActiveCompanyId(params.companyId);
+    const rows = await db
+      .select()
+      .from(callSessions)
+      .where(eq(callSessions.companyId, companyId))
+      .orderBy(desc(callSessions.startedAt))
+      .limit(5000);
+
+    const channelFilter = params.channel ? params.channel.trim().toUpperCase() : null;
+    const filtered = rows.filter((r) => {
+      if (channelFilter && (r.channel || '').toUpperCase() !== channelFilter) return false;
+      const t = r.startedAt.getTime();
+      if (params.start && t < params.start.getTime()) return false;
+      if (params.end && t > params.end.getTime()) return false;
+      return true;
+    });
+
+    const contactIds = Array.from(new Set(filtered.slice(0, 200).map((r) => r.contactId)));
+    const contactNameById = new Map<string, string>();
+    if (contactIds.length > 0) {
+      const contactRows = await db
+        .select({
+          id: contacts.id,
+          namaLengkap: contacts.namaLengkap,
+          namaPanggilan: contacts.namaPanggilan,
+        })
+        .from(contacts)
+        .where(inArray(contacts.id, contactIds));
+      for (const c of contactRows) {
+        contactNameById.set(c.id, c.namaPanggilan || c.namaLengkap);
+      }
+    }
+
+    return buildCallAnalytics(
+      filtered.map((r) => ({
+        id: r.id,
+        channel: r.channel,
+        mediaType: r.mediaType,
+        direction: r.direction,
+        status: r.status,
+        answeredAt: r.answeredAt,
+        durationSec: r.durationSec,
+        agentName: r.assignedAgentName,
+        contactName: contactNameById.get(r.contactId) || 'Pelanggan',
+        feedbackRating: r.feedbackRating,
+        feedbackComment: r.feedbackComment,
+        feedbackSubmittedAt: r.feedbackSubmittedAt,
+        startedAt: r.startedAt,
+      }))
+    );
   }
 
   public async guestJoinCall(token: string) {

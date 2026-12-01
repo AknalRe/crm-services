@@ -6,13 +6,18 @@ import {
   Phone,
   PhoneOff,
   RefreshCw,
+  Star,
   Video,
   VideoOff,
 } from 'lucide-react';
 import api from '../services/api';
 import { extractCallTokenFromLocation, getApiBaseUrl } from '../services/paths';
 import type { CallSignalPayload, PublicCallInfo } from '../types';
-import { WebRtcCallEngine, WebRtcConnectionState } from '../features/calling/webrtcEngine';
+import {
+  shouldMirrorLocalPreview,
+  WebRtcCallEngine,
+  WebRtcConnectionState,
+} from '../features/calling/webrtcEngine';
 
 function formatTimer(seconds: number): string {
   const m = Math.floor(seconds / 60);
@@ -37,6 +42,13 @@ export const PublicCallPage: React.FC = () => {
   const [isVideoOn, setIsVideoOn] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [joining, setJoining] = useState(false);
+  const [wasConnected, setWasConnected] = useState(false);
+  const [rating, setRating] = useState(0);
+  const [hoverRating, setHoverRating] = useState(0);
+  const [comment, setComment] = useState('');
+  const [sendingFeedback, setSendingFeedback] = useState(false);
+  const [feedbackSent, setFeedbackSent] = useState(false);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
 
   const engineRef = useRef<WebRtcCallEngine | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
@@ -109,6 +121,7 @@ export const PublicCallPage: React.FC = () => {
   useEffect(() => {
     if (connectionState !== 'connected') return;
     setPhase('active');
+    setWasConnected(true);
     const started = Date.now();
     const id = setInterval(() => {
       setElapsedSec(Math.max(0, Math.floor((Date.now() - started) / 1000)));
@@ -191,6 +204,22 @@ export const PublicCallPage: React.FC = () => {
     }
   };
 
+  const handleSendFeedback = async () => {
+    if (!token || rating < 1 || sendingFeedback) return;
+    setSendingFeedback(true);
+    setFeedbackError(null);
+    try {
+      await api.submitPublicCallFeedback(token, { rating, comment: comment.trim() || undefined });
+      setFeedbackSent(true);
+    } catch (err: any) {
+      setFeedbackError(
+        err?.response?.data?.error || 'Penilaian belum terkirim. Periksa koneksi internet lalu coba lagi.'
+      );
+    } finally {
+      setSendingFeedback(false);
+    }
+  };
+
   const toggleMute = () => {
     const next = !isMuted;
     engineRef.current?.setMuted(next);
@@ -239,18 +268,90 @@ export const PublicCallPage: React.FC = () => {
   }
 
   if (phase === 'ended') {
+    const canRate = (wasConnected || Boolean(info?.answered)) && !info?.feedbackSubmitted;
+    const ratingLabels = ['', 'Sangat kurang', 'Kurang', 'Cukup', 'Baik', 'Sangat baik'];
+    const shownRating = hoverRating || rating;
+
     return (
       <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-4 font-sans">
-        <div className="max-w-sm w-full bg-slate-900 border border-slate-800 rounded-xl p-6 text-center space-y-3">
-          <div className="w-12 h-12 rounded-full bg-slate-800 text-slate-300 mx-auto flex items-center justify-center">
-            <PhoneOff className="w-6 h-6" />
+        <div className="max-w-sm w-full bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
+          <div className="text-center space-y-2">
+            <div className="w-12 h-12 rounded-full bg-slate-800 text-slate-300 mx-auto flex items-center justify-center">
+              <PhoneOff className="w-6 h-6" />
+            </div>
+            <h1 className="text-base font-semibold">Panggilan Berakhir</h1>
+            <p className="text-sm text-slate-400">
+              Terima kasih telah menghubungi {info?.brandName || 'layanan kami'}.
+              {elapsedSec > 0 ? ` Durasi panggilan ${formatTimer(elapsedSec)}.` : ''}
+            </p>
           </div>
-          <h1 className="text-base font-semibold">Panggilan Berakhir</h1>
-          <p className="text-sm text-slate-400">
-            Terima kasih telah menghubungi {info?.brandName || 'layanan kami'}.
-            {elapsedSec > 0 ? ` Durasi panggilan ${formatTimer(elapsedSec)}.` : ''}
+
+          {canRate && !feedbackSent && (
+            <div className="space-y-3 border-t border-slate-800 pt-4">
+              <p className="text-sm font-medium text-white text-center">
+                Bagaimana pengalaman Anda dalam panggilan ini?
+              </p>
+              <div
+                className="flex items-center justify-center gap-1.5"
+                role="radiogroup"
+                aria-label="Nilai pengalaman panggilan"
+              >
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    role="radio"
+                    aria-checked={rating === n}
+                    aria-label={`${n} bintang`}
+                    onMouseEnter={() => setHoverRating(n)}
+                    onMouseLeave={() => setHoverRating(0)}
+                    onClick={() => setRating(n)}
+                    className="h-11 w-11 inline-flex items-center justify-center rounded-lg hover:bg-slate-800 transition-colors"
+                  >
+                    <Star
+                      className={`w-7 h-7 ${
+                        n <= shownRating
+                          ? 'fill-amber-400 text-amber-400'
+                          : 'text-slate-600'
+                      }`}
+                    />
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-center text-slate-400 h-4">
+                {shownRating > 0 ? ratingLabels[shownRating] : ''}
+              </p>
+              <textarea
+                rows={3}
+                maxLength={500}
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+                placeholder="Ceritakan pengalaman Anda (opsional)"
+                className="w-full rounded-lg bg-slate-950 border border-slate-700 text-sm text-white placeholder:text-slate-500 p-3 focus:outline-none focus:border-emerald-500"
+              />
+              {feedbackError && (
+                <p className="text-xs text-rose-300">{feedbackError}</p>
+              )}
+              <button
+                type="button"
+                disabled={rating < 1 || sendingFeedback}
+                onClick={() => void handleSendFeedback()}
+                className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors disabled:opacity-50"
+              >
+                {sendingFeedback ? 'Mengirim...' : 'Kirim Penilaian'}
+              </button>
+            </div>
+          )}
+
+          {feedbackSent && (
+            <p className="text-sm text-center text-emerald-300 border-t border-slate-800 pt-4">
+              Terima kasih, penilaian Anda sudah kami terima.
+            </p>
+          )}
+
+          <p className="text-xs text-center text-slate-500">
+            Anda dapat menutup halaman ini dengan aman.
           </p>
-          <p className="text-xs text-slate-500">Anda dapat menutup halaman ini dengan aman.</p>
         </div>
       </div>
     );
@@ -352,7 +453,9 @@ export const PublicCallPage: React.FC = () => {
               autoPlay
               muted
               playsInline
-              className="w-full h-full object-cover"
+              className={`w-full h-full object-cover ${
+                shouldMirrorLocalPreview(localStream) ? '-scale-x-100' : ''
+              }`}
             />
           </div>
         )}

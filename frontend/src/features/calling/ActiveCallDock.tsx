@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { CallSessionItem } from '../../types';
 import type { WebRtcConnectionState } from './webrtcEngine';
+import { shouldMirrorLocalPreview } from './webrtcEngine';
 import { useToast } from '../../components/ui/ToastProvider';
 
 interface ActiveCallDockProps {
@@ -199,7 +200,9 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     autoPlay
                     muted
                     playsInline
-                    className="w-full h-full object-cover"
+                    className={`w-full h-full object-cover ${
+                      shouldMirrorLocalPreview(localStream, isScreenSharing) ? '-scale-x-100' : ''
+                    }`}
                   />
                 </div>
               )}
