@@ -275,14 +275,14 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
             </div>
 
             {/* Video Stage (click small PiP preview to swap main/PiP positions) */}
-            <div className="relative flex-1 bg-slate-900 min-h-[340px] sm:min-h-[430px] flex items-center justify-center overflow-hidden p-2 sm:p-3">
+            <div className="relative flex-1 min-h-0 bg-slate-900 sm:min-h-[430px] flex items-center justify-center overflow-hidden p-0 sm:p-3">
               {/* Remote Video: Main stage by default, or clickable corner PiP when swapped */}
               <div
                 onClick={effectiveSwapped ? () => setIsSwapped(false) : undefined}
                 title={effectiveSwapped ? 'Klik untuk menukar tampilan video' : undefined}
                 className={
                   effectiveSwapped
-                    ? 'absolute bottom-3 right-3 z-20 w-36 sm:w-48 aspect-video rounded-lg overflow-hidden border border-white/25 bg-slate-950 shadow-lg cursor-pointer hover:border-indigo-400 transition-colors flex items-center justify-center'
+                    ? 'absolute bottom-3 right-3 z-20 w-24 aspect-[3/4] sm:w-48 sm:aspect-video rounded-xl sm:rounded-lg overflow-hidden border border-white/25 bg-slate-950 shadow-lg cursor-pointer hover:border-indigo-400 transition-colors flex items-center justify-center'
                     : hasRemoteVideo
                     ? 'w-full h-full flex items-center justify-center'
                     : 'hidden'
@@ -295,7 +295,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                   className={
                     effectiveSwapped
                       ? `w-full h-full object-cover ${hasRemoteVideo ? 'block' : 'hidden'}`
-                      : `max-w-full max-h-[62vh] rounded-lg object-contain bg-black shadow-md ${
+                      : `w-full h-full sm:w-auto sm:h-auto sm:max-w-full sm:max-h-[62vh] sm:rounded-lg object-cover sm:object-contain bg-black sm:shadow-md ${
                           hasRemoteVideo ? 'block' : 'hidden'
                         }`
                   }
@@ -333,7 +333,11 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                   className={
                     effectiveSwapped
                       ? 'w-full h-full flex items-center justify-center relative'
-                      : 'absolute bottom-3 right-3 z-20 w-36 sm:w-48 aspect-video rounded-lg overflow-hidden border border-white/25 bg-slate-950 shadow-lg cursor-pointer hover:border-indigo-400 transition-colors'
+                      : `absolute bottom-3 right-3 z-20 ${
+                          isScreenSharing
+                            ? 'w-36 aspect-video sm:w-48'
+                            : 'w-24 aspect-[3/4] sm:w-48 sm:aspect-video'
+                        } rounded-xl sm:rounded-lg overflow-hidden border border-white/25 bg-slate-950 shadow-lg cursor-pointer hover:border-indigo-400 transition-colors`
                   }
                 >
                   <video
@@ -343,7 +347,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     playsInline
                     className={
                       effectiveSwapped
-                        ? `max-w-full max-h-[62vh] rounded-lg object-contain bg-black shadow-md ${
+                        ? `w-full h-full sm:w-auto sm:h-auto sm:max-w-full sm:max-h-[62vh] sm:rounded-lg object-contain bg-black sm:shadow-md ${
                             mirrorLocal ? '-scale-x-100' : ''
                           }`
                         : `w-full h-full object-cover ${mirrorLocal ? '-scale-x-100' : ''}`
@@ -356,20 +360,22 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
               )}
             </div>
 
-            {/* Clean Light CRM Control Bar */}
-            <div className="px-3 sm:px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:py-3 bg-white border-t border-gray-200 flex items-center justify-between gap-2 flex-wrap shrink-0">
-              <div className="flex items-center gap-2 flex-wrap">
+            {/* Clean Light CRM Control Bar (1 compact centered row on mobile, labeled toolbar on desktop) */}
+            <div className="px-3 sm:px-4 pt-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:py-3 bg-white border-t border-gray-200 flex items-center justify-center sm:justify-between gap-2 shrink-0">
+              <div className="flex items-center justify-center gap-2 sm:gap-2">
                 <button
                   type="button"
                   onClick={onToggleMute}
-                  className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors ${
+                  title={isMuted ? 'Aktifkan mikrofon' : 'Bisukan mikrofon'}
+                  aria-label={isMuted ? 'Aktifkan mikrofon' : 'Bisukan mikrofon'}
+                  className={`h-11 w-11 sm:h-9 sm:w-auto sm:px-3 rounded-full sm:rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 border transition-colors shrink-0 ${
                     isMuted
                       ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
                       : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
                   }`}
                 >
                   {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-                  <span>{isMuted ? 'Suara Mati' : 'Mikrofon'}</span>
+                  <span className="hidden sm:inline">{isMuted ? 'Suara Mati' : 'Mikrofon'}</span>
                 </button>
 
                 {!isMetaNative && (
@@ -377,24 +383,27 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     <button
                       type="button"
                       onClick={onToggleVideo}
-                      className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors ${
+                      title={isVideoOn ? 'Matikan kamera' : 'Aktifkan kamera'}
+                      aria-label={isVideoOn ? 'Matikan kamera' : 'Aktifkan kamera'}
+                      className={`h-11 w-11 sm:h-9 sm:w-auto sm:px-3 rounded-full sm:rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 border transition-colors shrink-0 ${
                         isVideoOn
                           ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
                           : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
                       }`}
                     >
                       {isVideoOn ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
-                      <span>{isVideoOn ? 'Kamera Aktif' : 'Kamera'}</span>
+                      <span className="hidden sm:inline">{isVideoOn ? 'Kamera Aktif' : 'Kamera'}</span>
                     </button>
 
                     {isVideoOn && (
                       <button
                         type="button"
                         onClick={onSwitchCamera}
-                        className="h-9 px-2.5 rounded-lg bg-white text-gray-700 hover:bg-gray-50 border border-gray-200 text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                        className="h-11 w-11 sm:h-9 sm:w-auto sm:px-2.5 rounded-full sm:rounded-lg bg-white text-gray-700 hover:bg-gray-50 border border-gray-200 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors shrink-0"
                         title="Ganti kamera"
+                        aria-label="Ganti kamera"
                       >
-                        <RefreshCw className="w-3.5 h-3.5" />
+                        <RefreshCw className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                         <span className="hidden md:inline">Ganti Kamera</span>
                       </button>
                     )}
@@ -402,14 +411,16 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     <button
                       type="button"
                       onClick={onToggleScreenShare}
-                      className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors ${
+                      title={isScreenSharing ? 'Hentikan berbagi layar' : 'Bagikan layar'}
+                      aria-label={isScreenSharing ? 'Hentikan berbagi layar' : 'Bagikan layar'}
+                      className={`h-11 w-11 sm:h-9 sm:w-auto sm:px-3 rounded-full sm:rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 border transition-colors shrink-0 ${
                         isScreenSharing
                           ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
                           : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
                       }`}
                     >
                       <MonitorUp className="w-4 h-4" />
-                      <span>{isScreenSharing ? 'Hentikan Layar' : 'Bagikan Layar'}</span>
+                      <span className="hidden sm:inline">{isScreenSharing ? 'Hentikan Layar' : 'Bagikan Layar'}</span>
                     </button>
                   </>
                 )}
@@ -418,10 +429,12 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
               <button
                 type="button"
                 onClick={onEnd}
-                className="h-9 px-4 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                title="Akhiri panggilan"
+                aria-label="Akhiri panggilan"
+                className="h-11 px-4 sm:h-9 sm:px-4 rounded-full sm:rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors shrink-0"
               >
                 <PhoneOff className="w-4 h-4" />
-                <span>Akhiri Panggilan</span>
+                <span className="hidden sm:inline">Akhiri Panggilan</span>
               </button>
             </div>
           </div>

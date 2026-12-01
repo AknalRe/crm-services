@@ -54,6 +54,13 @@ export function waitForIceGathering(pc: RTCPeerConnection, timeoutMs = 3000): Pr
   });
 }
 
+function getPreferredCameraDimensions(): Pick<MediaTrackConstraints, 'width' | 'height'> {
+  const isPortrait = typeof window !== 'undefined' && window.innerHeight > window.innerWidth;
+  return isPortrait
+    ? { width: { ideal: 720, max: 1080 }, height: { ideal: 1280, max: 1280 } }
+    : { width: { ideal: 1280, max: 1280 }, height: { ideal: 720, max: 720 } };
+}
+
 export class WebRtcCallEngine {
   private pc: RTCPeerConnection | null = null;
   private localStream: MediaStream | null = null;
@@ -139,6 +146,7 @@ export class WebRtcCallEngine {
       );
     }
 
+    const dims = getPreferredCameraDimensions();
     const constraints: MediaStreamConstraints = {
       audio: opts.audioDeviceId
         ? { deviceId: { exact: opts.audioDeviceId }, echoCancellation: true, noiseSuppression: true }
@@ -146,8 +154,7 @@ export class WebRtcCallEngine {
       video: opts.video
         ? {
             facingMode: this.facingMode,
-            width: { ideal: 1280, max: 1280 },
-            height: { ideal: 720, max: 720 },
+            ...dims,
           }
         : false,
     };
@@ -308,8 +315,9 @@ export class WebRtcCallEngine {
 
     if (enabled && this.pc && this.trickleEnabled) {
       try {
+        const dims = getPreferredCameraDimensions();
         const camStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: this.facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+          video: { facingMode: this.facingMode, ...dims },
         });
         const track = camStream.getVideoTracks()[0];
         if (track) {
@@ -375,17 +383,17 @@ export class WebRtcCallEngine {
       this.localStream.removeTrack(old);
     }
 
+    const dims = getPreferredCameraDimensions();
     const attempts: MediaTrackConstraints[] = [];
     if (nextDeviceId) {
       attempts.push({
         deviceId: { exact: nextDeviceId },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
+        ...dims,
       });
     }
     attempts.push(
-      { facingMode: { exact: nextFacing }, width: { ideal: 1280 }, height: { ideal: 720 } },
-      { facingMode: nextFacing, width: { ideal: 1280 }, height: { ideal: 720 } },
+      { facingMode: { exact: nextFacing }, ...dims },
+      { facingMode: nextFacing, ...dims },
       { video: true } as any
     );
 
