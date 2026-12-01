@@ -292,6 +292,14 @@ const FAQS = [
 const FOCUS_RING =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2';
 
+// behind an app gateway the pages live under the same /app/<name> prefix as the application
+const LEGAL_PREFIX = window.location.pathname.match(/^\/app\/[^/]+/)?.[0] ?? '';
+const LEGAL_LINKS = [
+  ['privacy', 'Kebijakan Privasi'],
+  ['terms', 'Ketentuan Layanan'],
+  ['data-deletion', 'Penghapusan Data'],
+] as const;
+
 export const LandingPage: React.FC<LandingPageProps> = ({
   initialized,
   authenticated = false,
@@ -1336,6 +1344,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <a href={PANEL_INSTALL_URL} target="_top" className="hover:text-white transition-colors">
               Panduan Pemasangan
             </a>
+            {LEGAL_LINKS.map(([path, label]) => (
+              <a key={path} href={`${LEGAL_PREFIX}/${path}`} className="hover:text-white transition-colors">
+                {label}
+              </a>
+            ))}
           </div>
         </div>
       </footer>
