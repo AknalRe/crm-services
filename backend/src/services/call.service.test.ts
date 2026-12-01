@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  buildPublicCallUrl,
+  callSignalHub,
+  checkAndTouchWahaInboundCooldown,
+  DEFAULT_CALL_CONFIG,
+  extractMetaPermissionReplies,
+  extractMetaWebhookCallEvents,
+  formatCallDuration,
+  renderCallTemplate,
+  resetWahaInboundCooldownForTests,
+  resolveChannelCallCapabilities,
+  sanitizeCallConfig,
+} from './call.service';
+import { REQUIRED_WAHA_WEBHOOK_EVENTS } from './waha.service';
+
+test('resolveChannelCallCapabilities adapts accurately per channel, permission, and group status', () => {
+  // 1. WhatsApp Official (Meta Cloud API) without granted permission
+  const metaNone = resolveChannelCallCapabilities({
+    channel: 'WHATSAPP_CLOUD',
+    callConfig: DEFAULT_CALL_CONFIG,
+    metaPermissionStatus: null,
+  });
+  assert.equal(metaNone.enabled, true);
+  assert.equal(metaNone.voiceOutbound.mode, 'META_CLOUD');
+  assert.equal(metaNone.voiceOutbound.fallbackMode, 'WEBRTC_ROOM');
+  assert.equal(metaNone.voiceOutbound.requiresPermission, true);
+  assert.equal(metaNone.voiceOutbound.permissionStatus, 'NONE');
+  assert.equal(metaNone.voiceInbound.mode, 'META_CLOUD');
+  assert.equal(metaNone.videoOutbound.supported, true);
+  assert.equal(metaNone.videoOutbound.mode, 'WEBRTC_ROOM');
+
+  // 2. WhatsApp Official with expired permission flips to EXPIRED
+  const metaExpired = resolveChannelCallCapabilities({
+    channel: 'WHATSAPP_CLOUD',
+    callConfig: DEFAULT_CALL_CONFIG,
+    metaPermissionStatus: 'GRANTED',
+    metaPermissionExpiresAt: new Date(Date.now() - 60_000),
+  });
+  assert.equal(metaExpired.voiceOutbound.permissionStatus, 'EXPIRED');
+
+  // 3. WhatsApp WAHA uses WebRTC Room with inbound auto-redirect
+  const wahaCaps = resolveChannelCallCapabilities({
+    channel: 'WHATSAPP',
+    callConfig: DEFAULT_CALL_CONFIG,
+  });
+  assert.equal(wahaCaps.voiceOutbound.mode, 'WEBRTC_ROOM');
+  assert.equal(wahaCaps.voiceOutbound.requiresPermission, false);
+  assert.equal(wahaCaps.voiceInbound.autoRedirectLink, true);
+  assert.equal(wahaCaps.videoOutbound.supported, true);
+
+  // 4. Instagram / Telegram supports outbound voice & video via WebRTC link
+  const igCaps = resolveChannelCallCapabilities({
+    channel: 'INSTAGRAM',
+    callConfig: DEFAULT_CALL_CONFIG,
+  });
+  assert.equal(igCaps.enabled, true);
+  assert.equal(igCaps.voiceOutbound.mode, 'WEBRTC_ROOM');
+  assert.equal(igCaps.voiceInbound.supported, false);
+  assert.equal(igCaps.videoOutbound.supported, true);
+
+  // 5. Group chats disable direct calling cleanly
+  const groupCaps = resolveChannelCallCapabilities({
+    channel: 'WHATSAPP',
+    isGroup: true,
+    callConfig: DEFAULT_CALL_CONFIG,
+  });
+  assert.equal(groupCaps.enabled, false);
+  assert.equal(groupCaps.isGroup, true);
+  assert.ok(groupCaps.disabledReason);
+});
+
+test('sanitizeCallConfig clamps timeouts, preserves TURN credentials, and falls back safely', () => {
+  const cfg = sanitizeCallConfig({
+    enabled: true,
+    allowVideoCall: false,
+    metaRingTimeoutSeconds: 99,
+    guestLinkExpiryMinutes: 2,
+    publicBaseUrl: 'https://crm.example.com///',
+    iceServers: [
+      { urls: 'turn:turn.example.com:3478', username: 'u1', credential: 'p1' },
+      { urls: '' },
+    ],
+  });
+
+  assert.equal(cfg.allowVideoCall, false);
+  assert.equal(cfg.metaRingTimeoutSeconds, 30);
+  assert.equal(cfg.guestLinkExpiryMinutes, 5);
+  assert.equal(cfg.publicBaseUrl, 'https://crm.example.com');
+  assert.equal(cfg.iceServers.length, 1);
+  assert.equal(cfg.iceServers[0].urls, 'turn:turn.example.com:3478');
+  assert.equal(cfg.iceServers[0].username, 'u1');
+
+  assert.equal(
+    buildPublicCallUrl('https://crm.example.com/call/', 'tok_abc'),
+    'https://crm.example.com/call?token=tok_abc'
+  );
+  assert.equal(
+    renderCallTemplate('Halo {nama}, gabung {tipe_panggilan}: {link_panggilan}', {
+      nama: 'Budi',
+      tipe_panggilan: 'Video Call',
+      link_panggilan: 'https://crm.example.com/call?token=1',
+    }),
+    'Halo Budi, gabung Video Call: https://crm.example.com/call?token=1'
+  );
+  assert.equal(formatCallDuration(125), '02:05');
+});
+
+test('extractMetaWebhookCallEvents and extractMetaPermissionReplies parse Cloud API payloads accurately', () => {
+  const callEvents = extractMetaWebhookCallEvents({
+    calls: [
+      {
+        id: 'wacid.12345',
+        from: '628123456789',
+        to: '628999888777',
+        event: 'connect',
+        direction: 'USER_INITIATED',
+        session: {
+          sdp_type: 'offer',
+          sdp: 'v=0\r\no=- 123 2 IN IP4 127.0.0.1',
+        },
+      },
+      {
+        id: 'wacid.12345',
+        event: 'terminate',
+        status: 'COMPLETED',
+      },
+    ],
+  });
+
+  assert.equal(callEvents.length, 2);
+  assert.equal(callEvents[0].callId, 'wacid.12345');
+  assert.equal(callEvents[0].event, 'connect');
+  assert.equal(callEvents[0].sdpType, 'offer');
+  assert.ok(callEvents[0].sdp?.startsWith('v=0'));
+  assert.equal(callEvents[1].event, 'terminate');
+  assert.equal(callEvents[1].status, 'COMPLETED');
+
+  const permReplies = extractMetaPermissionReplies({
+    messages: [
+      {
+        from: '628123456789',
+        type: 'interactive',
+        interactive: {
+          type: 'call_permission_reply',
+          call_permission_reply: {
+            response: 'accept',
+            expiration_timestamp: 1800000000,
+          },
+        },
+      },
+      {
+        from: '628111222333',
+        type: 'interactive',
+        interactive: {
+          type: 'call_permission_reply',
+          call_permission_reply: {
+            response: 'reject',
+          },
+        },
+      },
+    ],
+  });
+
+  assert.equal(permReplies.length, 2);
+  assert.equal(permReplies[0].response, 'GRANTED');
+  assert.equal(permReplies[0].expirationTimestamp, 1800000000);
+  assert.equal(permReplies[1].response, 'REVOKED');
+});
+
+test('WAHA inbound call cooldown prevents duplicate auto-replies and webhook list includes call events', () => {
+  resetWahaInboundCooldownForTests();
+  const t0 = 1_700_000_000_000;
+  assert.equal(checkAndTouchWahaInboundCooldown('c1', 'sales', '62812@c.us', t0), true);
+  assert.equal(checkAndTouchWahaInboundCooldown('c1', 'sales', '62812@c.us', t0 + 10_000), false);
+  assert.equal(checkAndTouchWahaInboundCooldown('c1', 'sales', '62812@c.us', t0 + 61_000), true);
+
+  assert.equal(REQUIRED_WAHA_WEBHOOK_EVENTS.includes('call.received'), true);
+  assert.equal(REQUIRED_WAHA_WEBHOOK_EVENTS.includes('call.accepted'), true);
+  assert.equal(REQUIRED_WAHA_WEBHOOK_EVENTS.includes('call.rejected'), true);
+});
+
+test('callSignalHub buffers signals and replays them cleanly for late subscribers', () => {
+  const callId = 'test-call-buffer-1';
+  callSignalHub.clear(callId);
+
+  callSignalHub.pushToGuest(callId, {
+    kind: 'answer',
+    sdp: 'v=0 answer',
+    from: 'agent',
+    sentAt: new Date().toISOString(),
+  });
+
+  const received: string[] = [];
+  const unsub = callSignalHub.subscribeGuest(
+    callId,
+    (sig) => {
+      received.push(`${sig.kind}:${sig.sdp || ''}`);
+    },
+    true
+  );
+
+  callSignalHub.pushToGuest(callId, {
+    kind: 'ice',
+    candidate: { candidate: 'cand1' },
+    from: 'agent',
+    sentAt: new Date().toISOString(),
+  });
+
+  unsub();
+  callSignalHub.clear(callId);
+
+  assert.deepEqual(received, ['answer:v=0 answer', 'ice:']);
+});

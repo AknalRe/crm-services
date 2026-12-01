@@ -1,0 +1,479 @@
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import api from '../../services/api';
+import { subscribeLiveEvent } from '../../services/liveEvents';
+import type {
+  CallIceServer,
+  CallMediaType,
+  CallProvider as CallProviderMode,
+  CallSessionItem,
+  CallSignalPayload,
+} from '../../types';
+import { useToast } from '../../components/ui/ToastProvider';
+import { ringtonePlayer } from './ringtone';
+import { WebRtcCallEngine, WebRtcConnectionState } from './webrtcEngine';
+import { IncomingCallModal } from './IncomingCallModal';
+import { ActiveCallDock } from './ActiveCallDock';
+
+export interface StartOutboundCallInput {
+  conversationId: string;
+  mediaType: CallMediaType;
+  mode?: 'AUTO' | CallProviderMode;
+}
+
+interface CallContextValue {
+  activeCall: CallSessionItem | null;
+  incomingCall: CallSessionItem | null;
+  connectionState: WebRtcConnectionState;
+  localStream: MediaStream | null;
+  remoteStream: MediaStream | null;
+  isMuted: boolean;
+  isVideoOn: boolean;
+  isScreenSharing: boolean;
+  isExpanded: boolean;
+  setIsExpanded: (v: boolean) => void;
+  busy: boolean;
+  startOutboundCall: (input: StartOutboundCallInput) => Promise<CallSessionItem | null>;
+  requestMetaPermission: (conversationId: string) => Promise<boolean>;
+  acceptIncomingCall: (callOverride?: CallSessionItem) => Promise<void>;
+  rejectIncomingCall: (callOverride?: CallSessionItem) => Promise<void>;
+  endActiveCall: () => Promise<void>;
+  toggleMute: () => void;
+  toggleVideo: () => Promise<void>;
+  toggleScreenShare: () => Promise<void>;
+  switchCamera: () => Promise<void>;
+}
+
+const CallContext = createContext<CallContextValue | null>(null);
+
+export const useCall = (): CallContextValue => {
+  const ctx = useContext(CallContext);
+  if (!ctx) {
+    throw new Error('useCall harus digunakan di dalam CallProvider');
+  }
+  return ctx;
+};
+
+interface CallProviderProps {
+  enabled: boolean;
+  currentAgentId?: string | null;
+  children: React.ReactNode;
+}
+
+export const CallProvider: React.FC<CallProviderProps> = ({
+  enabled,
+  currentAgentId,
+  children,
+}) => {
+  const toast = useToast();
+  const [activeCall, setActiveCall] = useState<CallSessionItem | null>(null);
+  const [incomingCall, setIncomingCall] = useState<CallSessionItem | null>(null);
+  const [incomingIceServers, setIncomingIceServers] = useState<CallIceServer[]>([]);
+  const [connectionState, setConnectionState] = useState<WebRtcConnectionState>('idle');
+  const [localStream, setLocalStream] = useState<MediaStream | null>(null);
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isVideoOn, setIsVideoOn] = useState(false);
+  const [isScreenSharing, setIsScreenSharing] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const engineRef = useRef<WebRtcCallEngine | null>(null);
+  const activeCallRef = useRef<CallSessionItem | null>(null);
+  const incomingCallRef = useRef<CallSessionItem | null>(null);
+
+  activeCallRef.current = activeCall;
+  incomingCallRef.current = incomingCall;
+
+  const cleanupEngine = useCallback(() => {
+    ringtonePlayer.stop();
+    if (engineRef.current) {
+      engineRef.current.destroy();
+      engineRef.current = null;
+    }
+    setLocalStream(null);
+    setRemoteStream(null);
+    setConnectionState('idle');
+    setIsMuted(false);
+    setIsVideoOn(false);
+    setIsScreenSharing(false);
+  }, []);
+
+  const createEngineForCall = useCallback(
+    (callId: string, iceServers: CallIceServer[]) => {
+      cleanupEngine();
+      const engine = new WebRtcCallEngine(iceServers, {
+        onLocalStream: (s) => {
+          setLocalStream(s);
+          setIsVideoOn(Boolean(s && s.getVideoTracks().some((t) => t.enabled)));
+        },
+        onRemoteStream: (s) => setRemoteStream(s),
+        onConnectionStateChange: (st) => setConnectionState(st),
+        onSignalOut: async (signal) => {
+          try {
+            await api.sendAgentCallSignal(callId, signal);
+          } catch (err: any) {
+            console.warn('[CallProvider] Gagal mengirim sinyal panggilan:', err?.message);
+          }
+        },
+      });
+      engineRef.current = engine;
+      return engine;
+    },
+    [cleanupEngine]
+  );
+
+  // Subscribe to real-time call SSE events when logged in
+  useEffect(() => {
+    if (!enabled) {
+      cleanupEngine();
+      setActiveCall(null);
+      setIncomingCall(null);
+      return;
+    }
+
+    const unsubIncoming = subscribeLiveEvent('calls:incoming', (evt) => {
+      const payload = evt?.data || evt || {};
+      const call = payload.call as CallSessionItem | undefined;
+      if (!call?.id) return;
+
+      // Ignore if already in another active call with the same ID
+      if (activeCallRef.current?.id === call.id) return;
+
+      setIncomingCall(call);
+      setIncomingIceServers(Array.isArray(payload.iceServers) ? payload.iceServers : []);
+      ringtonePlayer.start();
+    });
+
+    const unsubUpdate = subscribeLiveEvent('calls:update', (evt) => {
+      const payload = evt?.data || evt || {};
+      const call = payload.call as CallSessionItem | undefined;
+      const action = String(payload.action || '');
+      if (!call?.id) return;
+
+      // If another agent claimed the incoming call, stop ringing immediately
+      if (
+        incomingCallRef.current?.id === call.id &&
+        (action === 'accepted' ||
+          action === 'rejected' ||
+          action === 'ended' ||
+          call.status === 'ACTIVE' ||
+          call.status === 'ENDED' ||
+          call.status === 'REJECTED' ||
+          call.status === 'MISSED')
+      ) {
+        if (action === 'accepted' && payload.claimedByAgentId && payload.claimedByAgentId !== currentAgentId) {
+          toast.info(`Panggilan dari ${call.contactName} telah diangkat oleh ${call.assignedAgentName || 'CS lain'}.`);
+        }
+        ringtonePlayer.stop();
+        setIncomingCall(null);
+      }
+
+      if (activeCallRef.current?.id === call.id) {
+        if (call.status === 'ENDED' || call.status === 'REJECTED' || call.status === 'MISSED' || call.status === 'FAILED') {
+          cleanupEngine();
+          setActiveCall(null);
+          setIsExpanded(false);
+          if (call.status === 'MISSED') {
+            toast.info(`Panggilan dengan ${call.contactName} tidak terjawab.`);
+          } else if (call.status === 'ENDED') {
+            toast.info(`Panggilan dengan ${call.contactName} selesai.`);
+          }
+        } else {
+          setActiveCall(call);
+        }
+      }
+    });
+
+    const unsubSignal = subscribeLiveEvent('calls:signal', (evt) => {
+      const payload = evt?.data || evt || {};
+      const callId = String(payload.callId || '');
+      const signal = payload.signal as CallSignalPayload | undefined;
+      if (!callId || !signal) return;
+      if (activeCallRef.current?.id !== callId) return;
+      if (!engineRef.current) return;
+
+      void engineRef.current.handleIncomingSignal(signal).catch((err) => {
+        console.warn('[CallProvider] Signal handling error:', err?.message);
+      });
+    });
+
+    return () => {
+      unsubIncoming();
+      unsubUpdate();
+      unsubSignal();
+    };
+  }, [enabled, currentAgentId, cleanupEngine, toast]);
+
+  // Cleanup media tracks on unmount
+  useEffect(() => {
+    return () => {
+      cleanupEngine();
+    };
+  }, [cleanupEngine]);
+
+  const requestMetaPermission = useCallback(
+    async (conversationId: string): Promise<boolean> => {
+      setBusy(true);
+      try {
+        await api.requestMetaCallPermission({ conversationId });
+        toast.success('Permintaan izin telepon WhatsApp Official telah dikirim ke pelanggan.');
+        return true;
+      } catch (err: any) {
+        toast.error(err?.response?.data?.error || err?.message || 'Gagal mengirim permintaan izin telepon.');
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [toast]
+  );
+
+  const startOutboundCall = useCallback(
+    async (input: StartOutboundCallInput): Promise<CallSessionItem | null> => {
+      if (activeCallRef.current) {
+        toast.error('Selesaikan panggilan yang sedang aktif terlebih dahulu.');
+        return null;
+      }
+      setBusy(true);
+      try {
+        const capData = await api.getConversationCallCapabilities(input.conversationId);
+        const { capabilities, iceServers } = capData;
+        if (!capabilities.enabled) {
+          toast.error(capabilities.disabledReason || 'Panggilan tidak tersedia di percakapan ini.');
+          return null;
+        }
+
+        const preferMetaNative =
+          capabilities.channel === 'WHATSAPP_CLOUD' &&
+          input.mediaType === 'VOICE' &&
+          (input.mode === 'META_CLOUD' || (!input.mode || input.mode === 'AUTO'));
+
+        if (preferMetaNative) {
+          if (capabilities.voiceOutbound.permissionStatus !== 'GRANTED') {
+            toast.info(
+              'Pelanggan belum menyetujui izin telepon WhatsApp Official. Kirim permintaan izin dulu atau gunakan tautan panggilan web.'
+            );
+            return null;
+          }
+
+          // Create WebRTC SDP offer first so Meta Cloud API can ring immediately
+          const tempEngine = new WebRtcCallEngine(iceServers, {
+            onLocalStream: (s) => setLocalStream(s),
+            onRemoteStream: (s) => setRemoteStream(s),
+            onConnectionStateChange: (st) => setConnectionState(st),
+          });
+          engineRef.current = tempEngine;
+          const sdpOffer = await tempEngine.createMetaOutboundOffer();
+
+          const res = await api.startOutboundCall({
+            conversationId: input.conversationId,
+            mediaType: 'VOICE',
+            mode: 'META_CLOUD',
+            sdpOffer,
+          });
+          setActiveCall(res.call);
+          setIsExpanded(false);
+          toast.success(`Menghubungi ${res.call.contactName} melalui WhatsApp Official...`);
+          return res.call;
+        }
+
+        // WEBRTC_ROOM flow (WAHA voice/video, Meta video, or other omnichannel)
+        const res = await api.startOutboundCall({
+          conversationId: input.conversationId,
+          mediaType: input.mediaType,
+          mode: 'WEBRTC_ROOM',
+        });
+
+        const engine = createEngineForCall(res.call.id, res.iceServers || iceServers);
+        await engine.prepareRoomAsResponder(input.mediaType);
+
+        setActiveCall(res.call);
+        setIsExpanded(input.mediaType === 'VIDEO');
+        toast.success(
+          `Tautan ${input.mediaType === 'VIDEO' ? 'Video Call' : 'Panggilan Suara'} terkirim ke ${res.call.contactName}. Menunggu pelanggan bergabung.`
+        );
+        return res.call;
+      } catch (err: any) {
+        cleanupEngine();
+        toast.error(err?.response?.data?.error || err?.message || 'Gagal memulai panggilan.');
+        return null;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [createEngineForCall, cleanupEngine, toast]
+  );
+
+  const acceptIncomingCall = useCallback(
+    async (callOverride?: CallSessionItem) => {
+      const target = callOverride || incomingCallRef.current;
+      if (!target) return;
+      if (activeCallRef.current && activeCallRef.current.id !== target.id) {
+        toast.error('Selesaikan panggilan aktif saat ini terlebih dahulu.');
+        return;
+      }
+
+      ringtonePlayer.stop();
+      setBusy(true);
+      try {
+        if (target.provider === 'META_CLOUD') {
+          if (!target.remoteSdpOffer) {
+            throw new Error('Data panggilan WhatsApp Official tidak lengkap (SDP tidak ditemukan).');
+          }
+          const engine = createEngineForCall(target.id, incomingIceServers);
+          const sdpAnswer = await engine.acceptMetaInboundOffer(target.remoteSdpOffer);
+          const res = await api.acceptCall(target.id, sdpAnswer);
+          setIncomingCall(null);
+          setActiveCall(res.call);
+          setIsExpanded(false);
+          return;
+        }
+
+        // WEBRTC_ROOM inbound call
+        const engine = createEngineForCall(target.id, incomingIceServers);
+        await engine.prepareRoomAsResponder(target.mediaType);
+        const res = await api.acceptCall(target.id);
+        setIncomingCall(null);
+        setActiveCall(res.call);
+        setIsExpanded(target.mediaType === 'VIDEO');
+
+        // Replay any buffered offer/ICE signals sent by customer before agent clicked accept
+        for (const sig of res.bufferedSignals || []) {
+          await engine.handleIncomingSignal(sig);
+        }
+      } catch (err: any) {
+        cleanupEngine();
+        toast.error(err?.response?.data?.error || err?.message || 'Gagal mengangkat panggilan.');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [createEngineForCall, cleanupEngine, incomingIceServers, toast]
+  );
+
+  const rejectIncomingCall = useCallback(
+    async (callOverride?: CallSessionItem) => {
+      const target = callOverride || incomingCallRef.current;
+      if (!target) return;
+      ringtonePlayer.stop();
+      setIncomingCall(null);
+      try {
+        await api.rejectCall(target.id, 'agent_rejected');
+      } catch {
+        // Ignore reject network errors
+      }
+    },
+    []
+  );
+
+  const endActiveCall = useCallback(async () => {
+    const target = activeCallRef.current;
+    cleanupEngine();
+    setActiveCall(null);
+    setIsExpanded(false);
+    if (!target) return;
+    try {
+      await api.endCall(target.id, 'completed');
+    } catch {
+      // Ignore end network errors
+    }
+  }, [cleanupEngine]);
+
+  const toggleMute = useCallback(() => {
+    const next = !isMuted;
+    engineRef.current?.setMuted(next);
+    setIsMuted(next);
+  }, [isMuted]);
+
+  const toggleVideo = useCallback(async () => {
+    if (!engineRef.current) return;
+    if (activeCallRef.current?.provider === 'META_CLOUD') {
+      toast.info('Panggilan WhatsApp Official saat ini hanya mendukung audio.');
+      return;
+    }
+    const next = await engineRef.current.setVideoEnabled(!isVideoOn);
+    setIsVideoOn(next);
+    if (next) setIsExpanded(true);
+  }, [isVideoOn, toast]);
+
+  const toggleScreenShare = useCallback(async () => {
+    if (!engineRef.current) return;
+    if (activeCallRef.current?.provider === 'META_CLOUD') {
+      toast.info('Berbagi layar hanya tersedia pada ruang panggilan web.');
+      return;
+    }
+    try {
+      const next = await engineRef.current.setScreenShare(!isScreenSharing);
+      setIsScreenSharing(next);
+      if (next) setIsExpanded(true);
+    } catch (err: any) {
+      toast.error(err?.message || 'Gagal mengaktifkan berbagi layar.');
+    }
+  }, [isScreenSharing, toast]);
+
+  const switchCamera = useCallback(async () => {
+    if (!engineRef.current) return;
+    try {
+      await engineRef.current.switchCamera();
+    } catch (err: any) {
+      toast.error(err?.message || 'Gagal mengganti kamera.');
+    }
+  }, [toast]);
+
+  return (
+    <CallContext.Provider
+      value={{
+        activeCall,
+        incomingCall,
+        connectionState,
+        localStream,
+        remoteStream,
+        isMuted,
+        isVideoOn,
+        isScreenSharing,
+        isExpanded,
+        setIsExpanded,
+        busy,
+        startOutboundCall,
+        requestMetaPermission,
+        acceptIncomingCall,
+        rejectIncomingCall,
+        endActiveCall,
+        toggleMute,
+        toggleVideo,
+        toggleScreenShare,
+        switchCamera,
+      }}
+    >
+      {children}
+
+      {incomingCall && (
+        <IncomingCallModal
+          call={incomingCall}
+          busy={busy}
+          onAccept={() => void acceptIncomingCall(incomingCall)}
+          onReject={() => void rejectIncomingCall(incomingCall)}
+        />
+      )}
+
+      {activeCall && (
+        <ActiveCallDock
+          call={activeCall}
+          connectionState={connectionState}
+          localStream={localStream}
+          remoteStream={remoteStream}
+          isMuted={isMuted}
+          isVideoOn={isVideoOn}
+          isScreenSharing={isScreenSharing}
+          isExpanded={isExpanded}
+          onToggleExpand={() => setIsExpanded((v) => !v)}
+          onToggleMute={toggleMute}
+          onToggleVideo={() => void toggleVideo()}
+          onToggleScreenShare={() => void toggleScreenShare()}
+          onSwitchCamera={() => void switchCamera()}
+          onEnd={() => void endActiveCall()}
+        />
+      )}
+    </CallContext.Provider>
+  );
+};

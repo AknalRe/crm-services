@@ -210,6 +210,9 @@ export const REQUIRED_WAHA_WEBHOOK_EVENTS = [
   'presence.update',
   'poll.vote',
   'poll.vote.failed',
+  'call.received',
+  'call.accepted',
+  'call.rejected',
 ] as const;
 
 export function isPrivateOrInternalUrl(rawUrl?: string | null): boolean {
@@ -3658,6 +3661,39 @@ export class WahaService {
         throw err;
       }
     });
+  }
+
+  /**
+   * Reject an incoming WhatsApp call on WAHA (POST /api/{session}/calls/reject)
+   */
+  public async rejectCall(
+    from: string,
+    callId: string,
+    sessionName?: string,
+    companyIdOverride?: string
+  ): Promise<{ success: boolean; error?: string }> {
+    const cleanFrom = String(from || '').trim();
+    const cleanCallId = String(callId || '').trim();
+    if (!cleanFrom || !cleanCallId) {
+      return { success: false, error: 'Parameter from atau callId tidak valid' };
+    }
+    try {
+      const conf = await this.getConfig(false, companyIdOverride);
+      const targetSession = (sessionName || conf.session || 'default').trim() || 'default';
+      const client = this.createHttpClient(conf.baseUrl, conf.apiKey, 10000);
+      await client.post(
+        `/api/${encodeURIComponent(targetSession)}/calls/reject`,
+        {
+          from: cleanFrom,
+          id: cleanCallId,
+        },
+        { timeout: 10000 }
+      );
+      return { success: true };
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || err?.message || 'Gagal menolak panggilan WAHA';
+      return { success: false, error: String(msg) };
+    }
   }
 
   /**

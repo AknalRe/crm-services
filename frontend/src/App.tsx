@@ -22,7 +22,9 @@ import Tracking from './pages/Tracking';
 import Conversations from './pages/Conversations';
 import Settings from './pages/Settings';
 import PublicCsatPage from './pages/PublicCsatPage';
+import PublicCallPage from './pages/PublicCallPage';
 import PublicChannelConnectPage from './pages/PublicChannelConnectPage';
+import { CallProvider } from './features/calling/CallProvider';
 import LandingPage from './pages/LandingPage';
 import GuidePage from './pages/GuidePage';
 import api from './services/api';
@@ -36,6 +38,7 @@ import {
   getGuidePath,
   getLandingPath,
   getLoginPath,
+  isCallPathname,
   isConnectChannelPathname,
   isCsatPathname,
   isGuidePathname,
@@ -766,6 +769,7 @@ function AppShell() {
   }
 
   return (
+    <CallProvider enabled={Boolean(authStatus?.authenticated)} currentAgentId={authStatus?.user?.id || null}>
     <div className="flex h-screen supports-[height:100dvh]:h-dvh bg-[#F5F6FA] text-gray-900 overflow-hidden font-sans">
       <Sidebar
         currentTab={currentTab}
@@ -969,6 +973,7 @@ function AppShell() {
         initialView={plansInitialView}
       />
     </div>
+    </CallProvider>
   );
 }
 
@@ -1022,6 +1027,8 @@ class AppErrorBoundary extends React.Component<
 export function App() {
   const isCsatRoute =
     typeof window !== 'undefined' && isCsatPathname(window.location.pathname);
+  const isCallRoute =
+    typeof window !== 'undefined' && isCallPathname(window.location.pathname);
   const isConnectChannelRoute =
     typeof window !== 'undefined' && isConnectChannelPathname(window.location.pathname);
 
@@ -1029,6 +1036,14 @@ export function App() {
     return (
       <ToastProvider>
         <PublicCsatPage />
+      </ToastProvider>
+    );
+  }
+
+  if (isCallRoute) {
+    return (
+      <ToastProvider>
+        <PublicCallPage />
       </ToastProvider>
     );
   }

@@ -1973,6 +1973,134 @@ export const api = {
     const res = await client.get(`/conversations/${conversationId}/messages/${messageId}/receipts`);
     return res.data.data;
   },
+
+  // Voice & Video Calling (Channel-Aware: Meta Cloud API + WAHA / Omnichannel WebRTC)
+  getCallConfig: async (): Promise<import('../types').CallConfig> => {
+    const res = await client.get('/calls/config');
+    return res.data.data;
+  },
+  updateCallConfig: async (
+    payload: Partial<import('../types').CallConfig>
+  ): Promise<import('../types').CallConfig> => {
+    const res = await client.put('/calls/config', payload);
+    return res.data.data;
+  },
+  getConversationCallCapabilities: async (
+    conversationId: string
+  ): Promise<{
+    capabilities: import('../types').ChannelCallCapabilities;
+    iceServers: import('../types').CallIceServer[];
+    activeCall: import('../types').CallSessionItem | null;
+  }> => {
+    const res = await client.get(`/calls/capabilities/${conversationId}`);
+    return res.data.data;
+  },
+  listActiveCalls: async (): Promise<import('../types').CallSessionItem[]> => {
+    const res = await client.get('/calls/active');
+    return res.data.data || [];
+  },
+  listCallHistory: async (params?: {
+    conversationId?: string;
+    limit?: number;
+  }): Promise<import('../types').CallSessionItem[]> => {
+    const res = await client.get('/calls/history', { params });
+    return res.data.data || [];
+  },
+  requestMetaCallPermission: async (payload: {
+    conversationId: string;
+    customMessage?: string;
+  }): Promise<{ status: string; requestedAt: string }> => {
+    const res = await client.post('/calls/request-permission', payload);
+    return res.data.data;
+  },
+  startOutboundCall: async (payload: {
+    conversationId: string;
+    mediaType: import('../types').CallMediaType;
+    mode?: 'AUTO' | import('../types').CallProvider;
+    sdpOffer?: string;
+  }): Promise<{
+    call: import('../types').CallSessionItem;
+    iceServers: import('../types').CallIceServer[];
+  }> => {
+    const res = await client.post('/calls/outbound', payload);
+    return res.data.data;
+  },
+  submitMetaOutboundSdpOffer: async (
+    callId: string,
+    sdpOffer: string
+  ): Promise<import('../types').CallSessionItem> => {
+    const res = await client.post(`/calls/${callId}/sdp-offer`, { sdpOffer });
+    return res.data.data;
+  },
+  acceptCall: async (
+    callId: string,
+    sdpAnswer?: string
+  ): Promise<{
+    call: import('../types').CallSessionItem;
+    iceServers: import('../types').CallIceServer[];
+    bufferedSignals: import('../types').CallSignalPayload[];
+  }> => {
+    const res = await client.post(`/calls/${callId}/accept`, { sdpAnswer });
+    return res.data.data;
+  },
+  rejectCall: async (
+    callId: string,
+    reason?: string
+  ): Promise<import('../types').CallSessionItem> => {
+    const res = await client.post(`/calls/${callId}/reject`, { reason });
+    return res.data.data;
+  },
+  endCall: async (
+    callId: string,
+    reason?: string
+  ): Promise<import('../types').CallSessionItem> => {
+    const res = await client.post(`/calls/${callId}/end`, { reason });
+    return res.data.data;
+  },
+  sendAgentCallSignal: async (
+    callId: string,
+    signal: {
+      kind: 'offer' | 'answer' | 'ice' | 'renegotiate';
+      sdp?: string;
+      candidate?: Record<string, unknown>;
+      mediaType?: import('../types').CallMediaType;
+    }
+  ): Promise<void> => {
+    await client.post(`/calls/${callId}/signal`, signal);
+  },
+
+  // Public Guest Call Room (/call?token=...)
+  getPublicCallInfo: async (token: string): Promise<import('../types').PublicCallInfo> => {
+    const res = await client.get(`/public/calls/${encodeURIComponent(token)}`);
+    return res.data.data;
+  },
+  joinPublicCall: async (
+    token: string
+  ): Promise<{
+    callId: string;
+    status: import('../types').CallStatus;
+    mediaType: import('../types').CallMediaType;
+    direction: import('../types').CallDirection;
+    iceServers: import('../types').CallIceServer[];
+    bufferedSignals: import('../types').CallSignalPayload[];
+  }> => {
+    const res = await client.post(`/public/calls/${encodeURIComponent(token)}/join`);
+    return res.data.data;
+  },
+  sendGuestCallSignal: async (
+    token: string,
+    signal: {
+      kind: 'offer' | 'answer' | 'ice' | 'renegotiate';
+      sdp?: string;
+      candidate?: Record<string, unknown>;
+      mediaType?: import('../types').CallMediaType;
+    }
+  ): Promise<void> => {
+    await client.post(`/public/calls/${encodeURIComponent(token)}/signal`, signal);
+  },
+  leavePublicCall: async (token: string): Promise<void> => {
+    await client.post(`/public/calls/${encodeURIComponent(token)}/leave`);
+  },
 };
 
 export default api;

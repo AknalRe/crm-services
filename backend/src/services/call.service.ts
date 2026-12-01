@@ -1,0 +1,2224 @@
+import crypto from 'crypto';
+import { EventEmitter } from 'events';
+import axios from 'axios';
+import { and, desc, eq, inArray, or } from 'drizzle-orm';
+import { db } from '../db';
+import {
+  callPermissions,
+  callSessions,
+  channelAccounts,
+  chatMessages,
+  companies,
+  contactIdentities,
+  contacts,
+  conversations,
+} from '../db/schema';
+import { config } from '../config';
+import { liveEvents } from './events.service';
+import { OmnichannelType, sendOutboundChannelMessage } from './channel.service';
+import { resolveWhatsAppTarget } from './csatSender.service';
+import { fromWahaChatId, normalizePhoneNumber } from './phone.utils';
+import { getActiveCompanyId, getCompanySettingMap, upsertCompanySetting } from './tenantContext';
+import { wahaService } from './waha.service';
+
+export type CallProvider = 'WEBRTC_ROOM' | 'META_CLOUD';
+export type CallMediaType = 'VOICE' | 'VIDEO';
+export type CallDirection = 'INBOUND' | 'OUTBOUND';
+export type CallStatus =
+  | 'INITIATED'
+  | 'RINGING'
+  | 'ACTIVE'
+  | 'ENDED'
+  | 'MISSED'
+  | 'REJECTED'
+  | 'FAILED';
+
+export interface CallIceServer {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
+export interface CallConfig {
+  enabled: boolean;
+  allowVideoCall: boolean;
+  wahaAutoRejectInbound: boolean;
+  wahaInboundReplyTemplate: string;
+  outboundInviteTemplate: string;
+  metaPermissionTemplate: string;
+  metaRingTimeoutSeconds: number;
+  guestLinkExpiryMinutes: number;
+  publicBaseUrl: string;
+  iceServers: CallIceServer[];
+}
+
+export interface ChannelCallCapabilities {
+  enabled: boolean;
+  channel: string;
+  isGroup: boolean;
+  disabledReason?: string | null;
+  voiceOutbound: {
+    supported: boolean;
+    mode: CallProvider;
+    fallbackMode?: CallProvider | null;
+    requiresPermission: boolean;
+    permissionStatus: 'NONE' | 'PENDING' | 'GRANTED' | 'REVOKED' | 'EXPIRED';
+    permissionExpiresAt?: string | null;
+  };
+  voiceInbound: {
+    supported: boolean;
+    mode: CallProvider;
+    autoRedirectLink?: boolean;
+  };
+  videoOutbound: {
+    supported: boolean;
+    mode: 'WEBRTC_ROOM';
+  };
+}
+
+export interface CallSignalPayload {
+  kind: 'offer' | 'answer' | 'ice' | 'renegotiate' | 'status';
+  sdp?: string;
+  candidate?: Record<string, unknown>;
+  status?: CallStatus;
+  mediaType?: CallMediaType;
+  from: 'agent' | 'guest' | 'meta' | 'system';
+  sentAt: string;
+}
+
+export interface MetaWebhookCallEvent {
+  callId: string;
+  event: 'connect' | 'terminate' | 'unknown';
+  direction?: string;
+  from?: string;
+  to?: string;
+  sdp?: string;
+  sdpType?: string;
+  status?: string;
+  raw: any;
+}
+
+export interface MetaPermissionReplyEvent {
+  fromPhone: string;
+  response: 'GRANTED' | 'REVOKED';
+  expirationTimestamp?: number | null;
+}
+
+export const DEFAULT_ICE_SERVERS: CallIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+];
+
+export const DEFAULT_CALL_CONFIG: CallConfig = {
+  enabled: true,
+  allowVideoCall: true,
+  wahaAutoRejectInbound: true,
+  wahaInboundReplyTemplate:
+    'Halo {nama}, panggilan WhatsApp Anda sedang dialihkan ke ruang {tipe_panggilan} CS kami. Klik tautan berikut untuk langsung terhubung:\n{link_panggilan}',
+  outboundInviteTemplate:
+    'Halo {nama}, tim CS kami mengundang Anda untuk {tipe_panggilan}. Klik tautan berikut untuk bergabung:\n{link_panggilan}',
+  metaPermissionTemplate:
+    'Halo {nama}, tim CS kami ingin menghubungi Anda melalui panggilan suara WhatsApp. Mohon setujui izin panggilan berikut.',
+  metaRingTimeoutSeconds: 18,
+  guestLinkExpiryMinutes: 20,
+  publicBaseUrl: '',
+  iceServers: DEFAULT_ICE_SERVERS,
+};
+
+const META_GRAPH_VERSION = 'v22.0';
+const WAHA_INBOUND_COOLDOWN_MS = 60_000;
+const SIGNAL_BUFFER_TTL_MS = 10 * 60_000;
+const MAX_BUFFERED_SIGNALS = 80;
+
+const CHANNEL_LABELS: Record<string, string> = {
+  WHATSAPP: 'WhatsApp',
+  WHATSAPP_CLOUD: 'WhatsApp Official',
+  INSTAGRAM: 'Instagram',
+  FACEBOOK: 'Facebook',
+  TELEGRAM: 'Telegram',
+  THREADS: 'Threads',
+};
+
+export function sanitizeIceServers(raw: unknown): CallIceServer[] {
+  if (!Array.isArray(raw)) return DEFAULT_ICE_SERVERS.map((s) => ({ ...s }));
+  const cleaned: CallIceServer[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rawUrls = (item as any).urls;
+    let urls: string | string[] | null = null;
+    if (typeof rawUrls === 'string' && rawUrls.trim()) {
+      urls = rawUrls.trim();
+    } else if (Array.isArray(rawUrls)) {
+      const list = rawUrls.map((u) => String(u || '').trim()).filter(Boolean);
+      if (list.length > 0) urls = list;
+    }
+    if (!urls) continue;
+    const entry: CallIceServer = { urls };
+    if (typeof (item as any).username === 'string' && (item as any).username.trim()) {
+      entry.username = (item as any).username.trim();
+    }
+    if (typeof (item as any).credential === 'string' && (item as any).credential.trim()) {
+      entry.credential = (item as any).credential.trim();
+    }
+    cleaned.push(entry);
+  }
+  return cleaned.length > 0 ? cleaned : DEFAULT_ICE_SERVERS.map((s) => ({ ...s }));
+}
+
+export function sanitizeCallConfig(raw: unknown): CallConfig {
+  let obj: any = raw;
+  if (typeof raw === 'string') {
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      obj = null;
+    }
+  }
+  if (!obj || typeof obj !== 'object') {
+    return {
+      ...DEFAULT_CALL_CONFIG,
+      iceServers: DEFAULT_ICE_SERVERS.map((s) => ({ ...s })),
+    };
+  }
+
+  const ringTimeout = Number.parseInt(String(obj.metaRingTimeoutSeconds ?? ''), 10);
+  const expiryMins = Number.parseInt(String(obj.guestLinkExpiryMinutes ?? ''), 10);
+
+  return {
+    enabled: typeof obj.enabled === 'boolean' ? obj.enabled : DEFAULT_CALL_CONFIG.enabled,
+    allowVideoCall:
+      typeof obj.allowVideoCall === 'boolean'
+        ? obj.allowVideoCall
+        : DEFAULT_CALL_CONFIG.allowVideoCall,
+    wahaAutoRejectInbound:
+      typeof obj.wahaAutoRejectInbound === 'boolean'
+        ? obj.wahaAutoRejectInbound
+        : DEFAULT_CALL_CONFIG.wahaAutoRejectInbound,
+    wahaInboundReplyTemplate:
+      typeof obj.wahaInboundReplyTemplate === 'string' && obj.wahaInboundReplyTemplate.trim()
+        ? obj.wahaInboundReplyTemplate.trim()
+        : DEFAULT_CALL_CONFIG.wahaInboundReplyTemplate,
+    outboundInviteTemplate:
+      typeof obj.outboundInviteTemplate === 'string' && obj.outboundInviteTemplate.trim()
+        ? obj.outboundInviteTemplate.trim()
+        : DEFAULT_CALL_CONFIG.outboundInviteTemplate,
+    metaPermissionTemplate:
+      typeof obj.metaPermissionTemplate === 'string' && obj.metaPermissionTemplate.trim()
+        ? obj.metaPermissionTemplate.trim()
+        : DEFAULT_CALL_CONFIG.metaPermissionTemplate,
+    metaRingTimeoutSeconds: Number.isFinite(ringTimeout)
+      ? Math.max(10, Math.min(30, ringTimeout))
+      : DEFAULT_CALL_CONFIG.metaRingTimeoutSeconds,
+    guestLinkExpiryMinutes: Number.isFinite(expiryMins)
+      ? Math.max(5, Math.min(180, expiryMins))
+      : DEFAULT_CALL_CONFIG.guestLinkExpiryMinutes,
+    publicBaseUrl:
+      typeof obj.publicBaseUrl === 'string' ? obj.publicBaseUrl.trim().replace(/\/+$/, '') : '',
+    iceServers: sanitizeIceServers(obj.iceServers),
+  };
+}
+
+export function renderCallTemplate(template: string, vars: Record<string, string>): string {
+  let out = String(template || '');
+  for (const [key, val] of Object.entries(vars)) {
+    out = out.replace(new RegExp(`\\{${key}\\}`, 'gi'), val);
+  }
+  return out;
+}
+
+export function buildPublicCallUrl(baseUrl: string | null | undefined, token: string): string {
+  const cleanBase = String(baseUrl || '')
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/call$/i, '');
+  const encoded = encodeURIComponent(token);
+  return cleanBase ? `${cleanBase}/call?token=${encoded}` : `/call?token=${encoded}`;
+}
+
+export function formatCallDuration(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds || 0));
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function resolveChannelCallCapabilities(params: {
+  channel: string;
+  isGroup?: boolean;
+  callConfig: CallConfig;
+  metaPermissionStatus?: string | null;
+  metaPermissionExpiresAt?: Date | string | null;
+}): ChannelCallCapabilities {
+  const channel = String(params.channel || 'WHATSAPP').trim().toUpperCase();
+  const isGroup = Boolean(params.isGroup);
+
+  if (!params.callConfig.enabled) {
+    return {
+      enabled: false,
+      channel,
+      isGroup,
+      disabledReason: 'Fitur panggilan suara dan video sedang dinonaktifkan di Pengaturan.',
+      voiceOutbound: {
+        supported: false,
+        mode: 'WEBRTC_ROOM',
+        requiresPermission: false,
+        permissionStatus: 'NONE',
+      },
+      voiceInbound: { supported: false, mode: 'WEBRTC_ROOM' },
+      videoOutbound: { supported: false, mode: 'WEBRTC_ROOM' },
+    };
+  }
+
+  if (isGroup) {
+    return {
+      enabled: false,
+      channel,
+      isGroup: true,
+      disabledReason: 'Panggilan langsung hanya tersedia untuk percakapan personal.',
+      voiceOutbound: {
+        supported: false,
+        mode: 'WEBRTC_ROOM',
+        requiresPermission: false,
+        permissionStatus: 'NONE',
+      },
+      voiceInbound: { supported: false, mode: 'WEBRTC_ROOM' },
+      videoOutbound: { supported: false, mode: 'WEBRTC_ROOM' },
+    };
+  }
+
+  if (channel === 'WHATSAPP_CLOUD') {
+    const rawPerm = String(params.metaPermissionStatus || 'NONE').toUpperCase();
+    const expDate = params.metaPermissionExpiresAt
+      ? new Date(params.metaPermissionExpiresAt)
+      : null;
+    const isExpired =
+      rawPerm === 'GRANTED' && expDate && !Number.isNaN(expDate.getTime()) && expDate.getTime() < Date.now();
+    const permissionStatus = (
+      isExpired
+        ? 'EXPIRED'
+        : rawPerm === 'PENDING' || rawPerm === 'GRANTED' || rawPerm === 'REVOKED' || rawPerm === 'EXPIRED'
+        ? rawPerm
+        : 'NONE'
+    ) as ChannelCallCapabilities['voiceOutbound']['permissionStatus'];
+
+    return {
+      enabled: true,
+      channel,
+      isGroup: false,
+      voiceOutbound: {
+        supported: true,
+        mode: 'META_CLOUD',
+        fallbackMode: 'WEBRTC_ROOM',
+        requiresPermission: true,
+        permissionStatus,
+        permissionExpiresAt: expDate ? expDate.toISOString() : null,
+      },
+      voiceInbound: {
+        supported: true,
+        mode: 'META_CLOUD',
+      },
+      videoOutbound: {
+        supported: params.callConfig.allowVideoCall,
+        mode: 'WEBRTC_ROOM',
+      },
+    };
+  }
+
+  if (channel === 'WHATSAPP') {
+    return {
+      enabled: true,
+      channel,
+      isGroup: false,
+      voiceOutbound: {
+        supported: true,
+        mode: 'WEBRTC_ROOM',
+        requiresPermission: false,
+        permissionStatus: 'NONE',
+      },
+      voiceInbound: {
+        supported: true,
+        mode: 'WEBRTC_ROOM',
+        autoRedirectLink: params.callConfig.wahaAutoRejectInbound,
+      },
+      videoOutbound: {
+        supported: params.callConfig.allowVideoCall,
+        mode: 'WEBRTC_ROOM',
+      },
+    };
+  }
+
+  // INSTAGRAM, FACEBOOK, TELEGRAM, THREADS
+  return {
+    enabled: true,
+    channel,
+    isGroup: false,
+    voiceOutbound: {
+      supported: true,
+      mode: 'WEBRTC_ROOM',
+      requiresPermission: false,
+      permissionStatus: 'NONE',
+    },
+    voiceInbound: {
+      supported: false,
+      mode: 'WEBRTC_ROOM',
+    },
+    videoOutbound: {
+      supported: params.callConfig.allowVideoCall,
+      mode: 'WEBRTC_ROOM',
+    },
+  };
+}
+
+export function extractMetaWebhookCallEvents(val: any): MetaWebhookCallEvent[] {
+  const list: any[] = Array.isArray(val?.calls) ? val.calls : [];
+  const results: MetaWebhookCallEvent[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const callId = String(item.id || item.call_id || '').trim();
+    if (!callId) continue;
+    const rawEvent = String(item.event || '').trim().toLowerCase();
+    const event: MetaWebhookCallEvent['event'] =
+      rawEvent === 'connect'
+        ? 'connect'
+        : rawEvent === 'terminate'
+        ? 'terminate'
+        : 'unknown';
+    results.push({
+      callId,
+      event,
+      direction: item.direction ? String(item.direction).toUpperCase() : undefined,
+      from: item.from ? String(item.from).trim() : undefined,
+      to: item.to ? String(item.to).trim() : undefined,
+      sdp: item.session?.sdp ? String(item.session.sdp) : undefined,
+      sdpType: item.session?.sdp_type ? String(item.session.sdp_type).toLowerCase() : undefined,
+      status: item.status ? String(item.status).toUpperCase() : undefined,
+      raw: item,
+    });
+  }
+  return results;
+}
+
+export function extractMetaPermissionReplies(val: any): MetaPermissionReplyEvent[] {
+  const out: MetaPermissionReplyEvent[] = [];
+  const messages: any[] = Array.isArray(val?.messages) ? val.messages : [];
+  for (const msg of messages) {
+    const fromPhone = String(msg?.from || '').replace(/\D/g, '');
+    if (!fromPhone) continue;
+    const reply = msg?.interactive?.call_permission_reply;
+    if (!reply || typeof reply !== 'object') continue;
+    const rawResp = String(reply.response || '').trim().toLowerCase();
+    const response: 'GRANTED' | 'REVOKED' =
+      rawResp === 'accept' || rawResp === 'allow' || rawResp === 'granted' ? 'GRANTED' : 'REVOKED';
+    const expTs =
+      typeof reply.expiration_timestamp === 'number'
+        ? reply.expiration_timestamp
+        : Number.parseInt(String(reply.expiration_timestamp || ''), 10);
+    out.push({
+      fromPhone,
+      response,
+      expirationTimestamp: Number.isFinite(expTs) && expTs > 0 ? expTs : null,
+    });
+  }
+  return out;
+}
+
+interface BufferedCallRoom {
+  forGuest: CallSignalPayload[];
+  forAgent: CallSignalPayload[];
+  updatedAt: number;
+}
+
+class CallSignalHub {
+  private emitter = new EventEmitter();
+  private buffers = new Map<string, BufferedCallRoom>();
+
+  constructor() {
+    this.emitter.setMaxListeners(500);
+  }
+
+  private pruneStale() {
+    const now = Date.now();
+    for (const [id, room] of this.buffers.entries()) {
+      if (now - room.updatedAt > SIGNAL_BUFFER_TTL_MS) {
+        this.buffers.delete(id);
+      }
+    }
+  }
+
+  private getOrCreate(callId: string): BufferedCallRoom {
+    this.pruneStale();
+    let room = this.buffers.get(callId);
+    if (!room) {
+      room = { forGuest: [], forAgent: [], updatedAt: Date.now() };
+      this.buffers.set(callId, room);
+    }
+    room.updatedAt = Date.now();
+    return room;
+  }
+
+  public pushToGuest(callId: string, signal: CallSignalPayload) {
+    const room = this.getOrCreate(callId);
+    room.forGuest.push(signal);
+    if (room.forGuest.length > MAX_BUFFERED_SIGNALS) {
+      room.forGuest.splice(0, room.forGuest.length - MAX_BUFFERED_SIGNALS);
+    }
+    this.emitter.emit(`guest:${callId}`, signal);
+  }
+
+  public pushToAgent(callId: string, companyId: string, signal: CallSignalPayload) {
+    const room = this.getOrCreate(callId);
+    room.forAgent.push(signal);
+    if (room.forAgent.length > MAX_BUFFERED_SIGNALS) {
+      room.forAgent.splice(0, room.forAgent.length - MAX_BUFFERED_SIGNALS);
+    }
+    liveEvents.emitForCompany(companyId, 'calls:signal', {
+      callId,
+      signal,
+    });
+  }
+
+  public subscribeGuest(
+    callId: string,
+    listener: (signal: CallSignalPayload) => void,
+    replayBuffered = true
+  ): () => void {
+    if (replayBuffered) {
+      const room = this.buffers.get(callId);
+      if (room) {
+        for (const sig of room.forGuest) {
+          listener(sig);
+        }
+      }
+    }
+    const eventName = `guest:${callId}`;
+    this.emitter.on(eventName, listener);
+    return () => {
+      this.emitter.off(eventName, listener);
+    };
+  }
+
+  public getBufferedForAgent(callId: string): CallSignalPayload[] {
+    const room = this.buffers.get(callId);
+    return room ? [...room.forAgent] : [];
+  }
+
+  public getBufferedForGuest(callId: string): CallSignalPayload[] {
+    const room = this.buffers.get(callId);
+    return room ? [...room.forGuest] : [];
+  }
+
+  public clear(callId: string) {
+    this.buffers.delete(callId);
+  }
+}
+
+export const callSignalHub = new CallSignalHub();
+
+const wahaInboundCooldown = new Map<string, number>();
+const metaRingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+export function resetWahaInboundCooldownForTests() {
+  wahaInboundCooldown.clear();
+}
+
+export function checkAndTouchWahaInboundCooldown(
+  companyId: string,
+  session: string,
+  from: string,
+  now = Date.now()
+): boolean {
+  const key = `${companyId}:${session}:${from}`.toLowerCase();
+  const expiresAt = wahaInboundCooldown.get(key) || 0;
+  if (expiresAt > now) {
+    return false;
+  }
+  wahaInboundCooldown.set(key, now + WAHA_INBOUND_COOLDOWN_MS);
+  return true;
+}
+
+function clearMetaRingTimer(callId: string) {
+  const existing = metaRingTimers.get(callId);
+  if (existing) {
+    clearTimeout(existing);
+    metaRingTimers.delete(callId);
+  }
+}
+
+function parseMetaJson(raw: string | null | undefined): Record<string, any> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function buildCallSummaryBody(params: {
+  mediaType: CallMediaType;
+  direction: CallDirection;
+  status: CallStatus;
+  durationSec?: number;
+  provider?: CallProvider;
+}): string {
+  const typeLabel = params.mediaType === 'VIDEO' ? 'Video Call' : 'Panggilan Suara';
+  const dirLabel = params.direction === 'INBOUND' ? 'Masuk' : 'Keluar';
+  switch (params.status) {
+    case 'ACTIVE':
+      return `${typeLabel} ${dirLabel} sedang berlangsung`;
+    case 'ENDED':
+      return `${typeLabel} ${dirLabel} selesai (${formatCallDuration(params.durationSec || 0)})`;
+    case 'MISSED':
+      return `${typeLabel} ${dirLabel} tidak terjawab`;
+    case 'REJECTED':
+      return `${typeLabel} ${dirLabel} ditolak`;
+    case 'FAILED':
+      return `${typeLabel} ${dirLabel} gagal tersambung`;
+    case 'RINGING':
+    case 'INITIATED':
+    default:
+      return params.provider === 'WEBRTC_ROOM'
+        ? `Undangan ${typeLabel} ${dirLabel} dikirim`
+        : `${typeLabel} ${dirLabel} berdering`;
+  }
+}
+
+async function resolvePublicBaseUrlForCompany(
+  companyId: string,
+  requestBaseUrl?: string | null
+): Promise<string> {
+  const settings = await getCompanySettingMap(companyId);
+  const callCfg = sanitizeCallConfig(settings.call_config);
+  const candidates = [
+    callCfg.publicBaseUrl,
+    settings.csat_base_url,
+    requestBaseUrl,
+    config.meta.publicBaseUrl,
+    config.frontendUrl,
+  ];
+  for (const c of candidates) {
+    const clean = String(c || '').trim().replace(/\/+$/, '');
+    if (clean && /^https?:\/\//i.test(clean)) {
+      return clean;
+    }
+  }
+  return '';
+}
+
+async function postMetaGraph(
+  phoneNumberId: string,
+  accessToken: string,
+  endpoint: string,
+  body: Record<string, any>
+): Promise<any> {
+  const url = `https://graph.facebook.com/${META_GRAPH_VERSION}/${encodeURIComponent(phoneNumberId)}/${endpoint}`;
+  try {
+    const res = await axios.post(url, body, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      timeout: 15_000,
+    });
+    return res.data;
+  } catch (err: any) {
+    const apiErr = err?.response?.data?.error;
+    const message =
+      apiErr?.error_user_msg ||
+      apiErr?.message ||
+      err?.message ||
+      'Permintaan ke WhatsApp Cloud API gagal';
+    const wrapped: any = new Error(message);
+    wrapped.statusCode = err?.response?.status || 502;
+    wrapped.metaError = apiErr || null;
+    throw wrapped;
+  }
+}
+
+export class CallService {
+  public async getCallConfig(companyIdOverride?: string): Promise<CallConfig> {
+    const companyId = getActiveCompanyId(companyIdOverride);
+    const settings = await getCompanySettingMap(companyId);
+    return sanitizeCallConfig(settings.call_config);
+  }
+
+  public async saveCallConfig(raw: unknown, companyIdOverride?: string): Promise<CallConfig> {
+    const companyId = getActiveCompanyId(companyIdOverride);
+    const sanitized = sanitizeCallConfig(raw);
+    await upsertCompanySetting('call_config', JSON.stringify(sanitized), companyId);
+    return sanitized;
+  }
+
+  private async hydrateCallSession(row: typeof callSessions.$inferSelect) {
+    const [contactRow] = await db
+      .select()
+      .from(contacts)
+      .where(eq(contacts.id, row.contactId))
+      .limit(1);
+    const [convRow] = await db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.id, row.conversationId))
+      .limit(1);
+    const meta = parseMetaJson(row.metadataJson);
+    const contactName =
+      contactRow?.namaLengkap ||
+      convRow?.channelDisplayName ||
+      convRow?.pushName ||
+      contactRow?.nomorWhatsapp ||
+      'Pelanggan';
+
+    return {
+      id: row.id,
+      companyId: row.companyId,
+      conversationId: row.conversationId,
+      contactId: row.contactId,
+      contactName,
+      contactPhone: contactRow?.nomorWhatsapp || null,
+      contactAvatarUrl: contactRow?.profilePictureUrl || null,
+      channel: row.channel,
+      channelLabel: CHANNEL_LABELS[row.channel] || row.channel,
+      channelAccountId: row.channelAccountId,
+      wahaSession: row.wahaSession,
+      provider: row.provider as CallProvider,
+      mediaType: row.mediaType as CallMediaType,
+      direction: row.direction as CallDirection,
+      status: row.status as CallStatus,
+      externalCallId: row.externalCallId,
+      guestToken: row.guestToken,
+      guestUrl: meta.guestUrl || null,
+      guestTokenExpiresAt: row.guestTokenExpiresAt ? row.guestTokenExpiresAt.toISOString() : null,
+      assignedAgentId: row.assignedAgentId,
+      assignedAgentName: row.assignedAgentName,
+      remoteSdpOffer: row.remoteSdpOffer || null,
+      startedAt: row.startedAt.toISOString(),
+      answeredAt: row.answeredAt ? row.answeredAt.toISOString() : null,
+      endedAt: row.endedAt ? row.endedAt.toISOString() : null,
+      durationSec: row.durationSec,
+      endReason: row.endReason,
+    };
+  }
+
+  private async upsertCallChatMessage(params: {
+    sessionRow: typeof callSessions.$inferSelect;
+    guestUrl?: string | null;
+    extraMeta?: Record<string, any>;
+  }): Promise<string> {
+    const row = params.sessionRow;
+    const body = buildCallSummaryBody({
+      mediaType: row.mediaType as CallMediaType,
+      direction: row.direction as CallDirection,
+      status: row.status as CallStatus,
+      durationSec: row.durationSec,
+      provider: row.provider as CallProvider,
+    });
+
+    const metaObj = {
+      kind: 'CALL',
+      callId: row.id,
+      provider: row.provider,
+      mediaType: row.mediaType,
+      direction: row.direction,
+      status: row.status,
+      durationSec: row.durationSec,
+      channel: row.channel,
+      channelLabel: CHANNEL_LABELS[row.channel] || row.channel,
+      agentName: row.assignedAgentName || null,
+      guestUrl: params.guestUrl || parseMetaJson(row.metadataJson).guestUrl || null,
+      endReason: row.endReason || null,
+      ...(params.extraMeta || {}),
+    };
+
+    const now = new Date();
+    if (row.chatMessageId) {
+      await db
+        .update(chatMessages)
+        .set({
+          body,
+          metadataJson: JSON.stringify(metaObj),
+          status: row.status === 'FAILED' ? 'FAILED' : 'DELIVERED',
+        })
+        .where(eq(chatMessages.id, row.chatMessageId));
+
+      await db
+        .update(conversations)
+        .set({ lastMessage: body, lastMessageAt: now, updatedAt: now })
+        .where(eq(conversations.id, row.conversationId));
+
+      liveEvents.emitForCompany(row.companyId, 'conversations:update', {
+        conversationId: row.conversationId,
+        channel: row.channel,
+      });
+      return row.chatMessageId;
+    }
+
+    const msgId = crypto.randomUUID();
+    await db.insert(chatMessages).values({
+      id: msgId,
+      companyId: row.companyId,
+      conversationId: row.conversationId,
+      contactId: row.contactId,
+      direction: row.direction === 'INBOUND' ? 'INBOUND' : 'OUTBOUND',
+      messageType: 'CALL',
+      channel: row.channel,
+      wahaSession: row.wahaSession || null,
+      senderName: row.assignedAgentName || (row.direction === 'INBOUND' ? null : 'CS'),
+      body,
+      metadataJson: JSON.stringify(metaObj),
+      status: 'DELIVERED',
+      ackStatus: 2,
+      createdAt: now,
+    });
+
+    await db
+      .update(callSessions)
+      .set({ chatMessageId: msgId, updatedAt: now })
+      .where(eq(callSessions.id, row.id));
+
+    await db
+      .update(conversations)
+      .set({ lastMessage: body, lastMessageAt: now, updatedAt: now })
+      .where(eq(conversations.id, row.conversationId));
+
+    liveEvents.emitForCompany(row.companyId, 'conversations:update', {
+      conversationId: row.conversationId,
+      channel: row.channel,
+    });
+    return msgId;
+  }
+
+  public async getConversationCapabilities(conversationId: string, companyIdOverride?: string) {
+    const companyId = getActiveCompanyId(companyIdOverride);
+    const [conv] = await db
+      .select()
+      .from(conversations)
+      .where(and(eq(conversations.id, conversationId), eq(conversations.companyId, companyId)))
+      .limit(1);
+
+    if (!conv) {
+      const err: any = new Error('Percakapan tidak ditemukan');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const callConfig = await this.getCallConfig(companyId);
+    let permRow: typeof callPermissions.$inferSelect | undefined;
+    if (conv.channel === 'WHATSAPP_CLOUD' && conv.channelAccountId) {
+      const rows = await db
+        .select()
+        .from(callPermissions)
+        .where(
+          and(
+            eq(callPermissions.companyId, companyId),
+            eq(callPermissions.channelAccountId, conv.channelAccountId),
+            eq(callPermissions.contactId, conv.contactId)
+          )
+        )
+        .limit(1);
+      permRow = rows[0];
+    }
+
+    const capabilities = resolveChannelCallCapabilities({
+      channel: conv.channel,
+      isGroup: conv.isGroup || Boolean(conv.externalThreadId?.toLowerCase().endsWith('@g.us')),
+      callConfig,
+      metaPermissionStatus: permRow?.status || null,
+      metaPermissionExpiresAt: permRow?.expiresAt || null,
+    });
+
+    const activeRows = await db
+      .select()
+      .from(callSessions)
+      .where(
+        and(
+          eq(callSessions.companyId, companyId),
+          eq(callSessions.conversationId, conversationId),
+          inArray(callSessions.status, ['INITIATED', 'RINGING', 'ACTIVE'])
+        )
+      )
+      .orderBy(desc(callSessions.startedAt))
+      .limit(1);
+
+    const activeCall = activeRows[0] ? await this.hydrateCallSession(activeRows[0]) : null;
+    return {
+      capabilities,
+      iceServers: callConfig.iceServers,
+      activeCall,
+    };
+  }
+
+  public async listActiveCalls(companyIdOverride?: string) {
+    const companyId = getActiveCompanyId(companyIdOverride);
+    const rows = await db
+      .select()
+      .from(callSessions)
+      .where(
+        and(
+          eq(callSessions.companyId, companyId),
+          inArray(callSessions.status, ['INITIATED', 'RINGING', 'ACTIVE'])
+        )
+      )
+      .orderBy(desc(callSessions.startedAt))
+      .limit(20);
+    return Promise.all(rows.map((r) => this.hydrateCallSession(r)));
+  }
+
+  public async listCallHistory(params: {
+    companyId?: string;
+    conversationId?: string;
+    limit?: number;
+  }) {
+    const companyId = getActiveCompanyId(params.companyId);
+    const limit = Math.max(1, Math.min(100, params.limit || 30));
+    const whereClause = params.conversationId
+      ? and(
+          eq(callSessions.companyId, companyId),
+          eq(callSessions.conversationId, params.conversationId)
+        )
+      : eq(callSessions.companyId, companyId);
+
+    const rows = await db
+      .select()
+      .from(callSessions)
+      .where(whereClause)
+      .orderBy(desc(callSessions.startedAt))
+      .limit(limit);
+    return Promise.all(rows.map((r) => this.hydrateCallSession(r)));
+  }
+
+  private async resolveMetaAccountAndPhone(
+    conv: typeof conversations.$inferSelect,
+    contact: typeof contacts.$inferSelect
+  ) {
+    if (!conv.channelAccountId) {
+      const err: any = new Error('Akun WhatsApp Official belum tertaut pada percakapan ini.');
+      err.statusCode = 400;
+      throw err;
+    }
+    const [account] = await db
+      .select()
+      .from(channelAccounts)
+      .where(eq(channelAccounts.id, conv.channelAccountId))
+      .limit(1);
+    if (!account || !account.isActive || !account.accessToken) {
+      const err: any = new Error('Akun WhatsApp Official tidak aktif atau access token belum dikonfigurasi.');
+      err.statusCode = 400;
+      throw err;
+    }
+    const [identity] = await db
+      .select()
+      .from(contactIdentities)
+      .where(
+        and(
+          eq(contactIdentities.contactId, contact.id),
+          eq(contactIdentities.channel, 'WHATSAPP_CLOUD')
+        )
+      )
+      .limit(1);
+    const toPhone = String(identity?.externalId || contact.nomorWhatsapp || '').replace(/\D/g, '');
+    if (!toPhone) {
+      const err: any = new Error('Nomor WhatsApp pelanggan tidak ditemukan.');
+      err.statusCode = 400;
+      throw err;
+    }
+    return { account, toPhone };
+  }
+
+  public async requestMetaCallPermission(params: {
+    companyId?: string;
+    conversationId: string;
+    agentId?: string | null;
+    agentName?: string | null;
+    customMessage?: string;
+  }) {
+    const companyId = getActiveCompanyId(params.companyId);
+    const [conv] = await db
+      .select()
+      .from(conversations)
+      .where(and(eq(conversations.id, params.conversationId), eq(conversations.companyId, companyId)))
+      .limit(1);
+    if (!conv || conv.channel !== 'WHATSAPP_CLOUD') {
+      const err: any = new Error('Permintaan izin telepon hanya berlaku untuk channel WhatsApp Official.');
+      err.statusCode = 400;
+      throw err;
+    }
+    const [contact] = await db
+      .select()
+      .from(contacts)
+      .where(eq(contacts.id, conv.contactId))
+      .limit(1);
+    if (!contact) {
+      const err: any = new Error('Kontak tidak ditemukan.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const { account, toPhone } = await this.resolveMetaAccountAndPhone(conv, contact);
+    const callConfig = await this.getCallConfig(companyId);
+    const displayName = contact.namaPanggilan || contact.namaLengkap || 'Pelanggan';
+    const bodyText =
+      (params.customMessage || '').trim() ||
+      renderCallTemplate(callConfig.metaPermissionTemplate, { nama: displayName });
+
+    await postMetaGraph(account.accountId, account.accessToken!, 'messages', {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: toPhone,
+      type: 'interactive',
+      interactive: {
+        type: 'call_permission_request',
+        action: { name: 'call_permission_request' },
+        body: { text: bodyText },
+      },
+    });
+
+    const now = new Date();
+    const existing = await db
+      .select()
+      .from(callPermissions)
+      .where(
+        and(
+          eq(callPermissions.companyId, companyId),
+          eq(callPermissions.channelAccountId, account.id),
+          eq(callPermissions.contactId, contact.id)
+        )
+      )
+      .limit(1);
+
+    if (existing[0]) {
+      await db
+        .update(callPermissions)
+        .set({
+          phone: toPhone,
+          status: 'PENDING',
+          requestedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(callPermissions.id, existing[0].id));
+    } else {
+      await db.insert(callPermissions).values({
+        id: crypto.randomUUID(),
+        companyId,
+        channelAccountId: account.id,
+        contactId: contact.id,
+        phone: toPhone,
+        status: 'PENDING',
+        requestedAt: now,
+        updatedAt: now,
+      });
+    }
+
+    await db.insert(chatMessages).values({
+      id: crypto.randomUUID(),
+      companyId,
+      conversationId: conv.id,
+      contactId: contact.id,
+      direction: 'OUTBOUND',
+      messageType: 'TEXT',
+      channel: conv.channel,
+      senderName: params.agentName || 'CS',
+      body: `[Permintaan Izin Telepon WhatsApp] ${bodyText}`,
+      status: 'SENT',
+      ackStatus: 1,
+      createdAt: now,
+    });
+
+    liveEvents.emitForCompany(companyId, 'conversations:update', {
+      conversationId: conv.id,
+      channel: conv.channel,
+    });
+    liveEvents.emitForCompany(companyId, 'calls:update', {
+      action: 'permission_requested',
+      conversationId: conv.id,
+      status: 'PENDING',
+    });
+
+    return { status: 'PENDING', requestedAt: now.toISOString() };
+  }
+
+  public async startOutboundCall(params: {
+    companyId?: string;
+    conversationId: string;
+    mediaType: CallMediaType;
+    mode?: 'AUTO' | CallProvider;
+    sdpOffer?: string;
+    agentId?: string | null;
+    agentName?: string | null;
+    publicBaseUrl?: string | null;
+  }) {
+    const companyId = getActiveCompanyId(params.companyId);
+    const [conv] = await db
+      .select()
+      .from(conversations)
+      .where(and(eq(conversations.id, params.conversationId), eq(conversations.companyId, companyId)))
+      .limit(1);
+
+    if (!conv) {
+      const err: any = new Error('Percakapan tidak ditemukan.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const [contact] = await db
+      .select()
+      .from(contacts)
+      .where(eq(contacts.id, conv.contactId))
+      .limit(1);
+
+    if (!contact) {
+      const err: any = new Error('Kontak tidak ditemukan.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const callConfig = await this.getCallConfig(companyId);
+    const { capabilities } = await this.getConversationCapabilities(conv.id, companyId);
+    if (!capabilities.enabled) {
+      const err: any = new Error(capabilities.disabledReason || 'Panggilan tidak tersedia pada percakapan ini.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const mediaType: CallMediaType = params.mediaType === 'VIDEO' ? 'VIDEO' : 'VOICE';
+    if (mediaType === 'VIDEO' && !capabilities.videoOutbound.supported) {
+      const err: any = new Error('Fitur Video Call sedang dinonaktifkan di pengaturan CRM.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const preferredMode = params.mode || 'AUTO';
+    const useMetaNative =
+      conv.channel === 'WHATSAPP_CLOUD' &&
+      mediaType === 'VOICE' &&
+      (preferredMode === 'AUTO' || preferredMode === 'META_CLOUD');
+
+    const now = new Date();
+    const callId = crypto.randomUUID();
+
+    if (useMetaNative) {
+      if (capabilities.voiceOutbound.permissionStatus !== 'GRANTED') {
+        const err: any = new Error(
+          'Pelanggan belum menyetujui izin telepon WhatsApp Official. Kirim permintaan izin terlebih dahulu atau gunakan tautan panggilan web.'
+        );
+        err.statusCode = 409;
+        err.code = 'CALL_PERMISSION_REQUIRED';
+        err.permissionStatus = capabilities.voiceOutbound.permissionStatus;
+        throw err;
+      }
+
+      const { account, toPhone } = await this.resolveMetaAccountAndPhone(conv, contact);
+      let externalCallId: string | null = null;
+      let status: CallStatus = 'INITIATED';
+
+      if (params.sdpOffer && params.sdpOffer.trim()) {
+        const metaRes = await postMetaGraph(account.accountId, account.accessToken!, 'calls', {
+          messaging_product: 'whatsapp',
+          to: toPhone,
+          action: 'connect',
+          session: {
+            sdp_type: 'offer',
+            sdp: params.sdpOffer.trim(),
+          },
+        });
+        externalCallId =
+          String(metaRes?.calls?.[0]?.id || metaRes?.call_id || metaRes?.id || '').trim() || null;
+        status = 'RINGING';
+      }
+
+      const [inserted] = await db
+        .insert(callSessions)
+        .values({
+          id: callId,
+          companyId,
+          conversationId: conv.id,
+          contactId: contact.id,
+          channel: conv.channel,
+          channelAccountId: conv.channelAccountId || null,
+          wahaSession: conv.wahaSession || null,
+          provider: 'META_CLOUD',
+          mediaType: 'VOICE',
+          direction: 'OUTBOUND',
+          status,
+          externalCallId,
+          assignedAgentId: params.agentId || null,
+          assignedAgentName: params.agentName || 'CS',
+          startedAt: now,
+          metadataJson: JSON.stringify({ toPhone }),
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+
+      await this.upsertCallChatMessage({ sessionRow: inserted });
+      const hydrated = await this.hydrateCallSession(inserted);
+
+      liveEvents.emitForCompany(companyId, 'calls:update', {
+        action: 'outbound_started',
+        call: hydrated,
+      });
+
+      return {
+        call: hydrated,
+        iceServers: callConfig.iceServers,
+      };
+    }
+
+    // WEBRTC_ROOM flow (WAHA Voice/Video, Meta Video, IG/FB/Telegram/Threads, or Meta fallback link)
+    const guestToken = crypto.randomBytes(16).toString('base64url');
+    const guestExpiresAt = new Date(now.getTime() + callConfig.guestLinkExpiryMinutes * 60_000);
+    const baseUrl = await resolvePublicBaseUrlForCompany(companyId, params.publicBaseUrl);
+    const guestUrl = buildPublicCallUrl(baseUrl, guestToken);
+
+    const displayName = contact.namaPanggilan || contact.namaLengkap || 'Pelanggan';
+    const mediaLabel = mediaType === 'VIDEO' ? 'Video Call' : 'Panggilan Suara';
+    const inviteText = renderCallTemplate(callConfig.outboundInviteTemplate, {
+      nama: displayName,
+      tipe_panggilan: mediaLabel,
+      link_panggilan: guestUrl,
+    });
+
+    if (conv.channel === 'WHATSAPP') {
+      const target = await resolveWhatsAppTarget(conv, contact);
+      if (!target) {
+        const err: any = new Error('Target nomor WhatsApp tidak ditemukan pada percakapan ini.');
+        err.statusCode = 400;
+        throw err;
+      }
+      const sendRes = await wahaService.sendTextMessage(
+        target,
+        inviteText,
+        conv.wahaSession || undefined,
+        { linkPreview: true }
+      );
+      if (!sendRes.success) {
+        const err: any = new Error(sendRes.error || 'Gagal mengirim tautan panggilan lewat WAHA.');
+        err.statusCode = 502;
+        throw err;
+      }
+    } else {
+      await sendOutboundChannelMessage({
+        channel: conv.channel as OmnichannelType,
+        channelAccountId: conv.channelAccountId,
+        contactId: contact.id,
+        externalThreadId: conv.externalThreadId,
+        text: inviteText,
+      });
+    }
+
+    const [inserted] = await db
+      .insert(callSessions)
+      .values({
+        id: callId,
+        companyId,
+        conversationId: conv.id,
+        contactId: contact.id,
+        channel: conv.channel,
+        channelAccountId: conv.channelAccountId || null,
+        wahaSession: conv.wahaSession || null,
+        provider: 'WEBRTC_ROOM',
+        mediaType,
+        direction: 'OUTBOUND',
+        status: 'RINGING',
+        guestToken,
+        guestTokenExpiresAt: guestExpiresAt,
+        assignedAgentId: params.agentId || null,
+        assignedAgentName: params.agentName || 'CS',
+        startedAt: now,
+        metadataJson: JSON.stringify({ guestUrl }),
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
+
+    await this.upsertCallChatMessage({ sessionRow: inserted, guestUrl });
+    const hydrated = await this.hydrateCallSession(inserted);
+
+    liveEvents.emitForCompany(companyId, 'calls:update', {
+      action: 'outbound_started',
+      call: hydrated,
+    });
+
+    return {
+      call: hydrated,
+      iceServers: callConfig.iceServers,
+    };
+  }
+
+  public async submitMetaOutboundSdpOffer(params: {
+    callId: string;
+    companyId?: string;
+    sdpOffer: string;
+  }) {
+    const companyId = getActiveCompanyId(params.companyId);
+    const [row] = await db
+      .select()
+      .from(callSessions)
+      .where(and(eq(callSessions.id, params.callId), eq(callSessions.companyId, companyId)))
+      .limit(1);
+    if (!row || row.provider !== 'META_CLOUD') {
+      const err: any = new Error('Sesi panggilan Meta Cloud tidak ditemukan.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const [conv] = await db.select().from(conversations).where(eq(conversations.id, row.conversationId)).limit(1);
+    const [contact] = await db.select().from(contacts).where(eq(contacts.id, row.contactId)).limit(1);
+    if (!conv || !contact) {
+      const err: any = new Error('Percakapan atau kontak panggilan tidak ditemukan.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const { account, toPhone } = await this.resolveMetaAccountAndPhone(conv, contact);
+    const metaRes = await postMetaGraph(account.accountId, account.accessToken!, 'calls', {
+      messaging_product: 'whatsapp',
+      to: toPhone,
+      action: 'connect',
+      session: {
+        sdp_type: 'offer',
+        sdp: params.sdpOffer.trim(),
+      },
+    });
+    const externalCallId =
+      String(metaRes?.calls?.[0]?.id || metaRes?.call_id || metaRes?.id || '').trim() || null;
+
+    const [updated] = await db
+      .update(callSessions)
+      .set({
+        externalCallId,
+        status: 'RINGING',
+        updatedAt: new Date(),
+      })
+      .where(eq(callSessions.id, row.id))
+      .returning();
+
+    const hydrated = await this.hydrateCallSession(updated);
+    liveEvents.emitForCompany(companyId, 'calls:update', {
+      action: 'ringing',
+      call: hydrated,
+    });
+    return hydrated;
+  }
+
+  public async acceptCall(params: {
+    callId: string;
+    companyId?: string;
+    agentId?: string | null;
+    agentName?: string | null;
+    sdpAnswer?: string;
+  }) {
+    const companyId = getActiveCompanyId(params.companyId);
+    const [row] = await db
+      .select()
+      .from(callSessions)
+      .where(and(eq(callSessions.id, params.callId), eq(callSessions.companyId, companyId)))
+      .limit(1);
+    if (!row) {
+      const err: any = new Error('Sesi panggilan tidak ditemukan.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    if (row.status === 'ENDED' || row.status === 'REJECTED' || row.status === 'MISSED') {
+      const err: any = new Error('Panggilan ini sudah berakhir.');
+      err.statusCode = 409;
+      throw err;
+    }
+
+    clearMetaRingTimer(row.id);
+
+    if (row.provider === 'META_CLOUD' && row.externalCallId) {
+      if (!params.sdpAnswer || !params.sdpAnswer.trim()) {
+        const err: any = new Error('SDP Answer WebRTC wajib dikirim untuk mengangkat panggilan WhatsApp Official.');
+        err.statusCode = 400;
+        throw err;
+      }
+      const [conv] = await db.select().from(conversations).where(eq(conversations.id, row.conversationId)).limit(1);
+      const [contact] = await db.select().from(contacts).where(eq(contacts.id, row.contactId)).limit(1);
+      if (conv && contact) {
+        const { account } = await this.resolveMetaAccountAndPhone(conv, contact);
+        const sdpAnswer = params.sdpAnswer.trim();
+        await postMetaGraph(account.accountId, account.accessToken!, 'calls', {
+          messaging_product: 'whatsapp',
+          call_id: row.externalCallId,
+          action: 'pre_accept',
+          session: { sdp_type: 'answer', sdp: sdpAnswer },
+        });
+        await postMetaGraph(account.accountId, account.accessToken!, 'calls', {
+          messaging_product: 'whatsapp',
+          call_id: row.externalCallId,
+          action: 'accept',
+          session: { sdp_type: 'answer', sdp: sdpAnswer },
+        });
+      }
+    }
+
+    const now = new Date();
+    const [updated] = await db
+      .update(callSessions)
+      .set({
+        status: 'ACTIVE',
+        assignedAgentId: params.agentId || row.assignedAgentId || null,
+        assignedAgentName: params.agentName || row.assignedAgentName || 'CS',
+        localSdpAnswer: params.sdpAnswer || row.localSdpAnswer || null,
+        answeredAt: row.answeredAt || now,
+        updatedAt: now,
+      })
+      .where(eq(callSessions.id, row.id))
+      .returning();
+
+    await this.upsertCallChatMessage({ sessionRow: updated });
+    const hydrated = await this.hydrateCallSession(updated);
+    const callConfig = await this.getCallConfig(companyId);
+
+    callSignalHub.pushToGuest(row.id, {
+      kind: 'status',
+      status: 'ACTIVE',
+      from: 'agent',
+      sentAt: now.toISOString(),
+    });
+
+    liveEvents.emitForCompany(companyId, 'calls:update', {
+      action: 'accepted',
+      call: hydrated,
+      claimedByAgentId: params.agentId || null,
+    });
+
+    return {
+      call: hydrated,
+      iceServers: callConfig.iceServers,
+      bufferedSignals: callSignalHub.getBufferedForAgent(row.id),
+    };
+  }
+
+  public async rejectCall(params: {
+    callId: string;
+    companyId?: string;
+    agentId?: string | null;
+    agentName?: string | null;
+    reason?: string;
+  }) {
+    const companyId = getActiveCompanyId(params.companyId);
+    const [row] = await db
+      .select()
+      .from(callSessions)
+      .where(and(eq(callSessions.id, params.callId), eq(callSessions.companyId, companyId)))
+      .limit(1);
+    if (!row) {
+      const err: any = new Error('Sesi panggilan tidak ditemukan.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    clearMetaRingTimer(row.id);
+
+    if (row.provider === 'META_CLOUD' && row.externalCallId) {
+      try {
+        const [conv] = await db.select().from(conversations).where(eq(conversations.id, row.conversationId)).limit(1);
+        const [contact] = await db.select().from(contacts).where(eq(contacts.id, row.contactId)).limit(1);
+        if (conv && contact) {
+          const { account } = await this.resolveMetaAccountAndPhone(conv, contact);
+          await postMetaGraph(account.accountId, account.accessToken!, 'calls', {
+            messaging_product: 'whatsapp',
+            call_id: row.externalCallId,
+            action: 'reject',
+          });
+        }
+      } catch (err: any) {
+        console.warn('[CallService] Meta reject call warning:', err?.message);
+      }
+    }
+
+    const now = new Date();
+    const [updated] = await db
+      .update(callSessions)
+      .set({
+        status: 'REJECTED',
+        assignedAgentId: params.agentId || row.assignedAgentId || null,
+        assignedAgentName: params.agentName || row.assignedAgentName || null,
+        endedAt: now,
+        endReason: params.reason || 'agent_rejected',
+        updatedAt: now,
+      })
+      .where(eq(callSessions.id, row.id))
+      .returning();
+
+    await this.upsertCallChatMessage({ sessionRow: updated });
+    const hydrated = await this.hydrateCallSession(updated);
+
+    callSignalHub.pushToGuest(row.id, {
+      kind: 'status',
+      status: 'REJECTED',
+      from: 'agent',
+      sentAt: now.toISOString(),
+    });
+    callSignalHub.clear(row.id);
+
+    liveEvents.emitForCompany(companyId, 'calls:update', {
+      action: 'rejected',
+      call: hydrated,
+    });
+    return hydrated;
+  }
+
+  public async endCall(params: {
+    callId: string;
+    companyId?: string;
+    reason?: string;
+    from?: 'agent' | 'guest' | 'meta' | 'system';
+  }) {
+    const companyId = params.companyId
+      ? params.companyId
+      : getActiveCompanyId();
+    const [row] = await db
+      .select()
+      .from(callSessions)
+      .where(and(eq(callSessions.id, params.callId), eq(callSessions.companyId, companyId)))
+      .limit(1);
+    if (!row) {
+      const err: any = new Error('Sesi panggilan tidak ditemukan.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    clearMetaRingTimer(row.id);
+
+    if (row.status === 'ENDED' || row.status === 'REJECTED' || row.status === 'MISSED') {
+      return this.hydrateCallSession(row);
+    }
+
+    if (row.provider === 'META_CLOUD' && row.externalCallId && params.from !== 'meta') {
+      try {
+        const [conv] = await db.select().from(conversations).where(eq(conversations.id, row.conversationId)).limit(1);
+        const [contact] = await db.select().from(contacts).where(eq(contacts.id, row.contactId)).limit(1);
+        if (conv && contact) {
+          const { account } = await this.resolveMetaAccountAndPhone(conv, contact);
+          await postMetaGraph(account.accountId, account.accessToken!, 'calls', {
+            messaging_product: 'whatsapp',
+            call_id: row.externalCallId,
+            action: 'terminate',
+          });
+        }
+      } catch (err: any) {
+        console.warn('[CallService] Meta terminate call warning:', err?.message);
+      }
+    }
+
+    const now = new Date();
+    const durationSec = row.answeredAt
+      ? Math.max(0, Math.round((now.getTime() - row.answeredAt.getTime()) / 1000))
+      : 0;
+    const finalStatus: CallStatus =
+      params.reason === 'timeout'
+        ? 'MISSED'
+        : row.answeredAt
+        ? 'ENDED'
+        : row.direction === 'INBOUND'
+        ? 'MISSED'
+        : 'ENDED';
+
+    const [updated] = await db
+      .update(callSessions)
+      .set({
+        status: finalStatus,
+        endedAt: now,
+        durationSec,
+        endReason: params.reason || (params.from === 'guest' ? 'caller_hangup' : 'completed'),
+        updatedAt: now,
+      })
+      .where(eq(callSessions.id, row.id))
+      .returning();
+
+    await this.upsertCallChatMessage({ sessionRow: updated });
+    const hydrated = await this.hydrateCallSession(updated);
+
+    callSignalHub.pushToGuest(row.id, {
+      kind: 'status',
+      status: finalStatus,
+      from: params.from || 'agent',
+      sentAt: now.toISOString(),
+    });
+    callSignalHub.clear(row.id);
+
+    liveEvents.emitForCompany(companyId, 'calls:update', {
+      action: 'ended',
+      call: hydrated,
+    });
+    return hydrated;
+  }
+
+  public async handleWahaInboundCall(params: {
+    companyId: string;
+    session: string;
+    callId: string;
+    from: string;
+    isVideo?: boolean;
+    publicBaseUrl?: string | null;
+  }) {
+    const callConfig = await this.getCallConfig(params.companyId);
+    if (!callConfig.enabled) {
+      return { handled: false, reason: 'calls_disabled' };
+    }
+
+    const cleanFrom = String(params.from || '').trim();
+    const cleanCallId = String(params.callId || '').trim();
+    if (!cleanFrom) return { handled: false, reason: 'empty_sender' };
+
+    if (callConfig.wahaAutoRejectInbound && cleanCallId) {
+      await wahaService.rejectCall(cleanFrom, cleanCallId, params.session, params.companyId);
+    }
+
+    const allowedByCooldown = checkAndTouchWahaInboundCooldown(
+      params.companyId,
+      params.session,
+      cleanFrom
+    );
+    if (!allowedByCooldown) {
+      return { handled: true, skippedReply: true, reason: 'cooldown' };
+    }
+
+    // Resolve contact & conversation
+    const rawUser = fromWahaChatId(cleanFrom);
+    const cleanDigits = normalizePhoneNumber(rawUser);
+
+    let contactRow: typeof contacts.$inferSelect | undefined;
+    if (cleanDigits) {
+      const found = await db
+        .select()
+        .from(contacts)
+        .where(
+          and(
+            eq(contacts.companyId, params.companyId),
+            eq(contacts.nomorWhatsapp, cleanDigits)
+          )
+        )
+        .limit(1);
+      contactRow = found[0];
+    }
+
+    if (!contactRow) {
+      const idRows = await db
+        .select()
+        .from(contactIdentities)
+        .where(
+          and(
+            eq(contactIdentities.companyId, params.companyId),
+            eq(contactIdentities.channel, 'WHATSAPP'),
+            or(
+              eq(contactIdentities.externalId, cleanFrom),
+              ...(cleanDigits ? [eq(contactIdentities.externalId, cleanDigits)] : [])
+            )
+          )
+        )
+        .limit(1);
+      if (idRows[0]) {
+        const cRows = await db
+          .select()
+          .from(contacts)
+          .where(eq(contacts.id, idRows[0].contactId))
+          .limit(1);
+        contactRow = cRows[0];
+      }
+    }
+
+    const now = new Date();
+    if (!contactRow) {
+      const newContactId = crypto.randomUUID();
+      const [created] = await db
+        .insert(contacts)
+        .values({
+          id: newContactId,
+          companyId: params.companyId,
+          namaLengkap: cleanDigits ? `+${cleanDigits}` : rawUser || 'Pelanggan WhatsApp',
+          nomorWhatsapp: cleanDigits || null,
+          tags: 'Inbound Call',
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+      contactRow = created;
+    }
+
+    const convRows = await db
+      .select()
+      .from(conversations)
+      .where(
+        and(
+          eq(conversations.companyId, params.companyId),
+          eq(conversations.contactId, contactRow.id),
+          eq(conversations.channel, 'WHATSAPP')
+        )
+      )
+      .orderBy(desc(conversations.updatedAt))
+      .limit(5);
+
+    let convRow =
+      convRows.find(
+        (c) =>
+          !c.isGroup &&
+          (!c.wahaSession || c.wahaSession.toLowerCase() === params.session.toLowerCase())
+      ) || convRows.find((c) => !c.isGroup);
+
+    if (!convRow) {
+      const [createdConv] = await db
+        .insert(conversations)
+        .values({
+          id: crypto.randomUUID(),
+          companyId: params.companyId,
+          contactId: contactRow.id,
+          channel: 'WHATSAPP',
+          wahaSession: params.session,
+          externalThreadId: cleanFrom,
+          status: 'OPEN',
+          lastMessage: params.isVideo ? 'Video Call Masuk' : 'Panggilan Suara Masuk',
+          lastMessageAt: now,
+          firstInboundAt: now,
+          lastInboundAt: now,
+          sessionStartedAt: now,
+          unreadCount: 1,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+      convRow = createdConv;
+    }
+
+    const mediaType: CallMediaType =
+      params.isVideo && callConfig.allowVideoCall ? 'VIDEO' : 'VOICE';
+    const guestToken = crypto.randomBytes(16).toString('base64url');
+    const guestExpiresAt = new Date(now.getTime() + callConfig.guestLinkExpiryMinutes * 60_000);
+    const baseUrl = await resolvePublicBaseUrlForCompany(params.companyId, params.publicBaseUrl);
+    const guestUrl = buildPublicCallUrl(baseUrl, guestToken);
+
+    const displayName = contactRow.namaPanggilan || contactRow.namaLengkap || 'Pelanggan';
+    const mediaLabel = mediaType === 'VIDEO' ? 'Video Call' : 'Panggilan Suara';
+    const replyText = renderCallTemplate(callConfig.wahaInboundReplyTemplate, {
+      nama: displayName,
+      tipe_panggilan: mediaLabel,
+      link_panggilan: guestUrl,
+    });
+
+    const target = cleanFrom;
+    await wahaService.sendTextMessage(target, replyText, params.session, { linkPreview: true });
+
+    const [inserted] = await db
+      .insert(callSessions)
+      .values({
+        id: crypto.randomUUID(),
+        companyId: params.companyId,
+        conversationId: convRow.id,
+        contactId: contactRow.id,
+        channel: 'WHATSAPP',
+        wahaSession: params.session,
+        provider: 'WEBRTC_ROOM',
+        mediaType,
+        direction: 'INBOUND',
+        status: 'RINGING',
+        externalCallId: cleanCallId || null,
+        guestToken,
+        guestTokenExpiresAt: guestExpiresAt,
+        startedAt: now,
+        metadataJson: JSON.stringify({ guestUrl, wahaFrom: cleanFrom }),
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
+
+    await this.upsertCallChatMessage({ sessionRow: inserted, guestUrl });
+    const hydrated = await this.hydrateCallSession(inserted);
+
+    liveEvents.emitForCompany(params.companyId, 'calls:update', {
+      action: 'waha_inbound_redirected',
+      call: hydrated,
+    });
+
+    return { handled: true, call: hydrated };
+  }
+
+  public async handleMetaWebhookCalls(params: {
+    companyId: string;
+    channelAccount: typeof channelAccounts.$inferSelect;
+    value: any;
+  }) {
+    const callConfig = await this.getCallConfig(params.companyId);
+
+    // 1. Handle Call Permission Replies (if present in messages)
+    const permReplies = extractMetaPermissionReplies(params.value);
+    for (const perm of permReplies) {
+      const cleanPhone = perm.fromPhone;
+      const now = new Date();
+      const expiresAt =
+        perm.response === 'GRANTED'
+          ? perm.expirationTimestamp
+            ? new Date(perm.expirationTimestamp * 1000)
+            : new Date(now.getTime() + 7 * 24 * 60 * 60_000)
+          : null;
+
+      const existingRows = await db
+        .select()
+        .from(callPermissions)
+        .where(
+          and(
+            eq(callPermissions.companyId, params.companyId),
+            eq(callPermissions.channelAccountId, params.channelAccount.id),
+            eq(callPermissions.phone, cleanPhone)
+          )
+        )
+        .limit(1);
+
+      if (existingRows[0]) {
+        await db
+          .update(callPermissions)
+          .set({
+            status: perm.response,
+            grantedAt: perm.response === 'GRANTED' ? now : null,
+            expiresAt,
+            updatedAt: now,
+          })
+          .where(eq(callPermissions.id, existingRows[0].id));
+      } else {
+        const contactRows = await db
+          .select()
+          .from(contacts)
+          .where(
+            and(
+              eq(contacts.companyId, params.companyId),
+              eq(contacts.nomorWhatsapp, cleanPhone)
+            )
+          )
+          .limit(1);
+        if (contactRows[0]) {
+          await db.insert(callPermissions).values({
+            id: crypto.randomUUID(),
+            companyId: params.companyId,
+            channelAccountId: params.channelAccount.id,
+            contactId: contactRows[0].id,
+            phone: cleanPhone,
+            status: perm.response,
+            requestedAt: now,
+            grantedAt: perm.response === 'GRANTED' ? now : null,
+            expiresAt,
+            updatedAt: now,
+          });
+        }
+      }
+
+      liveEvents.emitForCompany(params.companyId, 'calls:update', {
+        action: 'permission_updated',
+        phone: cleanPhone,
+        status: perm.response,
+      });
+    }
+
+    // 2. Handle Call Signaling Events (connect / terminate)
+    const callEvents = extractMetaWebhookCallEvents(params.value);
+    const waContacts: any[] = Array.isArray(params.value?.contacts) ? params.value.contacts : [];
+
+    for (const ev of callEvents) {
+      if (ev.event === 'terminate') {
+        const existing = await db
+          .select()
+          .from(callSessions)
+          .where(
+            and(
+              eq(callSessions.companyId, params.companyId),
+              eq(callSessions.externalCallId, ev.callId)
+            )
+          )
+          .limit(1);
+        if (existing[0]) {
+          await this.endCall({
+            callId: existing[0].id,
+            companyId: params.companyId,
+            from: 'meta',
+            reason: ev.status ? ev.status.toLowerCase() : 'meta_terminated',
+          });
+        }
+        continue;
+      }
+
+      if (ev.event === 'connect') {
+        // Check if this is an answer to an outbound Meta call initiated by CS
+        const existingOutbound = await db
+          .select()
+          .from(callSessions)
+          .where(
+            and(
+              eq(callSessions.companyId, params.companyId),
+              eq(callSessions.externalCallId, ev.callId),
+              eq(callSessions.direction, 'OUTBOUND')
+            )
+          )
+          .limit(1);
+
+        if (existingOutbound[0]) {
+          const now = new Date();
+          const [updated] = await db
+            .update(callSessions)
+            .set({
+              status: 'ACTIVE',
+              answeredAt: existingOutbound[0].answeredAt || now,
+              updatedAt: now,
+            })
+            .where(eq(callSessions.id, existingOutbound[0].id))
+            .returning();
+
+          if (ev.sdp) {
+            callSignalHub.pushToAgent(updated.id, params.companyId, {
+              kind: 'answer',
+              sdp: ev.sdp,
+              from: 'meta',
+              sentAt: now.toISOString(),
+            });
+          }
+          await this.upsertCallChatMessage({ sessionRow: updated });
+          const hydrated = await this.hydrateCallSession(updated);
+          liveEvents.emitForCompany(params.companyId, 'calls:update', {
+            action: 'outbound_answered',
+            call: hydrated,
+          });
+          continue;
+        }
+
+        // Otherwise: New INBOUND native WhatsApp call from customer
+        if (!callConfig.enabled) {
+          if (params.channelAccount.accessToken) {
+            void postMetaGraph(
+              params.channelAccount.accountId,
+              params.channelAccount.accessToken,
+              'calls',
+              {
+                messaging_product: 'whatsapp',
+                call_id: ev.callId,
+                action: 'reject',
+              }
+            ).catch(() => {});
+          }
+          continue;
+        }
+
+        const callerPhone = String(ev.from || '').replace(/\D/g, '');
+        if (!callerPhone) continue;
+
+        const profileName =
+          waContacts.find((c) => String(c.wa_id || '').replace(/\D/g, '') === callerPhone)?.profile
+            ?.name || null;
+
+        const now = new Date();
+        let contactRow = (
+          await db
+            .select()
+            .from(contacts)
+            .where(
+              and(
+                eq(contacts.companyId, params.companyId),
+                eq(contacts.nomorWhatsapp, callerPhone)
+              )
+            )
+            .limit(1)
+        )[0];
+
+        if (!contactRow) {
+          const [created] = await db
+            .insert(contacts)
+            .values({
+              id: crypto.randomUUID(),
+              companyId: params.companyId,
+              namaLengkap: profileName || `+${callerPhone}`,
+              namaPanggilan: profileName || null,
+              nomorWhatsapp: callerPhone,
+              tags: 'Inbound WHATSAPP_CLOUD',
+              createdAt: now,
+              updatedAt: now,
+            })
+            .returning();
+          contactRow = created;
+
+          await db.insert(contactIdentities).values({
+            id: crypto.randomUUID(),
+            companyId: params.companyId,
+            contactId: contactRow.id,
+            channel: 'WHATSAPP_CLOUD',
+            externalId: callerPhone,
+            handle: `+${callerPhone}`,
+            createdAt: now,
+          });
+        }
+
+        let convRow = (
+          await db
+            .select()
+            .from(conversations)
+            .where(
+              and(
+                eq(conversations.companyId, params.companyId),
+                eq(conversations.contactId, contactRow.id),
+                eq(conversations.channel, 'WHATSAPP_CLOUD'),
+                eq(conversations.channelAccountId, params.channelAccount.id)
+              )
+            )
+            .limit(1)
+        )[0];
+
+        if (!convRow) {
+          const [createdConv] = await db
+            .insert(conversations)
+            .values({
+              id: crypto.randomUUID(),
+              companyId: params.companyId,
+              contactId: contactRow.id,
+              channel: 'WHATSAPP_CLOUD',
+              channelAccountId: params.channelAccount.id,
+              pushName: profileName,
+              status: 'OPEN',
+              lastMessage: 'Panggilan Suara Masuk',
+              lastMessageAt: now,
+              firstInboundAt: now,
+              lastInboundAt: now,
+              sessionStartedAt: now,
+              unreadCount: 1,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .returning();
+          convRow = createdConv;
+        }
+
+        const sessionId = crypto.randomUUID();
+        const [inserted] = await db
+          .insert(callSessions)
+          .values({
+            id: sessionId,
+            companyId: params.companyId,
+            conversationId: convRow.id,
+            contactId: contactRow.id,
+            channel: 'WHATSAPP_CLOUD',
+            channelAccountId: params.channelAccount.id,
+            provider: 'META_CLOUD',
+            mediaType: 'VOICE',
+            direction: 'INBOUND',
+            status: 'RINGING',
+            externalCallId: ev.callId,
+            remoteSdpOffer: ev.sdp || null,
+            startedAt: now,
+            metadataJson: JSON.stringify({ from: callerPhone }),
+            createdAt: now,
+            updatedAt: now,
+          })
+          .returning();
+
+        await this.upsertCallChatMessage({ sessionRow: inserted });
+        const hydrated = await this.hydrateCallSession(inserted);
+
+        liveEvents.emitForCompany(params.companyId, 'calls:incoming', {
+          call: hydrated,
+          iceServers: callConfig.iceServers,
+        });
+
+        // Auto-miss timer respecting Meta's ~20s SDP timeout window
+        clearMetaRingTimer(sessionId);
+        const timer = setTimeout(() => {
+          metaRingTimers.delete(sessionId);
+          void this.endCall({
+            callId: sessionId,
+            companyId: params.companyId,
+            from: 'system',
+            reason: 'timeout',
+          }).catch(() => {});
+        }, callConfig.metaRingTimeoutSeconds * 1000);
+        metaRingTimers.set(sessionId, timer);
+      }
+    }
+  }
+
+  public async getPublicCallByToken(token: string) {
+    const clean = String(token || '').trim();
+    if (!clean) {
+      const err: any = new Error('Tautan panggilan tidak valid.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const [row] = await db
+      .select()
+      .from(callSessions)
+      .where(eq(callSessions.guestToken, clean))
+      .limit(1);
+
+    if (!row) {
+      const err: any = new Error('Ruang panggilan tidak ditemukan atau tautan sudah tidak berlaku.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const isExpired =
+      row.guestTokenExpiresAt &&
+      row.guestTokenExpiresAt.getTime() < Date.now() &&
+      row.status !== 'ACTIVE';
+
+    const [companyRow] = await db
+      .select({ name: companies.name })
+      .from(companies)
+      .where(eq(companies.id, row.companyId))
+      .limit(1);
+
+    const [contactRow] = await db
+      .select({ namaLengkap: contacts.namaLengkap, namaPanggilan: contacts.namaPanggilan })
+      .from(contacts)
+      .where(eq(contacts.id, row.contactId))
+      .limit(1);
+
+    const callConfig = await this.getCallConfig(row.companyId);
+    return {
+      id: row.id,
+      brandName: companyRow?.name || 'Layanan Pelanggan',
+      agentName: row.assignedAgentName || 'Tim Layanan Pelanggan',
+      contactName: contactRow?.namaPanggilan || contactRow?.namaLengkap || 'Pelanggan',
+      mediaType: row.mediaType as CallMediaType,
+      direction: row.direction as CallDirection,
+      status: isExpired ? ('MISSED' as CallStatus) : (row.status as CallStatus),
+      expired: Boolean(isExpired),
+      iceServers: callConfig.iceServers,
+    };
+  }
+
+  public async guestJoinCall(token: string) {
+    const clean = String(token || '').trim();
+    const [row] = await db
+      .select()
+      .from(callSessions)
+      .where(eq(callSessions.guestToken, clean))
+      .limit(1);
+
+    if (!row) {
+      const err: any = new Error('Ruang panggilan tidak ditemukan.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    if (
+      row.status === 'ENDED' ||
+      row.status === 'REJECTED' ||
+      row.status === 'MISSED' ||
+      (row.guestTokenExpiresAt && row.guestTokenExpiresAt.getTime() < Date.now() && row.status !== 'ACTIVE')
+    ) {
+      const err: any = new Error('Sesi panggilan ini sudah berakhir atau kedaluwarsa.');
+      err.statusCode = 410;
+      throw err;
+    }
+
+    const callConfig = await this.getCallConfig(row.companyId);
+    const hydrated = await this.hydrateCallSession(row);
+
+    if (row.direction === 'INBOUND' && row.status !== 'ACTIVE') {
+      // Customer opened the redirected link -> ring online CS agents in CRM!
+      liveEvents.emitForCompany(row.companyId, 'calls:incoming', {
+        call: hydrated,
+        iceServers: callConfig.iceServers,
+      });
+    } else if (row.direction === 'OUTBOUND') {
+      const now = new Date();
+      const [updated] = await db
+        .update(callSessions)
+        .set({
+          status: 'ACTIVE',
+          answeredAt: row.answeredAt || now,
+          updatedAt: now,
+        })
+        .where(eq(callSessions.id, row.id))
+        .returning();
+      await this.upsertCallChatMessage({ sessionRow: updated });
+      const hydratedActive = await this.hydrateCallSession(updated);
+      liveEvents.emitForCompany(row.companyId, 'calls:update', {
+        action: 'guest_joined',
+        call: hydratedActive,
+      });
+    }
+
+    return {
+      callId: row.id,
+      status: row.direction === 'OUTBOUND' ? 'ACTIVE' : row.status,
+      mediaType: row.mediaType as CallMediaType,
+      direction: row.direction as CallDirection,
+      iceServers: callConfig.iceServers,
+      bufferedSignals: callSignalHub.getBufferedForGuest(row.id),
+    };
+  }
+
+  public async guestLeaveCall(token: string) {
+    const clean = String(token || '').trim();
+    const [row] = await db
+      .select()
+      .from(callSessions)
+      .where(eq(callSessions.guestToken, clean))
+      .limit(1);
+    if (!row) return { ok: true };
+    await this.endCall({
+      callId: row.id,
+      companyId: row.companyId,
+      from: 'guest',
+      reason: 'caller_hangup',
+    });
+    return { ok: true };
+  }
+
+  public async relayAgentSignal(params: {
+    callId: string;
+    companyId?: string;
+    signal: Omit<CallSignalPayload, 'from' | 'sentAt'>;
+  }) {
+    const companyId = getActiveCompanyId(params.companyId);
+    const [row] = await db
+      .select({ id: callSessions.id })
+      .from(callSessions)
+      .where(and(eq(callSessions.id, params.callId), eq(callSessions.companyId, companyId)))
+      .limit(1);
+    if (!row) {
+      const err: any = new Error('Sesi panggilan tidak ditemukan.');
+      err.statusCode = 404;
+      throw err;
+    }
+    callSignalHub.pushToGuest(row.id, {
+      ...params.signal,
+      from: 'agent',
+      sentAt: new Date().toISOString(),
+    });
+    return { ok: true };
+  }
+
+  public async relayGuestSignal(params: {
+    token: string;
+    signal: Omit<CallSignalPayload, 'from' | 'sentAt'>;
+  }) {
+    const clean = String(params.token || '').trim();
+    const [row] = await db
+      .select({ id: callSessions.id, companyId: callSessions.companyId })
+      .from(callSessions)
+      .where(eq(callSessions.guestToken, clean))
+      .limit(1);
+    if (!row) {
+      const err: any = new Error('Ruang panggilan tidak ditemukan.');
+      err.statusCode = 404;
+      throw err;
+    }
+    callSignalHub.pushToAgent(row.id, row.companyId, {
+      ...params.signal,
+      from: 'guest',
+      sentAt: new Date().toISOString(),
+    });
+    return { ok: true };
+  }
+
+  public async findCallIdByGuestToken(token: string): Promise<{ id: string; companyId: string } | null> {
+    const clean = String(token || '').trim();
+    if (!clean) return null;
+    const [row] = await db
+      .select({ id: callSessions.id, companyId: callSessions.companyId })
+      .from(callSessions)
+      .where(eq(callSessions.guestToken, clean))
+      .limit(1);
+    return row || null;
+  }
+}
+
+export const callService = new CallService();

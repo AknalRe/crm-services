@@ -25,6 +25,7 @@ import { AutomationSettings } from '../components/AutomationSettings';
 import { MasterDataSettings, MasterDataSection } from '../components/MasterDataSettings';
 import { SlaRoutingCsatSettings } from '../components/SlaRoutingCsatSettings';
 import { OmnichannelSettings } from '../components/OmnichannelSettings';
+import { CallSettingsPanel } from '../features/calling/CallSettingsPanel';
 import {
   AgentItem,
   AgentQuota,
@@ -3622,7 +3623,12 @@ export const Settings: React.FC<SettingsProps> = ({
         />
       )}
       {settingsTab === 'automation' && <AutomationSettings canEdit={canEditSettings} />}
-      {settingsTab === 'omnichannel' && <OmnichannelSettings canEdit={canEditSettings} />}
+      {settingsTab === 'omnichannel' && (
+        <div className="space-y-6">
+          <OmnichannelSettings canEdit={canEditSettings} />
+          <CallSettingsPanel canEdit={canEditSettings} />
+        </div>
+      )}
 
       <ConfirmModal
         isOpen={confirmAction !== null}
