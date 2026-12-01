@@ -154,7 +154,24 @@ export const CallSettingsPanel: React.FC<CallSettingsPanelProps> = ({ canEdit })
           </label>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div>
+            <label className="block font-medium text-gray-700 mb-1">
+              Nama Usaha / Brand Panggilan (Opsional)
+            </label>
+            <input
+              type="text"
+              disabled={!canEdit}
+              value={form.brandName || ''}
+              onChange={(e) => setForm({ ...form, brandName: e.target.value })}
+              placeholder="Otomatis dari Profil Usaha CRM"
+              className="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs focus:outline-none focus:border-indigo-500 disabled:bg-gray-50"
+            />
+            <p className="text-[11px] text-gray-500 mt-1">
+              Kosongkan untuk mengikuti Nama Usaha CRM atau profil CSAT sesi terkait.
+            </p>
+          </div>
+
           <div>
             <label className="block font-medium text-gray-700 mb-1">
               Base URL Publik Ruang Panggilan (Opsional)

@@ -1480,6 +1480,7 @@ export interface CallConfig {
   metaPermissionTemplate: string;
   metaRingTimeoutSeconds: number;
   guestLinkExpiryMinutes: number;
+  brandName?: string;
   publicBaseUrl: string;
   iceServers: CallIceServer[];
 }

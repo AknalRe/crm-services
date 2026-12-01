@@ -1,7 +1,7 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { and, eq, isNull } from 'drizzle-orm';
 import { db } from '../db';
-import { conversations, contacts, csatResponses } from '../db/schema';
+import { companies, conversations, contacts, csatResponses } from '../db/schema';
 import { liveEvents } from '../services/events.service';
 import { notifyAlertWebhook } from '../services/automation.service';
 import {
@@ -24,6 +24,33 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function resolveEffectiveBrandName(
+  configuredBrand: string | null | undefined,
+  companyName: string | null | undefined
+): string {
+  const cleanConfigured = String(configuredBrand || '').trim();
+  const cleanCompany = String(companyName || '').trim();
+  if (
+    cleanConfigured &&
+    cleanConfigured.toLowerCase() !== 'survei kepuasan' &&
+    cleanConfigured.toLowerCase() !== 'layanan pelanggan'
+  ) {
+    return cleanConfigured;
+  }
+  return cleanCompany || cleanConfigured || 'Survei Kepuasan';
+}
+
+async function fetchCompanyName(companyId?: string | null): Promise<string | null> {
+  const cleanId = String(companyId || '').trim();
+  if (!cleanId) return null;
+  const [row] = await db
+    .select({ name: companies.name })
+    .from(companies)
+    .where(eq(companies.id, cleanId))
+    .limit(1);
+  return row?.name?.trim() || null;
+}
+
 export default async function publicCsatRouter(fastify: FastifyInstance) {
   // GET clean HTML link-preview metadata for WhatsApp and messaging crawlers
   fastify.get('/preview', async (req: FastifyRequest<{ Querystring: { token?: string } }>, reply: FastifyReply) => {
@@ -33,8 +60,6 @@ export default async function publicCsatRouter(fastify: FastifyInstance) {
 
     if (token) {
       try {
-        const settings = await getSettingMap();
-        const surveyConfig = parseCsatSurveyConfig(settings.csat_survey_config);
         const csatRows = await db
           .select({ csat: csatResponses, contact: contacts })
           .from(csatResponses)
@@ -44,10 +69,16 @@ export default async function publicCsatRouter(fastify: FastifyInstance) {
 
         if (csatRows[0]) {
           const item = csatRows[0];
+          const [settings, companyName] = await Promise.all([
+            getSettingMap(item.csat.companyId),
+            fetchCompanyName(item.csat.companyId),
+          ]);
+          const surveyConfig = parseCsatSurveyConfig(settings.csat_survey_config);
           const contactName = item.contact?.namaPanggilan || item.contact?.namaLengkap || 'Pelanggan';
           const snapshot = parseCsatSnapshot(item.csat.snapshotJson, surveyConfig);
           const rendered = renderCsatTexts(snapshot.texts, contactName);
-          title = rendered.title || title;
+          const brandName = resolveEffectiveBrandName(rendered.brandName, companyName);
+          title = rendered.title ? `${rendered.title} - ${brandName}` : brandName;
           description = rendered.greetingText || rendered.subtitle || description;
         } else {
           const convRows = await db
@@ -58,11 +89,17 @@ export default async function publicCsatRouter(fastify: FastifyInstance) {
             .limit(1);
           if (convRows[0]) {
             const row = convRows[0];
+            const [settings, companyName] = await Promise.all([
+              getSettingMap(row.conv.companyId),
+              fetchCompanyName(row.conv.companyId),
+            ]);
+            const surveyConfig = parseCsatSurveyConfig(settings.csat_survey_config);
             const contactName = row.contact?.namaPanggilan || row.contact?.namaLengkap || 'Pelanggan';
             const profile = resolveCsatProfileForConversation(surveyConfig, row.conv);
             const snapshot = buildCsatSnapshot(profile);
             const rendered = renderCsatTexts(snapshot.texts, contactName);
-            title = rendered.title || title;
+            const brandName = resolveEffectiveBrandName(rendered.brandName, companyName);
+            title = rendered.title ? `${rendered.title} - ${brandName}` : brandName;
             description = rendered.greetingText || rendered.subtitle || description;
           }
         }
@@ -109,14 +146,20 @@ export default async function publicCsatRouter(fastify: FastifyInstance) {
         .leftJoin(contacts, eq(csatResponses.contactId, contacts.id))
         .where(eq(csatResponses.token, token));
 
-      const settings = await getSettingMap();
-      const surveyConfig = parseCsatSurveyConfig(settings.csat_survey_config);
-
       if (csatRows[0]) {
         const item = csatRows[0];
+        const [settings, companyName] = await Promise.all([
+          getSettingMap(item.csat.companyId),
+          fetchCompanyName(item.csat.companyId),
+        ]);
+        const surveyConfig = parseCsatSurveyConfig(settings.csat_survey_config);
         const contactName = item.contact?.namaPanggilan || item.contact?.namaLengkap || 'Pelanggan';
         const snapshot = parseCsatSnapshot(item.csat.snapshotJson, surveyConfig);
-        const texts = renderCsatTexts(snapshot.texts, contactName);
+        const rawTexts = renderCsatTexts(snapshot.texts, contactName);
+        const texts = {
+          ...rawTexts,
+          brandName: resolveEffectiveBrandName(rawTexts.brandName, companyName),
+        };
         const criteriaDetails = extractCsatCriteriaDetails(item.csat);
         const criteriaScores: Record<string, number> = {};
         for (const d of criteriaDetails) criteriaScores[d.key] = d.score;
@@ -155,10 +198,19 @@ export default async function publicCsatRouter(fastify: FastifyInstance) {
         return reply.status(404).send({ success: false, error: 'Tautan penilaian tidak ditemukan atau sudah kedaluwarsa' });
       }
 
+      const [settings, companyName] = await Promise.all([
+        getSettingMap(row.conv.companyId),
+        fetchCompanyName(row.conv.companyId),
+      ]);
+      const surveyConfig = parseCsatSurveyConfig(settings.csat_survey_config);
       const contactName = row.contact?.namaPanggilan || row.contact?.namaLengkap || 'Pelanggan';
       const profile = resolveCsatProfileForConversation(surveyConfig, row.conv);
       const snapshot = buildCsatSnapshot(profile);
-      const texts = renderCsatTexts(snapshot.texts, contactName);
+      const rawTexts = renderCsatTexts(snapshot.texts, contactName);
+      const texts = {
+        ...rawTexts,
+        brandName: resolveEffectiveBrandName(rawTexts.brandName, companyName),
+      };
 
       return reply.send({
         success: true,

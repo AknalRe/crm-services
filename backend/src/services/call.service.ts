@@ -17,6 +17,7 @@ import { config } from '../config';
 import { liveEvents } from './events.service';
 import { OmnichannelType, sendOutboundChannelMessage } from './channel.service';
 import { resolveWhatsAppTarget } from './csatSender.service';
+import { parseCsatSurveyConfig, resolveCsatProfileForConversation } from './csat.service';
 import { fromWahaChatId, normalizePhoneNumber } from './phone.utils';
 import { getActiveCompanyId, getCompanySettingMap, upsertCompanySetting } from './tenantContext';
 import { isPrivateOrInternalUrl, wahaService } from './waha.service';
@@ -48,6 +49,7 @@ export interface CallConfig {
   metaPermissionTemplate: string;
   metaRingTimeoutSeconds: number;
   guestLinkExpiryMinutes: number;
+  brandName: string;
   publicBaseUrl: string;
   iceServers: CallIceServer[];
 }
@@ -121,6 +123,7 @@ export const DEFAULT_CALL_CONFIG: CallConfig = {
     'Halo {nama}, tim CS kami ingin menghubungi Anda melalui panggilan suara WhatsApp. Mohon setujui izin panggilan berikut.',
   metaRingTimeoutSeconds: 18,
   guestLinkExpiryMinutes: 20,
+  brandName: '',
   publicBaseUrl: '',
   iceServers: DEFAULT_ICE_SERVERS,
 };
@@ -212,6 +215,7 @@ export function sanitizeCallConfig(raw: unknown): CallConfig {
     guestLinkExpiryMinutes: Number.isFinite(expiryMins)
       ? Math.max(5, Math.min(180, expiryMins))
       : DEFAULT_CALL_CONFIG.guestLinkExpiryMinutes,
+    brandName: typeof obj.brandName === 'string' ? obj.brandName.trim() : '',
     publicBaseUrl:
       typeof obj.publicBaseUrl === 'string' ? obj.publicBaseUrl.trim().replace(/\/+$/, '') : '',
     iceServers: sanitizeIceServers(obj.iceServers),
@@ -2255,16 +2259,47 @@ export class CallService {
       .where(eq(companies.id, row.companyId))
       .limit(1);
 
+    const [convRow] = await db
+      .select({
+        channel: conversations.channel,
+        wahaSession: conversations.wahaSession,
+        labels: conversations.labels,
+      })
+      .from(conversations)
+      .where(eq(conversations.id, row.conversationId))
+      .limit(1);
+
     const [contactRow] = await db
       .select({ namaLengkap: contacts.namaLengkap, namaPanggilan: contacts.namaPanggilan })
       .from(contacts)
       .where(eq(contacts.id, row.contactId))
       .limit(1);
 
-    const callConfig = await this.getCallConfig(row.companyId);
+    const settings = await getCompanySettingMap(row.companyId);
+    const callConfig = sanitizeCallConfig(settings.call_config);
+    let profileBrandName = '';
+    if (convRow && settings.csat_survey_config) {
+      const surveyConfig = parseCsatSurveyConfig(settings.csat_survey_config);
+      const matchedProfile = resolveCsatProfileForConversation(surveyConfig, convRow);
+      const candidate = String(matchedProfile?.texts?.brandName || '').trim();
+      if (
+        candidate &&
+        candidate.toLowerCase() !== 'survei kepuasan' &&
+        candidate.toLowerCase() !== 'layanan pelanggan'
+      ) {
+        profileBrandName = candidate;
+      }
+    }
+
+    const effectiveBrandName =
+      callConfig.brandName ||
+      profileBrandName ||
+      companyRow?.name?.trim() ||
+      'Layanan Pelanggan';
+
     return {
       id: row.id,
-      brandName: companyRow?.name || 'Layanan Pelanggan',
+      brandName: effectiveBrandName,
       agentName: row.assignedAgentName || 'Tim Layanan Pelanggan',
       contactName: contactRow?.namaPanggilan || contactRow?.namaLengkap || 'Pelanggan',
       mediaType: row.mediaType as CallMediaType,
