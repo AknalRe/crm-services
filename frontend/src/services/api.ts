@@ -2018,6 +2018,7 @@ export const api = {
     mediaType: import('../types').CallMediaType;
     mode?: 'AUTO' | import('../types').CallProvider;
     sdpOffer?: string;
+    clientBaseUrl?: string;
   }): Promise<{
     call: import('../types').CallSessionItem;
     iceServers: import('../types').CallIceServer[];

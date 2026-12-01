@@ -8,6 +8,7 @@ import {
   extractMetaPermissionReplies,
   extractMetaWebhookCallEvents,
   formatCallDuration,
+  pickBestPublicCallBaseUrl,
   renderCallTemplate,
   resetWahaInboundCooldownForTests,
   resolveChannelCallCapabilities,
@@ -212,4 +213,38 @@ test('callSignalHub buffers signals and replays them cleanly for late subscriber
   callSignalHub.clear(callId);
 
   assert.deepEqual(received, ['answer:v=0 answer', 'ice:']);
+});
+
+test('pickBestPublicCallBaseUrl prefers live CRM domain over legacy csat_base_url and skips internal hosts', () => {
+  // 1. Live browser domain (crm.reneo.my.id) beats stale csat_base_url (panel.reneo.my.id/app/reneo-crm)
+  assert.equal(
+    pickBestPublicCallBaseUrl({
+      configuredCallBaseUrl: '',
+      clientBaseUrl: 'https://crm.reneo.my.id/',
+      requestBaseUrl: 'http://backend:5000',
+      csatBaseUrl: 'https://panel.reneo.my.id/app/reneo-crm',
+    }),
+    'https://crm.reneo.my.id'
+  );
+
+  // 2. Inbound WAHA webhook with internal host falls back to detectedCallBaseUrl before csat_base_url
+  assert.equal(
+    pickBestPublicCallBaseUrl({
+      configuredCallBaseUrl: '',
+      requestBaseUrl: 'http://backend:5000',
+      detectedCallBaseUrl: 'https://crm.reneo.my.id',
+      csatBaseUrl: 'https://panel.reneo.my.id/app/reneo-crm',
+    }),
+    'https://crm.reneo.my.id'
+  );
+
+  // 3. Explicit Call Settings publicBaseUrl overrides browser origin when valid public URL
+  assert.equal(
+    pickBestPublicCallBaseUrl({
+      configuredCallBaseUrl: 'https://call.company.id',
+      clientBaseUrl: 'https://crm.reneo.my.id',
+      csatBaseUrl: 'https://panel.reneo.my.id/app/reneo-crm',
+    }),
+    'https://call.company.id'
+  );
 });

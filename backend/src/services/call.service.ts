@@ -19,7 +19,7 @@ import { OmnichannelType, sendOutboundChannelMessage } from './channel.service';
 import { resolveWhatsAppTarget } from './csatSender.service';
 import { fromWahaChatId, normalizePhoneNumber } from './phone.utils';
 import { getActiveCompanyId, getCompanySettingMap, upsertCompanySetting } from './tenantContext';
-import { wahaService } from './waha.service';
+import { isPrivateOrInternalUrl, wahaService } from './waha.service';
 
 export type CallProvider = 'WEBRTC_ROOM' | 'META_CLOUD';
 export type CallMediaType = 'VOICE' | 'VIDEO';
@@ -583,26 +583,72 @@ function buildCallSummaryBody(params: {
   }
 }
 
-async function resolvePublicBaseUrlForCompany(
-  companyId: string,
-  requestBaseUrl?: string | null
-): Promise<string> {
-  const settings = await getCompanySettingMap(companyId);
-  const callCfg = sanitizeCallConfig(settings.call_config);
-  const candidates = [
-    callCfg.publicBaseUrl,
-    settings.csat_base_url,
-    requestBaseUrl,
-    config.meta.publicBaseUrl,
-    config.frontendUrl,
+export function pickBestPublicCallBaseUrl(params: {
+  configuredCallBaseUrl?: string | null;
+  clientBaseUrl?: string | null;
+  requestBaseUrl?: string | null;
+  detectedCallBaseUrl?: string | null;
+  detectedWahaBaseUrl?: string | null;
+  csatBaseUrl?: string | null;
+  metaPublicBaseUrl?: string | null;
+  frontendUrl?: string | null;
+}): string {
+  const ordered = [
+    params.configuredCallBaseUrl,
+    params.clientBaseUrl,
+    params.requestBaseUrl,
+    params.detectedCallBaseUrl,
+    params.detectedWahaBaseUrl,
+    params.csatBaseUrl,
+    params.metaPublicBaseUrl,
+    params.frontendUrl,
   ];
-  for (const c of candidates) {
-    const clean = String(c || '').trim().replace(/\/+$/, '');
+
+  // First pass: prefer valid public (non-private, non-localhost) HTTP(S) URLs
+  for (const raw of ordered) {
+    const clean = String(raw || '').trim().replace(/\/+$/, '');
+    if (clean && /^https?:\/\//i.test(clean) && !isPrivateOrInternalUrl(clean)) {
+      return clean;
+    }
+  }
+
+  // Fallback for local development when all URLs are localhost/private
+  for (const raw of ordered) {
+    const clean = String(raw || '').trim().replace(/\/+$/, '');
     if (clean && /^https?:\/\//i.test(clean)) {
       return clean;
     }
   }
+
   return '';
+}
+
+async function resolvePublicBaseUrlForCompany(
+  companyId: string,
+  requestBaseUrl?: string | null,
+  clientBaseUrl?: string | null
+): Promise<string> {
+  const settings = await getCompanySettingMap(companyId);
+  const callCfg = sanitizeCallConfig(settings.call_config);
+
+  // Remember observed public browser URL so inbound WAHA webhooks use the exact CRM domain
+  const observedPublic = [clientBaseUrl, requestBaseUrl]
+    .map((u) => String(u || '').trim().replace(/\/+$/, ''))
+    .find((u) => Boolean(u) && /^https?:\/\//i.test(u) && !isPrivateOrInternalUrl(u));
+  if (observedPublic && observedPublic !== settings.call_detected_public_url) {
+    void upsertCompanySetting('call_detected_public_url', observedPublic, companyId).catch(() => {});
+  }
+
+  return pickBestPublicCallBaseUrl({
+    configuredCallBaseUrl: callCfg.publicBaseUrl,
+    clientBaseUrl,
+    requestBaseUrl,
+    detectedCallBaseUrl: observedPublic || settings.call_detected_public_url,
+    detectedWahaBaseUrl: settings.waha_detected_public_url,
+    csatBaseUrl: settings.csat_base_url,
+    metaPublicBaseUrl: config.meta.publicBaseUrl,
+    frontendUrl: config.frontendUrl,
+  });
 }
 
 async function postMetaGraph(
@@ -636,6 +682,20 @@ async function postMetaGraph(
 }
 
 export class CallService {
+  public async rememberPublicBaseUrl(
+    rawBaseUrl?: string | null,
+    companyIdOverride?: string
+  ): Promise<void> {
+    const clean = String(rawBaseUrl || '').trim().replace(/\/+$/, '');
+    if (!clean || !/^https?:\/\//i.test(clean) || isPrivateOrInternalUrl(clean)) return;
+    const companyId = getActiveCompanyId(companyIdOverride);
+    try {
+      await upsertCompanySetting('call_detected_public_url', clean, companyId);
+    } catch {
+      // Ignore persistence errors
+    }
+  }
+
   public async getCallConfig(companyIdOverride?: string): Promise<CallConfig> {
     const companyId = getActiveCompanyId(companyIdOverride);
     const settings = await getCompanySettingMap(companyId);
@@ -1045,6 +1105,7 @@ export class CallService {
     agentId?: string | null;
     agentName?: string | null;
     publicBaseUrl?: string | null;
+    clientBaseUrl?: string | null;
   }) {
     const companyId = getActiveCompanyId(params.companyId);
     const [conv] = await db
@@ -1166,7 +1227,11 @@ export class CallService {
     // WEBRTC_ROOM flow (WAHA Voice/Video, Meta Video, IG/FB/Telegram/Threads, or Meta fallback link)
     const guestToken = crypto.randomBytes(16).toString('base64url');
     const guestExpiresAt = new Date(now.getTime() + callConfig.guestLinkExpiryMinutes * 60_000);
-    const baseUrl = await resolvePublicBaseUrlForCompany(companyId, params.publicBaseUrl);
+    const baseUrl = await resolvePublicBaseUrlForCompany(
+      companyId,
+      params.publicBaseUrl,
+      params.clientBaseUrl
+    );
     const guestUrl = buildPublicCallUrl(baseUrl, guestToken);
 
     const displayName = contact.namaPanggilan || contact.namaLengkap || 'Pelanggan';

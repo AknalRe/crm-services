@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import api from '../../services/api';
 import { subscribeLiveEvent } from '../../services/liveEvents';
+import { getAppRootPath } from '../../services/paths';
 import type {
   CallIceServer,
   CallMediaType,
@@ -278,10 +279,18 @@ export const CallProvider: React.FC<CallProviderProps> = ({
         }
 
         // WEBRTC_ROOM flow (WAHA voice/video, Meta video, or other omnichannel)
+        const appRoot =
+          typeof window !== 'undefined' ? getAppRootPath(window.location.pathname) : '/';
+        const clientBaseUrl =
+          typeof window !== 'undefined'
+            ? `${window.location.origin}${appRoot === '/' ? '' : appRoot.replace(/\/+$/, '')}`
+            : undefined;
+
         const res = await api.startOutboundCall({
           conversationId: input.conversationId,
           mediaType: input.mediaType,
           mode: 'WEBRTC_ROOM',
+          clientBaseUrl,
         });
 
         const engine = createEngineForCall(res.call.id, res.iceServers || iceServers);

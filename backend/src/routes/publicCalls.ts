@@ -1,7 +1,57 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { callService, callSignalHub, CallMediaType } from '../services/call.service';
 
+function escapeHtml(raw: string): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export default async function publicCallsRouter(fastify: FastifyInstance) {
+  // Clean OpenGraph HTML link preview for WhatsApp / Telegram crawlers on /call?token=...
+  fastify.get(
+    '/preview',
+    async (req: FastifyRequest<{ Querystring: { token?: string } }>, reply: FastifyReply) => {
+      const token = String(req.query?.token || '').trim();
+      let title = 'Ruang Panggilan Layanan Pelanggan';
+      let description = 'Klik tautan ini untuk langsung terhubung dengan tim layanan pelanggan kami.';
+
+      if (token) {
+        try {
+          const info = await callService.getPublicCallByToken(token);
+          const typeLabel = info.mediaType === 'VIDEO' ? 'Video Call' : 'Panggilan Suara';
+          title = `${typeLabel} - ${info.brandName}`;
+          description = `Undangan ${typeLabel.toLowerCase()} dengan ${info.agentName} (${info.brandName}). Klik tautan ini untuk langsung bergabung.`;
+        } catch {
+          // Keep clean fallback preview metadata
+        }
+      }
+
+      const safeTitle = escapeHtml(title);
+      const safeDesc = escapeHtml(description);
+      const html = `<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>${safeTitle}</title>
+  <meta name="description" content="${safeDesc}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="${safeTitle}" />
+  <meta property="og:description" content="${safeDesc}" />
+</head>
+<body>
+  <h1>${safeTitle}</h1>
+  <p>${safeDesc}</p>
+</body>
+</html>`;
+      reply.header('Content-Type', 'text/html; charset=utf-8');
+      return reply.send(html);
+    }
+  );
+
   // Public call metadata for customer pre-join screen (/call?token=...)
   fastify.get<{ Params: { token: string } }>('/:token', async (req, reply) => {
     try {

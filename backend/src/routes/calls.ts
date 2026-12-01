@@ -41,6 +41,7 @@ export default async function callsRouter(fastify: FastifyInstance) {
     async (req, reply) => {
       try {
         const companyId = getRequestCompanyId(req);
+        void callService.rememberPublicBaseUrl(resolveRequestPublicBase(req), companyId);
         const data = await callService.getConversationCapabilities(req.params.conversationId, companyId);
         return reply.send({ success: true, data });
       } catch (err: any) {
@@ -121,6 +122,7 @@ export default async function callsRouter(fastify: FastifyInstance) {
       mediaType?: CallMediaType;
       mode?: 'AUTO' | CallProvider;
       sdpOffer?: string;
+      clientBaseUrl?: string;
     };
   }>(
     '/outbound',
@@ -144,6 +146,7 @@ export default async function callsRouter(fastify: FastifyInstance) {
           agentId: user?.id || null,
           agentName: user?.name || 'CS',
           publicBaseUrl: resolveRequestPublicBase(req),
+          clientBaseUrl: req.body?.clientBaseUrl,
         });
         return reply.status(201).send({ success: true, data });
       } catch (err: any) {
