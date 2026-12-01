@@ -458,7 +458,7 @@ export const PublicCallPage: React.FC = () => {
   const mirrorLocal = shouldMirrorLocalPreview(localStream, isScreenSharing);
 
   return (
-    <div className="fixed inset-0 h-[100dvh] w-full bg-slate-950 text-white flex flex-col font-sans overflow-hidden overscroll-none select-none">
+    <div className="fixed inset-0 bg-slate-950 text-white flex flex-col font-sans overflow-hidden overscroll-none select-none">
       <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
 
       {/* Compact Top Header */}
@@ -499,16 +499,16 @@ export const PublicCallPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Zero-Scroll Main Stage */}
-      <div className="relative flex-1 min-h-0 bg-black flex items-center justify-center overflow-hidden">
-        {hasRemoteVideo ? (
-          <video
-            ref={remoteVideoRef}
-            autoPlay
-            playsInline
-            className="w-full h-full object-contain"
-          />
-        ) : (
+      {/* Zero-Scroll Main Stage (video always mounted so renegotiated tracks render immediately) */}
+      <div className="relative flex-1 min-h-0 bg-slate-950 flex items-center justify-center overflow-hidden">
+        <video
+          ref={remoteVideoRef}
+          autoPlay
+          playsInline
+          className={`w-full h-full object-contain ${hasRemoteVideo ? 'block' : 'hidden'}`}
+        />
+
+        {!hasRemoteVideo && (
           <div className="flex flex-col items-center gap-3 text-center px-6">
             <div className="w-20 h-20 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-2xl font-bold text-slate-200">
               {(info?.agentName || 'CS').slice(0, 2).toUpperCase()}
@@ -543,8 +543,8 @@ export const PublicCallPage: React.FC = () => {
         )}
       </div>
 
-      {/* Fixed Bottom Controls (Fits inside 100dvh with Safe-Area Padding) */}
-      <div className="px-3 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] bg-slate-900 border-t border-slate-800 flex items-center justify-center gap-2.5 shrink-0">
+      {/* Fixed Bottom Controls (Pinned inside exact visible viewport) */}
+      <div className="px-3 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] bg-slate-900 border-t border-slate-800 flex items-center justify-center gap-2.5 shrink-0">
         <button
           type="button"
           onClick={toggleMute}

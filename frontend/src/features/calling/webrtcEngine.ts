@@ -78,14 +78,33 @@ export class WebRtcCallEngine {
 
     this.remoteStream = new MediaStream();
 
+    const emitRemoteSnapshot = () => {
+      const liveTracks = this.remoteStream
+        .getTracks()
+        .filter((t) => t.readyState !== 'ended');
+      this.callbacks.onRemoteStream?.(new MediaStream(liveTracks));
+    };
+
     pc.ontrack = (ev) => {
-      if (ev.streams && ev.streams[0]) {
-        this.remoteStream = ev.streams[0];
-      } else if (ev.track) {
+      if (ev.track) {
         const exists = this.remoteStream.getTracks().some((t) => t.id === ev.track.id);
-        if (!exists) this.remoteStream.addTrack(ev.track);
+        if (!exists) {
+          this.remoteStream.addTrack(ev.track);
+        }
+        ev.track.onunmute = () => emitRemoteSnapshot();
+        ev.track.onended = () => {
+          this.remoteStream.removeTrack(ev.track);
+          emitRemoteSnapshot();
+        };
       }
-      this.callbacks.onRemoteStream?.(this.remoteStream);
+      if (ev.streams && ev.streams[0]) {
+        for (const t of ev.streams[0].getTracks()) {
+          if (!this.remoteStream.getTracks().some((existing) => existing.id === t.id)) {
+            this.remoteStream.addTrack(t);
+          }
+        }
+      }
+      emitRemoteSnapshot();
     };
 
     pc.onicecandidate = (ev) => {

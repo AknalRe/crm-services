@@ -265,16 +265,17 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
               </div>
             </div>
 
-            {/* Video Stage (Dark Canvas only for Media) */}
-            <div className="relative flex-1 bg-slate-950 min-h-[340px] sm:min-h-[430px] flex items-center justify-center overflow-hidden">
-              {hasRemoteVideo ? (
-                <video
-                  ref={remoteVideoRef}
-                  autoPlay
-                  playsInline
-                  className="w-full h-full max-h-[62vh] object-contain"
-                />
-              ) : (
+            {/* Video Stage (video always mounted so renegotiated tracks render immediately) */}
+            <div className="relative flex-1 bg-slate-900 min-h-[340px] sm:min-h-[430px] flex items-center justify-center overflow-hidden p-2 sm:p-3">
+              <video
+                ref={remoteVideoRef}
+                autoPlay
+                playsInline
+                className={`max-w-full max-h-[62vh] rounded-lg object-contain bg-black shadow-md ${
+                  hasRemoteVideo ? 'block' : 'hidden'
+                }`}
+              />
+              {!hasRemoteVideo && (
                 <div className="flex flex-col items-center justify-center gap-3 text-center px-6 py-10">
                   <div className="w-20 h-20 rounded-full bg-slate-800 border border-slate-700 text-white flex items-center justify-center text-2xl font-bold">
                     {(call.contactName || 'P').slice(0, 2).toUpperCase()}
