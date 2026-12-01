@@ -1,0 +1,701 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Mic,
+  MicOff,
+  MonitorUp,
+  Phone,
+  PhoneOff,
+  PictureInPicture2,
+  RefreshCw,
+  Star,
+  Video,
+  VideoOff,
+} from 'lucide-react';
+import api from '../services/api';
+import { extractCallTokenFromLocation, getApiBaseUrl } from '../services/paths';
+import type { CallSignalPayload, PublicCallInfo } from '../types';
+import {
+  shouldMirrorLocalPreview,
+  WebRtcCallEngine,
+  WebRtcConnectionState,
+} from '../features/calling/webrtcEngine';
+import { useCallBackgroundSupport } from '../features/calling/pipManager';
+
+function formatTimer(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export const PublicCallPage: React.FC = () => {
+  const token =
+    typeof window !== 'undefined'
+      ? extractCallTokenFromLocation(window.location.pathname, window.location.search)
+      : '';
+
+  const [loading, setLoading] = useState(true);
+  const [info, setInfo] = useState<PublicCallInfo | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [phase, setPhase] = useState<'prejoin' | 'connecting' | 'active' | 'ended'>('prejoin');
+  const [connectionState, setConnectionState] = useState<WebRtcConnectionState>('idle');
+  const [localStream, setLocalStream] = useState<MediaStream | null>(null);
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isVideoOn, setIsVideoOn] = useState(false);
+  const [isScreenSharing, setIsScreenSharing] = useState(false);
+  const [isSwapped, setIsSwapped] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [joining, setJoining] = useState(false);
+  const [declining, setDeclining] = useState(false);
+  const [wasDeclined, setWasDeclined] = useState(false);
+  const [wasConnected, setWasConnected] = useState(false);
+  const [rating, setRating] = useState(0);
+  const [hoverRating, setHoverRating] = useState(0);
+  const [comment, setComment] = useState('');
+  const [sendingFeedback, setSendingFeedback] = useState(false);
+  const [feedbackSent, setFeedbackSent] = useState(false);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
+
+  const engineRef = useRef<WebRtcCallEngine | null>(null);
+  const eventSourceRef = useRef<EventSource | null>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  const canShareScreen =
+    typeof navigator !== 'undefined' &&
+    Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function');
+
+  const cleanup = useCallback(() => {
+    if (eventSourceRef.current) {
+      eventSourceRef.current.close();
+      eventSourceRef.current = null;
+    }
+    if (engineRef.current) {
+      engineRef.current.destroy();
+      engineRef.current = null;
+    }
+    setLocalStream(null);
+    setRemoteStream(null);
+    setIsScreenSharing(false);
+  }, []);
+
+  useEffect(() => {
+    if (!token) {
+      setError('Tautan panggilan tidak valid atau tidak lengkap.');
+      setLoading(false);
+      return;
+    }
+
+    api
+      .getPublicCallInfo(token)
+      .then((data) => {
+        setInfo(data);
+        if (typeof document !== 'undefined') {
+          document.title = `${data.mediaType === 'VIDEO' ? 'Video Call' : 'Panggilan Suara'} - ${data.brandName}`;
+        }
+        if (data.expired || data.status === 'ENDED' || data.status === 'REJECTED' || data.status === 'MISSED') {
+          setPhase('ended');
+        }
+      })
+      .catch((err: any) => {
+        setError(
+          err?.response?.data?.error ||
+            'Ruang panggilan tidak ditemukan atau tautan sudah kedaluwarsa.'
+        );
+      })
+      .finally(() => setLoading(false));
+
+    return () => {
+      cleanup();
+    };
+  }, [token, cleanup]);
+
+  useEffect(() => {
+    if (remoteAudioRef.current) {
+      remoteAudioRef.current.srcObject = remoteStream || null;
+      if (remoteStream) void remoteAudioRef.current.play().catch(() => {});
+    }
+    if (remoteVideoRef.current) {
+      remoteVideoRef.current.srcObject = remoteStream || null;
+      if (remoteStream) void remoteVideoRef.current.play().catch(() => {});
+    }
+  }, [remoteStream, phase]);
+
+  useEffect(() => {
+    if (localVideoRef.current) {
+      localVideoRef.current.srcObject = localStream || null;
+      if (localStream) void localVideoRef.current.play().catch(() => {});
+    }
+  }, [localStream, isVideoOn, isScreenSharing, phase]);
+
+  useEffect(() => {
+    if (connectionState !== 'connected') return;
+    setPhase('active');
+    setWasConnected(true);
+    const started = Date.now();
+    const id = setInterval(() => {
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - started) / 1000)));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [connectionState]);
+
+  useEffect(() => {
+    if (!actionNotice) return;
+    const t = setTimeout(() => setActionNotice(null), 3500);
+    return () => clearTimeout(t);
+  }, [actionNotice]);
+
+  const handleJoin = async () => {
+    if (!token || !info || joining) return;
+    setJoining(true);
+    setError(null);
+    try {
+      const joined = await api.joinPublicCall(token);
+      setPhase('connecting');
+
+      const engine = new WebRtcCallEngine(joined.iceServers || info.iceServers || [], {
+        onLocalStream: (s) => {
+          setLocalStream(s);
+          setIsVideoOn(Boolean(s && s.getVideoTracks().some((t) => t.enabled)));
+        },
+        onRemoteStream: (s) => setRemoteStream(s),
+        onConnectionStateChange: (st) => setConnectionState(st),
+        onScreenShareChange: (sharing) => setIsScreenSharing(sharing),
+        onSignalOut: async (signal) => {
+          try {
+            await api.sendGuestCallSignal(token, signal);
+          } catch {
+            // Ignore transient signal error
+          }
+        },
+      });
+      engineRef.current = engine;
+
+      const apiBase = getApiBaseUrl(window.location.pathname);
+      const es = new EventSource(`${apiBase}/public/calls/${encodeURIComponent(token)}/events`);
+      eventSourceRef.current = es;
+
+      es.addEventListener('signal', (evt: MessageEvent) => {
+        try {
+          const sig = JSON.parse(evt.data || '{}') as CallSignalPayload;
+          if (sig.kind === 'status') {
+            if (sig.status === 'ENDED' || sig.status === 'REJECTED' || sig.status === 'MISSED') {
+              cleanup();
+              setPhase('ended');
+            }
+            return;
+          }
+          void engine.handleIncomingSignal(sig);
+        } catch {
+          // Ignore malformed event
+        }
+      });
+
+      await engine.startRoomAsInitiator(joined.mediaType);
+
+      for (const sig of joined.bufferedSignals || []) {
+        if (sig.kind !== 'status') {
+          await engine.handleIncomingSignal(sig);
+        }
+      }
+    } catch (err: any) {
+      cleanup();
+      setPhase('prejoin');
+      setError(
+        err?.response?.data?.error ||
+          err?.message ||
+          'Gagal bergabung ke ruang panggilan. Periksa izin mikrofon/kamera Anda.'
+      );
+    } finally {
+      setJoining(false);
+    }
+  };
+
+  const handleLeave = useCallback(async () => {
+    cleanup();
+    setPhase('ended');
+    if (token) {
+      await api.leavePublicCall(token).catch(() => {});
+    }
+  }, [cleanup, token]);
+
+  const handleDecline = useCallback(async () => {
+    if (!token || declining) return;
+    setDeclining(true);
+    try {
+      await api.rejectPublicCall(token);
+      setWasDeclined(true);
+      setPhase('ended');
+    } catch (err: any) {
+      setError(err?.response?.data?.error || 'Gagal menolak panggilan.');
+    } finally {
+      setDeclining(false);
+    }
+  }, [token, declining]);
+
+  const handleSendFeedback = async () => {
+    if (!token || rating < 1 || sendingFeedback) return;
+    setSendingFeedback(true);
+    setFeedbackError(null);
+    try {
+      await api.submitPublicCallFeedback(token, { rating, comment: comment.trim() || undefined });
+      setFeedbackSent(true);
+    } catch (err: any) {
+      setFeedbackError(
+        err?.response?.data?.error || 'Penilaian belum terkirim. Periksa koneksi internet lalu coba lagi.'
+      );
+    } finally {
+      setSendingFeedback(false);
+    }
+  };
+
+  const toggleMute = useCallback(() => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      engineRef.current?.setMuted(next);
+      return next;
+    });
+  }, []);
+
+  const toggleVideo = useCallback(async () => {
+    if (!engineRef.current) return;
+    const next = await engineRef.current.setVideoEnabled(!isVideoOn);
+    setIsVideoOn(next);
+  }, [isVideoOn]);
+
+  const toggleScreenShare = useCallback(async () => {
+    if (!engineRef.current) return;
+    if (!canShareScreen) {
+      setActionNotice(
+        'Browser ponsel ini belum mengizinkan berbagi layar. Gunakan browser laptop/PC (Chrome atau Edge) untuk berbagi layar.'
+      );
+      return;
+    }
+    try {
+      const next = await engineRef.current.setScreenShare(!isScreenSharing);
+      setIsScreenSharing(next);
+    } catch (err: any) {
+      if (err?.name === 'NotAllowedError') {
+        setActionNotice('Berbagi layar dibatalkan.');
+      } else {
+        setActionNotice(
+          err?.message || 'Perangkat atau browser Anda belum mendukung berbagi layar.'
+        );
+      }
+    }
+  }, [canShareScreen, isScreenSharing]);
+
+  const switchCamera = async () => {
+    if (!engineRef.current) return;
+    try {
+      await engineRef.current.switchCamera();
+    } catch (err: any) {
+      setActionNotice(err?.message || 'Tidak dapat mengganti kamera pada perangkat ini.');
+    }
+  };
+
+  const hasRemoteVideo = Boolean(
+    remoteStream && remoteStream.getVideoTracks().some((t) => t.readyState === 'live')
+  );
+  const isCallInProgress = phase === 'connecting' || phase === 'active';
+  const timerLabel =
+    connectionState === 'connected' ? formatTimer(elapsedSec) : 'Menghubungkan...';
+
+  const { isPipSupported, isInPip, togglePip } = useCallBackgroundSupport({
+    active: isCallInProgress,
+    title: info?.agentName || 'Tim Layanan',
+    subtitle: info?.brandName || 'Layanan Pelanggan',
+    timerText: timerLabel,
+    remoteVideoEl: remoteVideoRef.current,
+    hasRemoteVideo,
+    isMuted,
+    isVideoOn,
+    onToggleMute: toggleMute,
+    onToggleVideo: () => void toggleVideo(),
+    onHangup: () => void handleLeave(),
+  });
+
+  const handleTogglePip = async () => {
+    const ok = await togglePip();
+    if (!ok && !isInPip) {
+      setActionNotice('Mode jendela mengambang belum didukung di browser ini.');
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="fixed inset-0 h-[100dvh] w-full bg-slate-950 text-slate-200 flex items-center justify-center p-4 font-sans overflow-hidden">
+        <p className="text-sm text-slate-300">Menyiapkan ruang panggilan...</p>
+      </div>
+    );
+  }
+
+  if (error && !info) {
+    return (
+      <div className="min-h-[100dvh] bg-slate-50 text-slate-900 flex items-center justify-center p-4 font-sans">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-6 text-center space-y-3">
+          <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 mx-auto flex items-center justify-center">
+            <AlertCircle className="w-6 h-6" />
+          </div>
+          <h1 className="text-base font-semibold text-slate-900">Tautan Panggilan Tidak Tersedia</h1>
+          <p className="text-sm text-slate-600 leading-relaxed">{error}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (phase === 'ended') {
+    const canRate =
+      (wasConnected || Boolean(info?.answered)) &&
+      !info?.feedbackSubmitted &&
+      !info?.excludedFromMetrics;
+    const ratingLabels = ['', 'Sangat kurang', 'Kurang', 'Cukup', 'Baik', 'Sangat baik'];
+    const shownRating = hoverRating || rating;
+
+    return (
+      <div className="min-h-[100dvh] bg-slate-950 text-white flex items-center justify-center p-4 font-sans overflow-y-auto">
+        <div className="max-w-sm w-full bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
+          <div className="text-center space-y-2">
+            <div className="w-12 h-12 rounded-full bg-slate-800 text-slate-300 mx-auto flex items-center justify-center">
+              <PhoneOff className="w-6 h-6" />
+            </div>
+            <h1 className="text-base font-semibold">
+              {wasDeclined ? 'Panggilan Ditolak' : 'Panggilan Berakhir'}
+            </h1>
+            <p className="text-sm text-slate-400">
+              {wasDeclined
+                ? `Anda telah menolak panggilan dari ${info?.brandName || 'layanan kami'}.`
+                : `Terima kasih telah menghubungi ${info?.brandName || 'layanan kami'}.`}
+              {!wasDeclined && elapsedSec > 0 ? ` Durasi panggilan ${formatTimer(elapsedSec)}.` : ''}
+            </p>
+          </div>
+
+          {canRate && !feedbackSent && (
+            <div className="space-y-3 border-t border-slate-800 pt-4">
+              <p className="text-sm font-medium text-white text-center">
+                Bagaimana pengalaman Anda dalam panggilan ini?
+              </p>
+              <div
+                className="flex items-center justify-center gap-1.5"
+                role="radiogroup"
+                aria-label="Nilai pengalaman panggilan"
+              >
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    role="radio"
+                    aria-checked={rating === n}
+                    aria-label={`${n} bintang`}
+                    onMouseEnter={() => setHoverRating(n)}
+                    onMouseLeave={() => setHoverRating(0)}
+                    onClick={() => setRating(n)}
+                    className="h-11 w-11 inline-flex items-center justify-center rounded-lg hover:bg-slate-800 transition-colors"
+                  >
+                    <Star
+                      className={`w-7 h-7 ${
+                        n <= shownRating
+                          ? 'fill-amber-400 text-amber-400'
+                          : 'text-slate-600'
+                      }`}
+                    />
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-center text-slate-400 h-4">
+                {shownRating > 0 ? ratingLabels[shownRating] : ''}
+              </p>
+              <textarea
+                rows={3}
+                maxLength={500}
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+                placeholder="Ceritakan pengalaman Anda (opsional)"
+                className="w-full rounded-lg bg-slate-950 border border-slate-700 text-sm text-white placeholder:text-slate-500 p-3 focus:outline-none focus:border-emerald-500"
+              />
+              {feedbackError && (
+                <p className="text-xs text-rose-300">{feedbackError}</p>
+              )}
+              <button
+                type="button"
+                disabled={rating < 1 || sendingFeedback}
+                onClick={() => void handleSendFeedback()}
+                className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors disabled:opacity-50"
+              >
+                {sendingFeedback ? 'Mengirim...' : 'Kirim Penilaian'}
+              </button>
+            </div>
+          )}
+
+          {feedbackSent && (
+            <p className="text-sm text-center text-emerald-300 border-t border-slate-800 pt-4">
+              Terima kasih, penilaian Anda sudah kami terima.
+            </p>
+          )}
+
+          <p className="text-xs text-center text-slate-500">
+            Anda dapat menutup halaman ini dengan aman.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (phase === 'prejoin' && info) {
+    const isVideo = info.mediaType === 'VIDEO';
+    return (
+      <div className="fixed inset-0 h-[100dvh] w-full bg-slate-950 text-white flex items-center justify-center p-4 font-sans overflow-hidden">
+        <div className="max-w-sm w-full bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-5">
+          <div className="text-center space-y-2">
+            <div className="w-14 h-14 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 mx-auto flex items-center justify-center">
+              {isVideo ? <Video className="w-7 h-7" /> : <Phone className="w-7 h-7" />}
+            </div>
+            <p className="text-xs font-medium text-emerald-400 uppercase tracking-wide">
+              {info.brandName}
+            </p>
+            <h1 className="text-lg font-semibold text-white">
+              {isVideo ? 'Video Call dengan Tim Layanan' : 'Panggilan Suara dengan Tim Layanan'}
+            </h1>
+            <p className="text-sm text-slate-400">
+              Halo {info.contactName}, tekan tombol di bawah untuk langsung terhubung dengan{' '}
+              <span className="text-slate-200 font-medium">{info.agentName}</span>.
+            </p>
+          </div>
+
+          {error && (
+            <div className="rounded-lg bg-rose-950/60 border border-rose-800 px-3 py-2.5 text-xs text-rose-200">
+              {error}
+            </div>
+          )}
+
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              disabled={joining || declining}
+              onClick={() => void handleJoin()}
+              className="w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+            >
+              {isVideo ? <Video className="w-5 h-5" /> : <Phone className="w-5 h-5" />}
+              <span>{joining ? 'Menghubungkan...' : 'Gabung Panggilan'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={joining || declining}
+              onClick={() => void handleDecline()}
+              className="w-full h-11 rounded-xl bg-slate-800 hover:bg-rose-600/20 border border-slate-700 hover:border-rose-500/50 text-rose-300 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+            >
+              <PhoneOff className="w-4 h-4" />
+              <span>{declining ? 'Menolak...' : 'Tolak Panggilan'}</span>
+            </button>
+          </div>
+
+          <p className="text-xs text-center text-slate-400 leading-relaxed">
+            Pastikan Anda mengizinkan akses {isVideo ? 'mikrofon dan kamera' : 'mikrofon'} saat diminta oleh browser.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const mirrorLocal = shouldMirrorLocalPreview(localStream, isScreenSharing);
+  const hasLocalVideo = Boolean((isVideoOn || isScreenSharing) && localStream);
+  const effectiveSwapped = isSwapped && hasLocalVideo;
+
+  return (
+    <div className="fixed inset-0 bg-slate-950 text-white flex flex-col font-sans overflow-hidden overscroll-none select-none">
+      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+
+      {/* Compact Top Header */}
+      <div className="px-4 py-2.5 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-white truncate">
+            {info?.brandName || 'Layanan Pelanggan'}
+          </p>
+          <p className="text-xs text-slate-400 truncate">
+            {connectionState === 'connected'
+              ? `${info?.agentName || 'CS'} • ${formatTimer(elapsedSec)}`
+              : 'Menunggu petugas terhubung...'}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {isPipSupported && (
+            <button
+              type="button"
+              onClick={() => void handleTogglePip()}
+              title="Jendela mengambang saat keluar browser"
+              aria-label="Jendela mengambang"
+              className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors ${
+                isInPip
+                  ? 'bg-indigo-600 border-indigo-500 text-white'
+                  : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+              }`}
+            >
+              <PictureInPicture2 className="w-4 h-4" />
+              <span className="hidden sm:inline">Pop-out</span>
+            </button>
+          )}
+          <span
+            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+              connectionState === 'connected' ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
+            }`}
+          />
+        </div>
+      </div>
+
+      {/* Zero-Scroll Main Stage (tap small PiP preview to swap main/PiP positions) */}
+      <div className="relative flex-1 min-h-0 bg-slate-950 flex items-center justify-center overflow-hidden">
+        {/* Remote Video: Main stage by default, or tappable corner PiP when swapped */}
+        <div
+          onClick={effectiveSwapped ? () => setIsSwapped(false) : undefined}
+          className={
+            effectiveSwapped
+              ? 'absolute bottom-3 right-3 z-20 w-24 sm:w-40 aspect-[3/4] sm:aspect-video rounded-xl overflow-hidden border border-white/25 bg-slate-900 shadow-lg cursor-pointer flex items-center justify-center'
+              : hasRemoteVideo
+              ? 'w-full h-full flex items-center justify-center'
+              : 'hidden'
+          }
+        >
+          <video
+            ref={remoteVideoRef}
+            autoPlay
+            playsInline
+            className={
+              effectiveSwapped
+                ? `w-full h-full object-cover ${hasRemoteVideo ? 'block' : 'hidden'}`
+                : `w-full h-full object-contain ${hasRemoteVideo ? 'block' : 'hidden'}`
+            }
+          />
+          {effectiveSwapped && !hasRemoteVideo && (
+            <span className="text-xs font-semibold text-white">
+              {(info?.agentName || 'CS').slice(0, 2).toUpperCase()}
+            </span>
+          )}
+          {effectiveSwapped && (
+            <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/65 text-[10px] font-medium text-white truncate max-w-[88%]">
+              {info?.agentName || 'CS'}
+            </span>
+          )}
+        </div>
+
+        {!effectiveSwapped && !hasRemoteVideo && (
+          <div className="flex flex-col items-center gap-3 text-center px-6">
+            <div className="w-20 h-20 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-2xl font-bold text-slate-200">
+              {(info?.agentName || 'CS').slice(0, 2).toUpperCase()}
+            </div>
+            <div>
+              <p className="text-base font-semibold text-white">{info?.agentName || 'Tim Layanan'}</p>
+              <p className="text-sm text-slate-400 mt-1">
+                {connectionState === 'connected'
+                  ? formatTimer(elapsedSec)
+                  : 'Menghubungkan ke petugas kami...'}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {actionNotice && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[90%] px-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700 text-xs text-slate-100 text-center">
+            {actionNotice}
+          </div>
+        )}
+
+        {/* Local Video: Tappable corner PiP by default, or Main stage when swapped */}
+        {hasLocalVideo && (
+          <div
+            onClick={!effectiveSwapped ? () => setIsSwapped(true) : undefined}
+            className={
+              effectiveSwapped
+                ? 'w-full h-full flex items-center justify-center relative'
+                : 'absolute bottom-3 right-3 z-20 w-24 sm:w-40 aspect-[3/4] sm:aspect-video rounded-xl overflow-hidden border border-white/25 bg-slate-900 shadow-lg cursor-pointer'
+            }
+          >
+            <video
+              ref={localVideoRef}
+              autoPlay
+              muted
+              playsInline
+              className={
+                effectiveSwapped
+                  ? `w-full h-full object-contain ${mirrorLocal ? '-scale-x-100' : ''}`
+                  : `w-full h-full object-cover ${mirrorLocal ? '-scale-x-100' : ''}`
+              }
+            />
+            <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/65 text-[10px] font-medium text-white">
+              {isScreenSharing ? 'Layar Anda' : 'Anda'}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Fixed Bottom Controls (Pinned inside exact visible viewport) */}
+      <div className="px-3 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] bg-slate-900 border-t border-slate-800 flex items-center justify-center gap-2.5 shrink-0">
+        <button
+          type="button"
+          onClick={toggleMute}
+          className={`h-11 w-11 rounded-full inline-flex items-center justify-center transition-colors ${
+            isMuted
+              ? 'bg-rose-600 text-white'
+              : 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700'
+          }`}
+          aria-label={isMuted ? 'Nyalakan mikrofon' : 'Bisukan mikrofon'}
+        >
+          {isMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void toggleVideo()}
+          className={`h-11 w-11 rounded-full inline-flex items-center justify-center transition-colors ${
+            isVideoOn
+              ? 'bg-indigo-600 text-white'
+              : 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700'
+          }`}
+          aria-label={isVideoOn ? 'Matikan kamera' : 'Aktifkan kamera'}
+        >
+          {isVideoOn ? <Video className="w-5 h-5" /> : <VideoOff className="w-5 h-5" />}
+        </button>
+
+        {isVideoOn && !isScreenSharing && (
+          <button
+            type="button"
+            onClick={() => void switchCamera()}
+            className="h-11 w-11 rounded-full bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 inline-flex items-center justify-center"
+            aria-label="Balik kamera"
+          >
+            <RefreshCw className="w-5 h-5" />
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => void toggleScreenShare()}
+          className={`h-11 w-11 rounded-full inline-flex items-center justify-center transition-colors ${
+            isScreenSharing
+              ? 'bg-amber-600 text-white'
+              : 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700'
+          }`}
+          aria-label={isScreenSharing ? 'Hentikan berbagi layar' : 'Bagikan layar'}
+          title={isScreenSharing ? 'Hentikan berbagi layar' : 'Bagikan layar'}
+        >
+          <MonitorUp className="w-5 h-5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void handleLeave()}
+          className="h-11 px-5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold inline-flex items-center gap-1.5"
+        >
+          <PhoneOff className="w-4 h-4" />
+          <span>Tutup</span>
+        </button>
+      </div>
+    </div>
+  );
+};
+
+export default PublicCallPage;

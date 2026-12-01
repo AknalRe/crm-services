@@ -78,6 +78,7 @@ import {
 import api from '../services/api';
 import { subscribeLiveEvent } from '../services/liveEvents';
 import { getApiBaseUrl } from '../services/paths';
+import { ConversationCallActions } from '../features/calling/ConversationCallActions';
 import {
   AuthStatus,
   CannedResponse,
@@ -5831,6 +5832,11 @@ export const Conversations: React.FC<ConversationsProps> = ({
 
                 {/* Compact Desktop Inline Controls (lg+) */}
                 <div className="hidden lg:flex items-center gap-1.5 shrink-0">
+                  <ConversationCallActions
+                    conversation={selectedConversation}
+                    canCall={canReplyConversation || canManageConversation}
+                  />
+
                   {selectedConversation.isGroup && (
                     <button
                       type="button"
@@ -5931,6 +5937,12 @@ export const Conversations: React.FC<ConversationsProps> = ({
 
                 {/* Minimal Mobile & Tablet Header Controls (<lg) */}
                 <div className="flex lg:hidden items-center gap-1 shrink-0">
+                  <ConversationCallActions
+                    conversation={selectedConversation}
+                    canCall={canReplyConversation || canManageConversation}
+                    compact
+                  />
+
                   {selectedConversation.isGroup && (
                     <button
                       type="button"
@@ -6533,6 +6545,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
               const renderedItems = messages.map((msg, msgIndex) => {
                 const msgMeta = parseChatMessageMeta(msg);
                 const isActivity = msg.messageType === 'ACTIVITY' || msgMeta?.kind === 'ACTIVITY';
+                const isCallMsg = msg.messageType === 'CALL' || msgMeta?.kind === 'CALL';
                 const isNote = msg.messageType === 'NOTE';
                 const isCsat = msg.messageType === 'CSAT';
                 const isOutbound = msg.direction === 'OUTBOUND';
@@ -6653,6 +6666,84 @@ export const Conversations: React.FC<ConversationsProps> = ({
                     </div>
                   );
                 });
+
+                if (isCallMsg) {
+                  const isVideoCall = String(msgMeta?.mediaType || '').toUpperCase() === 'VIDEO';
+                  const callStatus = String(msgMeta?.status || '').toUpperCase();
+                  const isMissedOrFailed =
+                    callStatus === 'MISSED' || callStatus === 'REJECTED' || callStatus === 'FAILED';
+                  const callTime = new Date(msg.createdAt).toLocaleTimeString('id-ID', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  });
+                  const callGuestUrl =
+                    typeof msgMeta?.guestUrl === 'string' && msgMeta.guestUrl.trim()
+                      ? msgMeta.guestUrl.trim()
+                      : null;
+
+                  return (
+                    <React.Fragment key={msg.id}>
+                      {dateDividerNode}
+                      {startDividerNode}
+                      <div
+                        data-chat-date={msgDateLabel}
+                        ref={(el) => {
+                          msgElementRefs.current[msg.id] = el;
+                        }}
+                        className="flex justify-center py-1"
+                      >
+                        <div
+                          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs shadow-2xs max-w-[92%] ${
+                            isMissedOrFailed
+                              ? 'bg-rose-50 border-rose-200 text-rose-800'
+                              : callStatus === 'ACTIVE'
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                              : 'bg-white border-slate-200 text-slate-700'
+                          }`}
+                        >
+                          <span
+                            className={`w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 ${
+                              isMissedOrFailed
+                                ? 'bg-rose-100 text-rose-700'
+                                : isVideoCall
+                                ? 'bg-indigo-100 text-indigo-700'
+                                : 'bg-emerald-100 text-emerald-700'
+                            }`}
+                          >
+                            {isVideoCall ? (
+                              <Video className="w-3.5 h-3.5" />
+                            ) : (
+                              <Phone className="w-3.5 h-3.5" />
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <span className="font-medium">{msg.body}</span>
+                            <span className="text-[10px] font-mono text-slate-400 ml-2">
+                              {callTime}
+                            </span>
+                          </div>
+                          {callGuestUrl && (callStatus === 'RINGING' || callStatus === 'INITIATED' || callStatus === 'ACTIVE') && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard
+                                  ?.writeText(callGuestUrl)
+                                  .then(() => toast.success('Tautan panggilan disalin.'))
+                                  .catch(() => {});
+                              }}
+                              title="Salin tautan ruang panggilan"
+                              className="h-6 px-2 rounded border border-slate-200 bg-white hover:bg-slate-50 text-[10px] font-medium text-slate-700 inline-flex items-center gap-1 shrink-0"
+                            >
+                              <Copy className="w-3 h-3" />
+                              <span>Salin</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {endDividerNodes}
+                    </React.Fragment>
+                  );
+                }
 
                 if (isActivity) {
                   const actorLabel = msgMeta?.actorName || msg.senderName || 'Sistem';

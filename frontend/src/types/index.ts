@@ -306,7 +306,19 @@ export interface ChatMessageMetadata {
   | 'ORDER'
   | 'PRODUCT'
   | 'GROUP_INVITE'
-  | 'ACTIVITY';
+  | 'ACTIVITY'
+  | 'CALL';
+  callId?: string;
+  provider?: CallProvider | string;
+  mediaType?: CallMediaType | string;
+  direction?: CallDirection | string;
+  status?: CallStatus | string;
+  durationSec?: number;
+  channel?: string;
+  channelLabel?: string;
+  agentName?: string | null;
+  guestUrl?: string | null;
+  endReason?: string | null;
   action?: string;
   actorId?: string | null;
   actorName?: string | null;
@@ -413,7 +425,7 @@ export interface ChatMessage {
   conversationId: string;
   contactId: string;
   direction: 'INBOUND' | 'OUTBOUND' | 'SYSTEM';
-  messageType?: 'TEXT' | 'MEDIA' | 'NOTE' | 'CSAT' | 'LINK' | 'BUTTONS' | 'POLL' | 'CONTACT' | 'LOCATION' | 'ACTIVITY';
+  messageType?: 'TEXT' | 'MEDIA' | 'NOTE' | 'CSAT' | 'LINK' | 'BUTTONS' | 'POLL' | 'CONTACT' | 'LOCATION' | 'ACTIVITY' | 'CALL';
   wahaSession?: string | null;
   body: string;
   mediaUrl?: string | null;
@@ -1440,6 +1452,158 @@ export interface PaginationMeta {
   totalPages: number;
   totalAll?: number;
 }
+
+export type CallProvider = 'WEBRTC_ROOM' | 'META_CLOUD';
+export type CallMediaType = 'VOICE' | 'VIDEO';
+export type CallDirection = 'INBOUND' | 'OUTBOUND';
+export type CallStatus =
+  | 'INITIATED'
+  | 'RINGING'
+  | 'ACTIVE'
+  | 'ENDED'
+  | 'MISSED'
+  | 'REJECTED'
+  | 'FAILED';
+
+export interface CallIceServer {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
+export interface CallConfig {
+  enabled: boolean;
+  allowVideoCall: boolean;
+  wahaAutoRejectInbound: boolean;
+  wahaInboundReplyTemplate: string;
+  outboundInviteTemplate: string;
+  metaPermissionTemplate: string;
+  metaRingTimeoutSeconds: number;
+  guestLinkExpiryMinutes: number;
+  brandName?: string;
+  publicBaseUrl: string;
+  iceServers: CallIceServer[];
+}
+
+export interface ChannelCallCapabilities {
+  enabled: boolean;
+  channel: string;
+  isGroup: boolean;
+  disabledReason?: string | null;
+  voiceOutbound: {
+    supported: boolean;
+    mode: CallProvider;
+    fallbackMode?: CallProvider | null;
+    requiresPermission: boolean;
+    permissionStatus: 'NONE' | 'PENDING' | 'GRANTED' | 'REVOKED' | 'EXPIRED';
+    permissionExpiresAt?: string | null;
+  };
+  voiceInbound: {
+    supported: boolean;
+    mode: CallProvider;
+    autoRedirectLink?: boolean;
+  };
+  videoOutbound: {
+    supported: boolean;
+    mode: 'WEBRTC_ROOM';
+  };
+}
+
+export interface CallSessionItem {
+  id: string;
+  companyId: string;
+  conversationId: string;
+  contactId: string;
+  contactName: string;
+  contactPhone?: string | null;
+  contactAvatarUrl?: string | null;
+  channel: string;
+  channelLabel: string;
+  channelAccountId?: string | null;
+  wahaSession?: string | null;
+  provider: CallProvider;
+  mediaType: CallMediaType;
+  direction: CallDirection;
+  status: CallStatus;
+  externalCallId?: string | null;
+  guestToken?: string | null;
+  guestUrl?: string | null;
+  guestTokenExpiresAt?: string | null;
+  assignedAgentId?: string | null;
+  assignedAgentName?: string | null;
+  remoteSdpOffer?: string | null;
+  startedAt: string;
+  answeredAt?: string | null;
+  endedAt?: string | null;
+  durationSec: number;
+  endReason?: string | null;
+}
+
+export interface CallSignalPayload {
+  kind: 'offer' | 'answer' | 'ice' | 'renegotiate' | 'status';
+  sdp?: string;
+  candidate?: Record<string, unknown>;
+  status?: CallStatus;
+  mediaType?: CallMediaType;
+  from: 'agent' | 'guest' | 'meta' | 'system';
+  sentAt: string;
+}
+
+export interface PublicCallInfo {
+  id: string;
+  brandName: string;
+  agentName: string;
+  contactName: string;
+  mediaType: CallMediaType;
+  direction: CallDirection;
+  status: CallStatus;
+  expired: boolean;
+  answered?: boolean;
+  excludedFromMetrics?: boolean;
+  feedbackSubmitted?: boolean;
+  iceServers: CallIceServer[];
+}
+
+export interface CallAnalyticsGroup {
+  count: number;
+  answered: number;
+  ratingCount: number;
+  avgRating: number | null;
+}
+
+export interface CallAnalytics {
+  total: number;
+  excludedCount?: number;
+  answered: number;
+  missed: number;
+  rejected: number;
+  failed: number;
+  answerRate: number;
+  inbound: number;
+  outbound: number;
+  voiceCount: number;
+  videoCount: number;
+  totalDurationSec: number;
+  avgDurationSec: number;
+  feedbackCount: number;
+  feedbackRate: number;
+  avgRating: number | null;
+  distribution: Record<number, number>;
+  byChannel: Array<CallAnalyticsGroup & { channel: string }>;
+  byAgent: Array<CallAnalyticsGroup & { agentName: string }>;
+  recentFeedback: Array<{
+    id: string;
+    contactName: string;
+    channel: string;
+    mediaType: string;
+    agentName?: string | null;
+    rating: number;
+    comment?: string | null;
+    durationSec: number;
+    submittedAt: string;
+  }>;
+}
+
 
 
 

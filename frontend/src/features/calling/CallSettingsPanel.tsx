@@ -1,0 +1,352 @@
+import React, { useEffect, useState } from 'react';
+import { PhoneCall, Plus, Save, Trash2, Video } from 'lucide-react';
+import api from '../../services/api';
+import type { CallConfig, CallIceServer } from '../../types';
+import { useToast } from '../../components/ui/ToastProvider';
+
+interface CallSettingsPanelProps {
+  canEdit: boolean;
+}
+
+export const CallSettingsPanel: React.FC<CallSettingsPanelProps> = ({ canEdit }) => {
+  const toast = useToast();
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [form, setForm] = useState<CallConfig | null>(null);
+
+  useEffect(() => {
+    api
+      .getCallConfig()
+      .then((cfg) => setForm(cfg))
+      .catch((err: any) => {
+        toast.error(err?.response?.data?.error || 'Gagal memuat pengaturan panggilan.');
+      })
+      .finally(() => setLoading(false));
+  }, [toast]);
+
+  const handleSave = async () => {
+    if (!form || !canEdit) return;
+    setSaving(true);
+    try {
+      const updated = await api.updateCallConfig(form);
+      setForm(updated);
+      toast.success('Pengaturan panggilan suara & video berhasil disimpan.');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || 'Gagal menyimpan pengaturan panggilan.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const addIceServer = () => {
+    if (!form) return;
+    setForm({
+      ...form,
+      iceServers: [...form.iceServers, { urls: '', username: '', credential: '' }],
+    });
+  };
+
+  const updateIceServer = (index: number, patch: Partial<CallIceServer>) => {
+    if (!form) return;
+    const next = form.iceServers.map((item, idx) =>
+      idx === index ? { ...item, ...patch } : item
+    );
+    setForm({ ...form, iceServers: next });
+  };
+
+  const removeIceServer = (index: number) => {
+    if (!form) return;
+    setForm({
+      ...form,
+      iceServers: form.iceServers.filter((_, idx) => idx !== index),
+    });
+  };
+
+  if (loading || !form) {
+    return (
+      <div className="bg-white border border-gray-200 rounded-xl p-5 text-xs text-gray-500">
+        Memuat pengaturan panggilan suara &amp; video...
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+      <div className="px-5 py-4 border-b border-gray-200 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center">
+            <PhoneCall className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-sm font-semibold text-gray-900">
+              Panggilan Suara &amp; Video CRM
+            </h3>
+            <p className="text-xs text-gray-500">
+              Kelola panggilan native WhatsApp Official, pengalihan panggilan WAHA, dan ruang video call per channel.
+            </p>
+          </div>
+        </div>
+
+        {canEdit && (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handleSave()}
+            className="h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>{saving ? 'Menyimpan...' : 'Simpan Pengaturan'}</span>
+          </button>
+        )}
+      </div>
+
+      <div className="p-5 space-y-5 text-xs">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <label className="flex items-start gap-2.5 p-3 rounded-lg border border-gray-200 cursor-pointer">
+            <input
+              type="checkbox"
+              disabled={!canEdit}
+              checked={form.enabled}
+              onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
+              className="mt-0.5 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+            />
+            <div>
+              <span className="font-semibold text-gray-900 block">Aktifkan Panggilan CRM</span>
+              <span className="text-[11px] text-gray-500">
+                Menampilkan tombol telepon di inbox CS dan menerima panggilan masuk.
+              </span>
+            </div>
+          </label>
+
+          <label className="flex items-start gap-2.5 p-3 rounded-lg border border-gray-200 cursor-pointer">
+            <input
+              type="checkbox"
+              disabled={!canEdit || !form.enabled}
+              checked={form.allowVideoCall}
+              onChange={(e) => setForm({ ...form, allowVideoCall: e.target.checked })}
+              className="mt-0.5 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+            />
+            <div>
+              <span className="font-semibold text-gray-900 inline-flex items-center gap-1">
+                <Video className="w-3.5 h-3.5 text-indigo-600" />
+                Aktifkan Video Call
+              </span>
+              <span className="text-[11px] text-gray-500 block">
+                Mengizinkan video call &amp; berbagi layar melalui ruang panggilan web untuk semua channel.
+              </span>
+            </div>
+          </label>
+
+          <label className="flex items-start gap-2.5 p-3 rounded-lg border border-gray-200 cursor-pointer">
+            <input
+              type="checkbox"
+              disabled={!canEdit || !form.enabled}
+              checked={form.wahaAutoRejectInbound}
+              onChange={(e) => setForm({ ...form, wahaAutoRejectInbound: e.target.checked })}
+              className="mt-0.5 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+            />
+            <div>
+              <span className="font-semibold text-gray-900 block">Auto-Alihkan Panggilan WAHA</span>
+              <span className="text-[11px] text-gray-500">
+                Tolak panggilan masuk WhatsApp WAHA dan balas otomatis dengan tautan ruang panggilan CRM.
+              </span>
+            </div>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div>
+            <label className="block font-medium text-gray-700 mb-1">
+              Nama Usaha / Brand Panggilan (Opsional)
+            </label>
+            <input
+              type="text"
+              disabled={!canEdit}
+              value={form.brandName || ''}
+              onChange={(e) => setForm({ ...form, brandName: e.target.value })}
+              placeholder="Otomatis dari Profil Usaha CRM"
+              className="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs focus:outline-none focus:border-indigo-500 disabled:bg-gray-50"
+            />
+            <p className="text-[11px] text-gray-500 mt-1">
+              Kosongkan untuk mengikuti Nama Usaha CRM atau profil CSAT sesi terkait.
+            </p>
+          </div>
+
+          <div>
+            <label className="block font-medium text-gray-700 mb-1">
+              Base URL Publik Ruang Panggilan (Opsional)
+            </label>
+            <input
+              type="url"
+              disabled={!canEdit}
+              value={form.publicBaseUrl}
+              onChange={(e) => setForm({ ...form, publicBaseUrl: e.target.value })}
+              placeholder="https://crm.domainanda.com"
+              className="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs font-mono focus:outline-none focus:border-indigo-500 disabled:bg-gray-50"
+            />
+            <p className="text-[11px] text-gray-500 mt-1">
+              Kosongkan untuk mengikuti domain CRM saat ini secara otomatis.
+            </p>
+          </div>
+
+          <div>
+            <label className="block font-medium text-gray-700 mb-1">
+              Masa Berlaku Tautan Panggilan (Menit)
+            </label>
+            <input
+              type="number"
+              min={5}
+              max={180}
+              disabled={!canEdit}
+              value={form.guestLinkExpiryMinutes}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  guestLinkExpiryMinutes: Number.parseInt(e.target.value || '20', 10) || 20,
+                })
+              }
+              className="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs font-mono focus:outline-none focus:border-indigo-500 disabled:bg-gray-50"
+            />
+          </div>
+
+          <div>
+            <label className="block font-medium text-gray-700 mb-1">
+              Batas Dering WhatsApp Official (Detik)
+            </label>
+            <input
+              type="number"
+              min={10}
+              max={30}
+              disabled={!canEdit}
+              value={form.metaRingTimeoutSeconds}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  metaRingTimeoutSeconds: Number.parseInt(e.target.value || '18', 10) || 18,
+                })
+              }
+              className="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs font-mono focus:outline-none focus:border-indigo-500 disabled:bg-gray-50"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div>
+            <label className="block font-medium text-gray-700 mb-1">
+              Template Undangan Panggilan Keluar
+            </label>
+            <textarea
+              rows={3}
+              disabled={!canEdit}
+              value={form.outboundInviteTemplate}
+              onChange={(e) => setForm({ ...form, outboundInviteTemplate: e.target.value })}
+              className="w-full p-2.5 rounded-lg border border-gray-300 text-xs focus:outline-none focus:border-indigo-500 disabled:bg-gray-50"
+            />
+            <p className="text-[10px] text-gray-500 mt-1 font-mono">
+              Variabel: {'{nama}'}, {'{tipe_panggilan}'}, {'{link_panggilan}'}
+            </p>
+          </div>
+
+          <div>
+            <label className="block font-medium text-gray-700 mb-1">
+              Template Balasan Panggilan Masuk WAHA
+            </label>
+            <textarea
+              rows={3}
+              disabled={!canEdit}
+              value={form.wahaInboundReplyTemplate}
+              onChange={(e) => setForm({ ...form, wahaInboundReplyTemplate: e.target.value })}
+              className="w-full p-2.5 rounded-lg border border-gray-300 text-xs focus:outline-none focus:border-indigo-500 disabled:bg-gray-50"
+            />
+            <p className="text-[10px] text-gray-500 mt-1 font-mono">
+              Variabel: {'{nama}'}, {'{tipe_panggilan}'}, {'{link_panggilan}'}
+            </p>
+          </div>
+
+          <div>
+            <label className="block font-medium text-gray-700 mb-1">
+              Template Permintaan Izin WhatsApp Official
+            </label>
+            <textarea
+              rows={3}
+              disabled={!canEdit}
+              value={form.metaPermissionTemplate}
+              onChange={(e) => setForm({ ...form, metaPermissionTemplate: e.target.value })}
+              className="w-full p-2.5 rounded-lg border border-gray-300 text-xs focus:outline-none focus:border-indigo-500 disabled:bg-gray-50"
+            />
+            <p className="text-[10px] text-gray-500 mt-1 font-mono">
+              Variabel: {'{nama}'}
+            </p>
+          </div>
+        </div>
+
+        <div className="border-t border-gray-200 pt-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h4 className="font-semibold text-gray-900">Server STUN / TURN (Koneksi Audio &amp; Video)</h4>
+              <p className="text-[11px] text-gray-500">
+                Tambahkan server TURN jika pelanggan sering terhubung melalui jaringan seluler (4G/5G) atau firewall kantor ketat.
+              </p>
+            </div>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={addIceServer}
+                className="h-8 px-2.5 rounded-md border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-xs font-medium inline-flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Tambah Server</span>
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            {form.iceServers.map((srv, idx) => (
+              <div
+                key={idx}
+                className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-12 gap-2 items-center p-2.5 rounded-lg bg-slate-50 border border-gray-200"
+              >
+                <input
+                  type="text"
+                  disabled={!canEdit}
+                  value={Array.isArray(srv.urls) ? srv.urls.join(',') : srv.urls}
+                  onChange={(e) => updateIceServer(idx, { urls: e.target.value })}
+                  placeholder="stun:stun.l.google.com:19302 atau turn:turn.domain.com:3478"
+                  className="sm:col-span-2 md:col-span-5 h-9 md:h-8 px-2.5 rounded border border-gray-300 bg-white text-xs font-mono focus:outline-none focus:border-indigo-500 min-w-0"
+                />
+                <input
+                  type="text"
+                  disabled={!canEdit}
+                  value={srv.username || ''}
+                  onChange={(e) => updateIceServer(idx, { username: e.target.value })}
+                  placeholder="Username TURN (opsional)"
+                  className="md:col-span-3 h-9 md:h-8 px-2.5 rounded border border-gray-300 bg-white text-xs font-mono focus:outline-none focus:border-indigo-500 min-w-0"
+                />
+                <input
+                  type="password"
+                  disabled={!canEdit}
+                  value={srv.credential || ''}
+                  onChange={(e) => updateIceServer(idx, { credential: e.target.value })}
+                  placeholder="Credential TURN (opsional)"
+                  className="md:col-span-3 h-9 md:h-8 px-2.5 rounded border border-gray-300 bg-white text-xs font-mono focus:outline-none focus:border-indigo-500 min-w-0"
+                />
+                <div className="sm:col-span-2 md:col-span-1 flex justify-end">
+                  {canEdit && form.iceServers.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => removeIceServer(idx)}
+                      title="Hapus server"
+                      className="h-9 w-9 md:h-8 md:w-8 rounded border border-gray-200 bg-white hover:bg-rose-50 hover:text-rose-600 text-gray-500 inline-flex items-center justify-center"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

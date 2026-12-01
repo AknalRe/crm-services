@@ -18,6 +18,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Building2,
+  ClipboardPaste,
+  X,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { LicenseInfo, LicensePlan, LicenseOrder, PaymentMethodItem } from '../types';
@@ -109,6 +111,7 @@ export const PlansModal: React.FC<PlansModalProps> = ({
   const [syncing, setSyncing] = useState(false);
   const [showKeyForm, setShowKeyForm] = useState(false);
   const [manualKey, setManualKey] = useState('');
+  const [manualKeyError, setManualKeyError] = useState<string | null>(null);
   const [activatingKey, setActivatingKey] = useState(false);
   const [expandedPlanDetails, setExpandedPlanDetails] = useState<Record<string, boolean>>({});
   const [showAllOverviewQuotas, setShowAllOverviewQuotas] = useState(false);
@@ -236,18 +239,41 @@ export const PlansModal: React.FC<PlansModalProps> = ({
 
   const handleActivateManualKey = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!manualKey.trim() || activatingKey) return;
+    const cleaned = manualKey.trim().toUpperCase();
+    if (!cleaned || activatingKey) return;
+    setManualKeyError(null);
     setActivatingKey(true);
     try {
-      await api.activateLicense(manualKey.trim());
+      await api.activateLicense(cleaned);
       toast.success('Kunci lisensi berhasil diaktivasi!');
       setManualKey('');
+      setManualKeyError(null);
       setShowKeyForm(false);
       onLicenseUpdated();
     } catch (err: any) {
-      toast.error(err.response?.data?.error || 'Gagal mengaktivasi kunci lisensi');
+      const msg = err.response?.data?.error || 'Kunci lisensi tidak valid atau gagal diaktivasi.';
+      setManualKeyError(msg);
+      toast.error(msg);
     } finally {
       setActivatingKey(false);
+    }
+  };
+
+  const handlePasteManualKey = async () => {
+    try {
+      if (!navigator.clipboard?.readText) {
+        toast.info('Browser tidak mengizinkan tempel otomatis. Tempel manual ke kolom kunci.');
+        return;
+      }
+      const text = (await navigator.clipboard.readText()).trim().toUpperCase();
+      if (!text) {
+        toast.info('Clipboard kosong.');
+        return;
+      }
+      setManualKey(text);
+      setManualKeyError(null);
+    } catch {
+      toast.info('Izin clipboard ditolak. Tempel kunci secara manual ke kolom input.');
     }
   };
 
@@ -795,8 +821,12 @@ export const PlansModal: React.FC<PlansModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setShowKeyForm((v) => !v)}
-                    className="text-[11px] font-medium text-indigo-600 hover:text-indigo-700"
+                    aria-expanded={showKeyForm}
+                    onClick={() => {
+                      setShowKeyForm((v) => !v);
+                      setManualKeyError(null);
+                    }}
+                    className="min-h-[32px] sm:min-h-0 inline-flex items-center text-xs sm:text-[11px] font-medium text-indigo-600 hover:text-indigo-700 cursor-pointer"
                   >
                     {showKeyForm ? 'Tutup input kunci' : 'Ganti / Pasang Kunci Baru'}
                   </button>
@@ -806,26 +836,86 @@ export const PlansModal: React.FC<PlansModalProps> = ({
               {showKeyForm && (
                 <form
                   onSubmit={handleActivateManualKey}
-                  className="p-3 rounded-lg bg-gray-50 border border-gray-200 flex flex-col sm:flex-row gap-2"
+                  className="pt-3.5 border-t border-gray-200 space-y-2"
                 >
-                  <input
-                    type="text"
-                    required
-                    value={manualKey}
-                    onChange={(e) => setManualKey(e.target.value)}
-                    placeholder="Tempel kunci lisensi baru (mis. RN-CRM-...)"
-                    className="flex-1 h-9 px-3 rounded-md border border-gray-200 bg-white text-xs font-mono focus:outline-none focus:border-indigo-500"
-                  />
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    size="sm"
-                    isLoading={activatingKey}
-                    disabled={!manualKey.trim()}
-                    className="h-9 shrink-0"
+                  <label
+                    htmlFor="plans-manual-license-key"
+                    className="text-[11px] font-medium text-gray-700 inline-flex items-center gap-1.5"
                   >
-                    Aktivasi Kunci
-                  </Button>
+                    <KeyRound className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                    <span>Pasang Kunci Lisensi Baru</span>
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="relative flex-1 flex items-center min-w-0">
+                      <input
+                        id="plans-manual-license-key"
+                        type="text"
+                        required
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="characters"
+                        spellCheck={false}
+                        value={manualKey}
+                        onChange={(e) => {
+                          setManualKey(e.target.value.toUpperCase());
+                          if (manualKeyError) setManualKeyError(null);
+                        }}
+                        placeholder="RN-CRM-XXXX-XXXX"
+                        aria-invalid={Boolean(manualKeyError)}
+                        aria-describedby={manualKeyError ? 'plans-manual-key-error' : 'plans-manual-key-hint'}
+                        className={`w-full h-10 sm:h-9 pl-3 pr-20 rounded-md border bg-white text-xs sm:text-[13px] font-mono tracking-wider uppercase text-gray-900 placeholder:text-gray-400 placeholder:normal-case placeholder:tracking-normal focus:outline-none focus:ring-2 transition-colors ${
+                          manualKeyError
+                            ? 'border-red-300 focus:border-red-500 focus:ring-red-500/20'
+                            : 'border-gray-300 focus:border-indigo-500 focus:ring-indigo-500/20'
+                        }`}
+                      />
+                      <div className="absolute right-1.5 flex items-center gap-1">
+                        {manualKey ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setManualKey('');
+                              setManualKeyError(null);
+                            }}
+                            className="h-7 px-2 rounded text-[11px] font-medium text-gray-500 hover:text-gray-800 hover:bg-gray-100 inline-flex items-center transition-colors"
+                            title="Hapus input"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span className="sr-only">Hapus</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void handlePasteManualKey()}
+                            className="h-7 px-2 rounded border border-gray-200 bg-gray-50 hover:bg-gray-100 text-[11px] font-medium text-gray-700 inline-flex items-center gap-1 transition-colors"
+                            title="Tempel kunci dari clipboard"
+                          >
+                            <ClipboardPaste className="w-3 h-3 text-gray-500" />
+                            <span>Tempel</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      size="sm"
+                      isLoading={activatingKey}
+                      disabled={!manualKey.trim()}
+                      className="h-10 sm:h-9 shrink-0"
+                    >
+                      Aktivasi Kunci
+                    </Button>
+                  </div>
+                  {manualKeyError ? (
+                    <p id="plans-manual-key-error" role="alert" className="text-[11px] text-red-600 leading-snug">
+                      {manualKeyError}
+                    </p>
+                  ) : (
+                    <p id="plans-manual-key-hint" className="text-[11px] text-gray-500 leading-snug">
+                      Kunci baru akan menggantikan lisensi aktif pada workspace ini setelah diverifikasi.
+                    </p>
+                  )}
                 </form>
               )}
             </div>

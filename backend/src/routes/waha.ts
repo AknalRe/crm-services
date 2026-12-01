@@ -32,6 +32,7 @@ import { getRequestCompanyId, requirePermission } from './auth';
 import { saveBase64MediaFile, saveMediaBufferFile } from './media';
 import { syncWhatsAppProfile } from '../services/profile.service';
 import { SessionIdentityService } from '../services/sessionIdentity.service';
+import { callService } from '../services/call.service';
 import crypto from 'crypto';
 
 const webhookKeyLocks = new Map<string, Promise<void>>();
@@ -2493,6 +2494,45 @@ export default async function wahaRouter(fastify: FastifyInstance) {
           session: sessName,
           status: payload?.status,
         }, companyId);
+      }
+
+      // 0. Incoming WhatsApp Calls (call.received / call.accepted / call.rejected)
+      if ((event === 'call.received' || event === 'call.accepted' || event === 'call.rejected') && payload) {
+        const sessName = sessionHint || 'default';
+        const callFrom = String(payload.from || payload.chatId || '').trim();
+        const callId = String(payload.id || payload.callId || '').trim();
+        const isVideo = Boolean(payload.isVideo || payload.video);
+
+        if (event === 'call.received' && callFrom) {
+          const callRes = await callService.handleWahaInboundCall({
+            companyId,
+            session: sessName,
+            callId,
+            from: callFrom,
+            isVideo,
+            publicBaseUrl: reqPublicBase,
+          });
+          wahaService.recordWebhookEvent({
+            receivedAt: new Date().toISOString(),
+            event,
+            session: sessName,
+            from: callFrom,
+            outcome: 'PROCESSED',
+            note: callRes.skippedReply
+              ? 'Panggilan masuk ditolak (cooldown balasan aktif)'
+              : 'Panggilan masuk dialihkan ke tautan ruang panggilan CRM',
+          }, companyId);
+        } else {
+          wahaService.recordWebhookEvent({
+            receivedAt: new Date().toISOString(),
+            event,
+            session: sessName,
+            from: callFrom || null,
+            outcome: 'PROCESSED',
+            note: `Event panggilan: ${event}`,
+          }, companyId);
+        }
+        return reply.status(200).send({ success: true });
       }
 
       // 1. Delivery & Read Receipts (message.ack)

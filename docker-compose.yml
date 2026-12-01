@@ -46,7 +46,7 @@ services:
       - "${WAHA_PORT:-3000}:3000"
     environment:
       WHATSAPP_HOOK_URL: http://backend:5000/api/waha/webhook
-      WHATSAPP_HOOK_EVENTS: "message,message.any,message.ack,message.reaction,message.revoked,session.status,presence.update,poll.vote,poll.vote.failed"
+      WHATSAPP_HOOK_EVENTS: "message,message.any,message.ack,message.reaction,message.revoked,session.status,presence.update,poll.vote,poll.vote.failed,call.received,call.accepted,call.rejected"
       WHATSAPP_DEFAULT_ENGINE: WEBJS
       WAHA_PRINT_QR: "True"
       WAHA_API_KEY: ${WAHA_API_KEY:-}

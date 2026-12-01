@@ -6,6 +6,9 @@ type LiveEventType =
   | 'conversations:update'
   | 'conversations:presence'
   | 'conversations:ai_typing'
+  | 'calls:incoming'
+  | 'calls:update'
+  | 'calls:signal'
   | 'license:update'
   | 'sla:breach'
   | 'csat:low'
@@ -31,6 +34,9 @@ function ensureConnected() {
     'conversations:update',
     'conversations:presence',
     'conversations:ai_typing',
+    'calls:incoming',
+    'calls:update',
+    'calls:signal',
     'license:update',
     'sla:breach',
     'csat:low',

@@ -1,0 +1,318 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  buildPublicCallUrl,
+  buildCallAnalytics,
+  callSignalHub,
+  checkAndTouchWahaInboundCooldown,
+  DEFAULT_CALL_CONFIG,
+  extractMetaPermissionReplies,
+  extractMetaWebhookCallEvents,
+  formatCallDuration,
+  isCallExcludedFromMetrics,
+  pickBestPublicCallBaseUrl,
+  renderCallTemplate,
+  resetWahaInboundCooldownForTests,
+  resolveChannelCallCapabilities,
+  sanitizeCallConfig,
+} from './call.service';
+import { REQUIRED_WAHA_WEBHOOK_EVENTS } from './waha.service';
+
+test('resolveChannelCallCapabilities adapts accurately per channel, permission, and group status', () => {
+  // 1. WhatsApp Official (Meta Cloud API) without granted permission
+  const metaNone = resolveChannelCallCapabilities({
+    channel: 'WHATSAPP_CLOUD',
+    callConfig: DEFAULT_CALL_CONFIG,
+    metaPermissionStatus: null,
+  });
+  assert.equal(metaNone.enabled, true);
+  assert.equal(metaNone.voiceOutbound.mode, 'META_CLOUD');
+  assert.equal(metaNone.voiceOutbound.fallbackMode, 'WEBRTC_ROOM');
+  assert.equal(metaNone.voiceOutbound.requiresPermission, true);
+  assert.equal(metaNone.voiceOutbound.permissionStatus, 'NONE');
+  assert.equal(metaNone.voiceInbound.mode, 'META_CLOUD');
+  assert.equal(metaNone.videoOutbound.supported, true);
+  assert.equal(metaNone.videoOutbound.mode, 'WEBRTC_ROOM');
+
+  // 2. WhatsApp Official with expired permission flips to EXPIRED
+  const metaExpired = resolveChannelCallCapabilities({
+    channel: 'WHATSAPP_CLOUD',
+    callConfig: DEFAULT_CALL_CONFIG,
+    metaPermissionStatus: 'GRANTED',
+    metaPermissionExpiresAt: new Date(Date.now() - 60_000),
+  });
+  assert.equal(metaExpired.voiceOutbound.permissionStatus, 'EXPIRED');
+
+  // 3. WhatsApp WAHA uses WebRTC Room with inbound auto-redirect
+  const wahaCaps = resolveChannelCallCapabilities({
+    channel: 'WHATSAPP',
+    callConfig: DEFAULT_CALL_CONFIG,
+  });
+  assert.equal(wahaCaps.voiceOutbound.mode, 'WEBRTC_ROOM');
+  assert.equal(wahaCaps.voiceOutbound.requiresPermission, false);
+  assert.equal(wahaCaps.voiceInbound.autoRedirectLink, true);
+  assert.equal(wahaCaps.videoOutbound.supported, true);
+
+  // 4. Instagram / Telegram supports outbound voice & video via WebRTC link
+  const igCaps = resolveChannelCallCapabilities({
+    channel: 'INSTAGRAM',
+    callConfig: DEFAULT_CALL_CONFIG,
+  });
+  assert.equal(igCaps.enabled, true);
+  assert.equal(igCaps.voiceOutbound.mode, 'WEBRTC_ROOM');
+  assert.equal(igCaps.voiceInbound.supported, false);
+  assert.equal(igCaps.videoOutbound.supported, true);
+
+  // 5. Group chats disable direct calling cleanly
+  const groupCaps = resolveChannelCallCapabilities({
+    channel: 'WHATSAPP',
+    isGroup: true,
+    callConfig: DEFAULT_CALL_CONFIG,
+  });
+  assert.equal(groupCaps.enabled, false);
+  assert.equal(groupCaps.isGroup, true);
+  assert.ok(groupCaps.disabledReason);
+});
+
+test('sanitizeCallConfig clamps timeouts, preserves TURN credentials, and falls back safely', () => {
+  const cfg = sanitizeCallConfig({
+    enabled: true,
+    allowVideoCall: false,
+    metaRingTimeoutSeconds: 99,
+    guestLinkExpiryMinutes: 2,
+    publicBaseUrl: 'https://crm.example.com///',
+    iceServers: [
+      { urls: 'turn:turn.example.com:3478', username: 'u1', credential: 'p1' },
+      { urls: '' },
+    ],
+  });
+
+  assert.equal(cfg.allowVideoCall, false);
+  assert.equal(cfg.metaRingTimeoutSeconds, 30);
+  assert.equal(cfg.guestLinkExpiryMinutes, 5);
+  assert.equal(cfg.publicBaseUrl, 'https://crm.example.com');
+  assert.equal(cfg.iceServers.length, 1);
+  assert.equal(cfg.iceServers[0].urls, 'turn:turn.example.com:3478');
+  assert.equal(cfg.iceServers[0].username, 'u1');
+
+  assert.equal(
+    buildPublicCallUrl('https://crm.example.com/call/', 'tok_abc'),
+    'https://crm.example.com/call?token=tok_abc'
+  );
+  assert.equal(
+    renderCallTemplate('Halo {nama}, gabung {tipe_panggilan}: {link_panggilan}', {
+      nama: 'Budi',
+      tipe_panggilan: 'Video Call',
+      link_panggilan: 'https://crm.example.com/call?token=1',
+    }),
+    'Halo Budi, gabung Video Call: https://crm.example.com/call?token=1'
+  );
+  assert.equal(formatCallDuration(125), '02:05');
+});
+
+test('extractMetaWebhookCallEvents and extractMetaPermissionReplies parse Cloud API payloads accurately', () => {
+  const callEvents = extractMetaWebhookCallEvents({
+    calls: [
+      {
+        id: 'wacid.12345',
+        from: '628123456789',
+        to: '628999888777',
+        event: 'connect',
+        direction: 'USER_INITIATED',
+        session: {
+          sdp_type: 'offer',
+          sdp: 'v=0\r\no=- 123 2 IN IP4 127.0.0.1',
+        },
+      },
+      {
+        id: 'wacid.12345',
+        event: 'terminate',
+        status: 'COMPLETED',
+      },
+    ],
+  });
+
+  assert.equal(callEvents.length, 2);
+  assert.equal(callEvents[0].callId, 'wacid.12345');
+  assert.equal(callEvents[0].event, 'connect');
+  assert.equal(callEvents[0].sdpType, 'offer');
+  assert.ok(callEvents[0].sdp?.startsWith('v=0'));
+  assert.equal(callEvents[1].event, 'terminate');
+  assert.equal(callEvents[1].status, 'COMPLETED');
+
+  const permReplies = extractMetaPermissionReplies({
+    messages: [
+      {
+        from: '628123456789',
+        type: 'interactive',
+        interactive: {
+          type: 'call_permission_reply',
+          call_permission_reply: {
+            response: 'accept',
+            expiration_timestamp: 1800000000,
+          },
+        },
+      },
+      {
+        from: '628111222333',
+        type: 'interactive',
+        interactive: {
+          type: 'call_permission_reply',
+          call_permission_reply: {
+            response: 'reject',
+          },
+        },
+      },
+    ],
+  });
+
+  assert.equal(permReplies.length, 2);
+  assert.equal(permReplies[0].response, 'GRANTED');
+  assert.equal(permReplies[0].expirationTimestamp, 1800000000);
+  assert.equal(permReplies[1].response, 'REVOKED');
+});
+
+test('WAHA inbound call cooldown prevents duplicate auto-replies and webhook list includes call events', () => {
+  resetWahaInboundCooldownForTests();
+  const t0 = 1_700_000_000_000;
+  assert.equal(checkAndTouchWahaInboundCooldown('c1', 'sales', '62812@c.us', t0), true);
+  assert.equal(checkAndTouchWahaInboundCooldown('c1', 'sales', '62812@c.us', t0 + 10_000), false);
+  assert.equal(checkAndTouchWahaInboundCooldown('c1', 'sales', '62812@c.us', t0 + 61_000), true);
+
+  assert.equal(REQUIRED_WAHA_WEBHOOK_EVENTS.includes('call.received'), true);
+  assert.equal(REQUIRED_WAHA_WEBHOOK_EVENTS.includes('call.accepted'), true);
+  assert.equal(REQUIRED_WAHA_WEBHOOK_EVENTS.includes('call.rejected'), true);
+});
+
+test('callSignalHub buffers signals and replays them cleanly for late subscribers', () => {
+  const callId = 'test-call-buffer-1';
+  callSignalHub.clear(callId);
+
+  callSignalHub.pushToGuest(callId, {
+    kind: 'answer',
+    sdp: 'v=0 answer',
+    from: 'agent',
+    sentAt: new Date().toISOString(),
+  });
+
+  const received: string[] = [];
+  const unsub = callSignalHub.subscribeGuest(
+    callId,
+    (sig) => {
+      received.push(`${sig.kind}:${sig.sdp || ''}`);
+    },
+    true
+  );
+
+  callSignalHub.pushToGuest(callId, {
+    kind: 'ice',
+    candidate: { candidate: 'cand1' },
+    from: 'agent',
+    sentAt: new Date().toISOString(),
+  });
+
+  unsub();
+  callSignalHub.clear(callId);
+
+  assert.deepEqual(received, ['answer:v=0 answer', 'ice:']);
+});
+
+test('pickBestPublicCallBaseUrl prefers live CRM domain over legacy csat_base_url and skips internal hosts', () => {
+  // 1. Live browser domain (crm.reneo.my.id) beats stale csat_base_url (panel.reneo.my.id/app/reneo-crm)
+  assert.equal(
+    pickBestPublicCallBaseUrl({
+      configuredCallBaseUrl: '',
+      clientBaseUrl: 'https://crm.reneo.my.id/',
+      requestBaseUrl: 'http://backend:5000',
+      csatBaseUrl: 'https://panel.reneo.my.id/app/reneo-crm',
+    }),
+    'https://crm.reneo.my.id'
+  );
+
+  // 2. Inbound WAHA webhook with internal host falls back to detectedCallBaseUrl before csat_base_url
+  assert.equal(
+    pickBestPublicCallBaseUrl({
+      configuredCallBaseUrl: '',
+      requestBaseUrl: 'http://backend:5000',
+      detectedCallBaseUrl: 'https://crm.reneo.my.id',
+      csatBaseUrl: 'https://panel.reneo.my.id/app/reneo-crm',
+    }),
+    'https://crm.reneo.my.id'
+  );
+
+  // 3. Explicit Call Settings publicBaseUrl overrides browser origin when valid public URL
+  assert.equal(
+    pickBestPublicCallBaseUrl({
+      configuredCallBaseUrl: 'https://call.company.id',
+      clientBaseUrl: 'https://crm.reneo.my.id',
+      csatBaseUrl: 'https://panel.reneo.my.id/app/reneo-crm',
+    }),
+    'https://call.company.id'
+  );
+});
+
+test('buildCallAnalytics aggregates answer rate, durations, ratings per channel/agent, and recent feedback', () => {
+  const t = (iso: string) => new Date(iso);
+  const analytics = buildCallAnalytics([
+    {
+      id: 'c1', channel: 'WHATSAPP', mediaType: 'VOICE', direction: 'OUTBOUND', status: 'ENDED',
+      answeredAt: t('2026-12-01T01:00:00Z'), durationSec: 120, agentName: 'Sari', contactName: 'Budi',
+      feedbackRating: 5, feedbackComment: 'Cepat dan jelas', feedbackSubmittedAt: t('2026-12-01T01:03:00Z'),
+      startedAt: t('2026-12-01T00:59:00Z'),
+    },
+    {
+      id: 'c2', channel: 'WHATSAPP_CLOUD', mediaType: 'VIDEO', direction: 'INBOUND', status: 'ENDED',
+      answeredAt: t('2026-12-01T02:00:00Z'), durationSec: 60, agentName: 'Sari', contactName: 'Ani',
+      feedbackRating: 3, feedbackComment: null, feedbackSubmittedAt: t('2026-12-01T02:02:00Z'),
+      startedAt: t('2026-12-01T01:59:00Z'),
+    },
+    {
+      id: 'c3', channel: 'WHATSAPP', mediaType: 'VOICE', direction: 'INBOUND', status: 'MISSED',
+      answeredAt: null, durationSec: 0, agentName: null, contactName: 'Dewi',
+      feedbackRating: null, feedbackComment: null, feedbackSubmittedAt: null,
+      startedAt: t('2026-12-01T03:00:00Z'),
+    },
+  ]);
+
+  assert.equal(analytics.total, 3);
+  assert.equal(analytics.answered, 2);
+  assert.equal(analytics.missed, 1);
+  assert.equal(analytics.answerRate, 66.7);
+  assert.equal(analytics.avgDurationSec, 90);
+  assert.equal(analytics.totalDurationSec, 180);
+  assert.equal(analytics.voiceCount, 2);
+  assert.equal(analytics.videoCount, 1);
+  assert.equal(analytics.feedbackCount, 2);
+  assert.equal(analytics.feedbackRate, 100);
+  assert.equal(analytics.avgRating, 4);
+  assert.equal(analytics.distribution[5], 1);
+  assert.equal(analytics.distribution[3], 1);
+
+  const wa = analytics.byChannel.find((c) => c.channel === 'WHATSAPP');
+  assert.equal(wa?.count, 2);
+  assert.equal(wa?.avgRating, 5);
+  const sari = analytics.byAgent.find((a) => a.agentName === 'Sari');
+  assert.equal(sari?.count, 2);
+  assert.equal(sari?.avgRating, 4);
+  assert.equal(analytics.recentFeedback[0].id, 'c2');
+
+  const empty = buildCallAnalytics([], 2);
+  assert.equal(empty.total, 0);
+  assert.equal(empty.excludedCount, 2);
+  assert.equal(empty.avgRating, null);
+  assert.equal(empty.answerRate, 0);
+
+  assert.equal(isCallExcludedFromMetrics({ convExclude: true }), true);
+  assert.equal(isCallExcludedFromMetrics({ contactExclude: true }), true);
+  assert.equal(isCallExcludedFromMetrics({ convIsGroup: true }), true);
+  assert.equal(isCallExcludedFromMetrics({ convExternalThreadId: '120363001@g.us' }), true);
+  assert.equal(
+    isCallExcludedFromMetrics({
+      convExclude: false,
+      contactExclude: false,
+      convIsGroup: false,
+      convExternalThreadId: '628123456@c.us',
+    }),
+    false
+  );
+});

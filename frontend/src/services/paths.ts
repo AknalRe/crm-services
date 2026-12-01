@@ -2,6 +2,7 @@ const RESERVED_FIRST_SEGMENTS = new Set([
   'login',
   'landing',
   'csat',
+  'call',
   'connect-channel',
   'api',
   'assets',
@@ -58,6 +59,23 @@ export function isLandingPathname(pathname: string): boolean {
 
 export function isCsatPathname(pathname: string): boolean {
   return getRelativeSubpath(pathname).toLowerCase() === 'csat';
+}
+
+export function isCallPathname(pathname: string): boolean {
+  const rel = getRelativeSubpath(pathname).toLowerCase();
+  return rel === 'call' || rel.startsWith('call/');
+}
+
+export function extractCallTokenFromLocation(pathname: string, search: string): string {
+  const params = new URLSearchParams(search || '');
+  const fromQuery = (params.get('token') || '').trim();
+  if (fromQuery) return fromQuery;
+  const rel = getRelativeSubpath(pathname);
+  const segs = rel.split('/').filter(Boolean);
+  if (segs[0]?.toLowerCase() === 'call' && segs[1]) {
+    return decodeURIComponent(segs[1]).trim();
+  }
+  return '';
 }
 
 export function isConnectChannelPathname(pathname: string): boolean {

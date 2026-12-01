@@ -643,6 +643,67 @@ export const persistedMedia = pgTable('persisted_media', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const callSessions = pgTable('call_sessions', {
+  id: text('id').primaryKey(),
+  companyId: text('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .default(DEFAULT_COMPANY_ID)
+    .notNull(),
+  conversationId: text('conversation_id')
+    .references(() => conversations.id, { onDelete: 'cascade' })
+    .notNull(),
+  contactId: text('contact_id')
+    .references(() => contacts.id, { onDelete: 'cascade' })
+    .notNull(),
+  channel: text('channel').default('WHATSAPP').notNull(), // WHATSAPP | WHATSAPP_CLOUD | INSTAGRAM | FACEBOOK | THREADS | TELEGRAM
+  channelAccountId: text('channel_account_id'),
+  wahaSession: text('waha_session'),
+  provider: text('provider').default('WEBRTC_ROOM').notNull(), // WEBRTC_ROOM | META_CLOUD
+  mediaType: text('media_type').default('VOICE').notNull(), // VOICE | VIDEO
+  direction: text('direction').default('OUTBOUND').notNull(), // INBOUND | OUTBOUND
+  status: text('status').default('INITIATED').notNull(), // INITIATED | RINGING | ACTIVE | ENDED | MISSED | REJECTED | FAILED
+  externalCallId: text('external_call_id'),
+  guestToken: text('guest_token').unique(),
+  guestTokenExpiresAt: timestamp('guest_token_expires_at'),
+  assignedAgentId: text('assigned_agent_id'),
+  assignedAgentName: text('assigned_agent_name'),
+  remoteSdpOffer: text('remote_sdp_offer'),
+  localSdpAnswer: text('local_sdp_answer'),
+  chatMessageId: text('chat_message_id'),
+  startedAt: timestamp('started_at').defaultNow().notNull(),
+  answeredAt: timestamp('answered_at'),
+  endedAt: timestamp('ended_at'),
+  durationSec: integer('duration_sec').default(0).notNull(),
+  endReason: text('end_reason'),
+  feedbackRating: integer('feedback_rating'),
+  feedbackComment: text('feedback_comment'),
+  feedbackSubmittedAt: timestamp('feedback_submitted_at'),
+  metadataJson: text('metadata_json'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const callPermissions = pgTable('call_permissions', {
+  id: text('id').primaryKey(),
+  companyId: text('company_id')
+    .references(() => companies.id, { onDelete: 'cascade' })
+    .default(DEFAULT_COMPANY_ID)
+    .notNull(),
+  channelAccountId: text('channel_account_id')
+    .references(() => channelAccounts.id, { onDelete: 'cascade' })
+    .notNull(),
+  contactId: text('contact_id')
+    .references(() => contacts.id, { onDelete: 'cascade' })
+    .notNull(),
+  phone: text('phone').notNull(),
+  status: text('status').default('PENDING').notNull(), // PENDING | GRANTED | REVOKED | EXPIRED
+  requestedAt: timestamp('requested_at').defaultNow().notNull(),
+  grantedAt: timestamp('granted_at'),
+  expiresAt: timestamp('expires_at'),
+  callsUsed: integer('calls_used').default(0).notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
 export const chatMessagesRelations = relations(chatMessages, ({ one }) => ({
   conversation: one(conversations, {
     fields: [chatMessages.conversationId],

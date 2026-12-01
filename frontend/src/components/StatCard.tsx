@@ -12,6 +12,7 @@ interface StatCardProps {
     positive?: boolean;
   };
   onClick?: () => void;
+  className?: string;
 }
 
 const ICON_COLOR_CLASSES: Record<NonNullable<StatCardProps['color']>, string> = {
@@ -31,13 +32,14 @@ export const StatCard: React.FC<StatCardProps> = ({
   color = 'indigo',
   trend,
   onClick,
+  className = '',
 }) => {
   return (
     <div
       onClick={onClick}
-      className={`bg-white rounded-lg p-3 sm:p-5 border border-gray-200 transition-colors ${
+      className={`bg-white rounded-lg p-3 sm:p-5 border border-gray-200 transition-colors min-w-0 ${
         onClick ? 'cursor-pointer hover:border-gray-300 active:bg-gray-50' : ''
-      }`}
+      } ${className}`}
     >
       <div className="flex items-start justify-between gap-2 sm:gap-3">
         <div className="min-w-0 flex-1">

@@ -13,6 +13,7 @@ import {
   OmnichannelType,
   upsertInboundChannelMessage,
 } from '../services/channel.service';
+import { callService } from '../services/call.service';
 import { syncCompanyOmnichannelMessages } from '../services/omnichannelSync.service';
 
 const ALLOWED_CHANNELS = new Set<OmnichannelType>([
@@ -237,6 +238,22 @@ export default async function channelsRouter(fastify: FastifyInstance) {
               waActive.find((a) => a.accountId === phoneNumberId) ||
               (waActive.length === 1 ? waActive[0] : undefined);
             if (!waAccount) continue;
+
+            // WhatsApp Business Calling API (connect / terminate / call_permission_reply)
+            if (
+              ch.field === 'calls' ||
+              Array.isArray(val.calls) ||
+              (Array.isArray(val.messages) &&
+                val.messages.some((m: any) => Boolean(m?.interactive?.call_permission_reply)))
+            ) {
+              await runWithCompany(waAccount.companyId, () =>
+                callService.handleMetaWebhookCalls({
+                  companyId: waAccount.companyId,
+                  channelAccount: waAccount,
+                  value: val,
+                })
+              );
+            }
 
             const waContacts: any[] = Array.isArray(val.contacts) ? val.contacts : [];
             const messages: any[] = Array.isArray(val.messages) ? val.messages : [];
