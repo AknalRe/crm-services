@@ -125,14 +125,14 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
     }
   }, [localStream, isExpanded, isVideoOn, isScreenSharing, effectiveSwapped]);
 
-  const remoteIsLandscape =
+  const remoteIsWide =
     remoteVideoSize.w > 0 && remoteVideoSize.h > 0
-      ? remoteVideoSize.w > remoteVideoSize.h * 1.1
+      ? remoteVideoSize.w > remoteVideoSize.h * 1.45
       : false;
-  const localIsLandscape =
+  const localIsWideDesktop =
     isScreenSharing ||
     (localVideoSize.w > 0 && localVideoSize.h > 0
-      ? localVideoSize.w > localVideoSize.h * 1.1
+      ? localVideoSize.w > localVideoSize.h * 1.4
       : false);
 
   useEffect(() => {
@@ -312,7 +312,9 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                 className={
                   effectiveSwapped
                     ? `absolute bottom-3 right-3 z-20 ${
-                        remoteIsLandscape ? 'w-36 sm:w-44 aspect-video' : 'w-24 sm:w-28 aspect-[3/4]'
+                        remoteIsWide
+                          ? 'w-36 sm:w-44 aspect-video'
+                          : 'w-24 sm:w-28 aspect-[3/4]'
                       } rounded-xl sm:rounded-lg overflow-hidden border border-white/25 bg-slate-950 shadow-lg cursor-pointer hover:border-indigo-400 transition-colors flex items-center justify-center`
                     : hasRemoteVideo
                     ? 'w-full h-full flex items-center justify-center'
@@ -402,7 +404,9 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     effectiveSwapped
                       ? 'w-full h-full flex items-center justify-center relative'
                       : `absolute bottom-3 right-3 z-20 ${
-                          localIsLandscape ? 'w-36 sm:w-44 aspect-video' : 'w-24 sm:w-28 aspect-[3/4]'
+                          isScreenSharing ? 'w-36 aspect-video' : 'w-24 aspect-[3/4]'
+                        } ${
+                          localIsWideDesktop ? 'sm:w-44 sm:aspect-video' : 'sm:w-28 sm:aspect-[3/4]'
                         } rounded-xl sm:rounded-lg overflow-hidden border border-white/25 bg-slate-950 shadow-lg cursor-pointer hover:border-indigo-400 transition-colors`
                   }
                 >
