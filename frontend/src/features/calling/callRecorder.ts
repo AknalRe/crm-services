@@ -56,6 +56,67 @@ function pickSupportedRecorderMime(mode: 'audio' | 'video'): string {
   return '';
 }
 
+function getStreamVideoSize(stream: MediaStream | null): { w: number; h: number } {
+  const track = stream?.getVideoTracks()?.find((t) => t.readyState === 'live');
+  const s = track?.getSettings?.();
+  return {
+    w: typeof s?.width === 'number' ? s.width : 0,
+    h: typeof s?.height === 'number' ? s.height : 0,
+  };
+}
+
+function detectCanvasDimensions(opts: RecorderStartOptions): { width: number; height: number } {
+  const candidates: Array<{ w: number; h: number }> = [];
+  if (opts.remoteStream) {
+    candidates.push(getStreamVideoSize(opts.remoteStream));
+  }
+  for (const p of opts.remotePeers) {
+    candidates.push(getStreamVideoSize(p.stream));
+  }
+  if (opts.localStream) {
+    candidates.push(getStreamVideoSize(opts.localStream));
+  }
+
+  // Also check any rendered <video> elements in the DOM whose srcObject matches these streams
+  if (typeof document !== 'undefined') {
+    const videos = Array.from(document.querySelectorAll('video'));
+    for (const v of videos) {
+      if (v.videoWidth > 0 && v.videoHeight > 0 && !v.muted) {
+        candidates.unshift({ w: v.videoWidth, h: v.videoHeight });
+      } else if (v.videoWidth > 0 && v.videoHeight > 0 && v.srcObject) {
+        const s = v.srcObject as MediaStream;
+        const matchesRemote =
+          (opts.remoteStream && s === opts.remoteStream) ||
+          opts.remotePeers.some((p) => p.stream === s) ||
+          (opts.remoteStream &&
+            s.getVideoTracks()[0]?.id &&
+            opts.remoteStream.getVideoTracks().some((t) => t.id === s.getVideoTracks()[0]?.id));
+        if (matchesRemote) {
+          candidates.unshift({ w: v.videoWidth, h: v.videoHeight });
+        } else if (opts.localStream && s === opts.localStream) {
+          candidates.push({ w: v.videoWidth, h: v.videoHeight });
+        }
+      }
+    }
+  }
+
+  const valid = candidates.find((c) => c.w > 0 && c.h > 0);
+  if (valid) {
+    if (valid.h >= valid.w) {
+      // Portrait video stream -> record in native portrait dimensions
+      return valid.h / valid.w > 1.55
+        ? { width: 720, height: 1280 }
+        : { width: 720, height: 960 };
+    }
+    // Landscape video stream -> record in 16:9 landscape
+    return { width: 1280, height: 720 };
+  }
+
+  const viewportPortrait =
+    typeof window !== 'undefined' && window.innerHeight > window.innerWidth;
+  return viewportPortrait ? { width: 720, height: 960 } : { width: 1280, height: 720 };
+}
+
 function drawContainOrCover(
   ctx: CanvasRenderingContext2D,
   video: HTMLVideoElement,
@@ -166,9 +227,10 @@ export class CallSessionRecorder {
     }
 
     if (this.mode === 'video') {
+      const dims = detectCanvasDimensions(opts);
       const canvas = document.createElement('canvas');
-      canvas.width = 1280;
-      canvas.height = 720;
+      canvas.width = dims.width;
+      canvas.height = dims.height;
       this.canvas = canvas;
       this.renderCanvasFrame();
       this.drawTimer = setInterval(() => this.renderCanvasFrame(), 50);
@@ -398,7 +460,16 @@ export class CallSessionRecorder {
         return;
       }
 
-      const cols = tiles.length === 1 ? 1 : tiles.length <= 4 ? 2 : 3;
+      const isPortraitCanvas = H > W;
+      const cols = isPortraitCanvas
+        ? tiles.length <= 3
+          ? 1
+          : 2
+        : tiles.length === 1
+        ? 1
+        : tiles.length <= 4
+        ? 2
+        : 3;
       const rows = Math.ceil(tiles.length / cols);
       const cellW = W / cols;
       const cellH = H / rows;
@@ -427,9 +498,14 @@ export class CallSessionRecorder {
     }
 
     // 1-to-1 layout: full remote stage + bottom-right local PiP
+    const canvasIsPortrait = H > W;
     if (this.remoteStream && hasLiveVideo(this.remoteStream)) {
       const rVel = this.getOrCreateVideoEl('remote', this.remoteStream);
-      drawContainOrCover(ctx, rVel, 0, 0, W, H, 'contain');
+      const rvw = rVel.videoWidth || 0;
+      const rvh = rVel.videoHeight || 0;
+      const remoteSameOrientation =
+        rvw > 0 && rvh > 0 ? (canvasIsPortrait ? rvh >= rvw : rvw >= rvh * 1.1) : canvasIsPortrait;
+      drawContainOrCover(ctx, rVel, 0, 0, W, H, remoteSameOrientation ? 'cover' : 'contain');
     } else {
       this.drawAvatarPlaceholder(ctx, this.remoteName, 0, 0, W, H);
     }
@@ -437,32 +513,37 @@ export class CallSessionRecorder {
 
     if (this.localStream && hasLiveVideo(this.localStream)) {
       const lVel = this.getOrCreateVideoEl('local', this.localStream);
-      const vw = lVel.videoWidth || 3;
-      const vh = lVel.videoHeight || 4;
-      const isPortrait = vh > vw;
-      const pipW = isPortrait ? 180 : 280;
-      const pipH = isPortrait ? Math.round(pipW * (vh / vw)) : Math.round(pipW * (vh / vw));
-      const boundedH = Math.min(pipH, 260);
-      const boundedW = Math.round(boundedH * (vw / vh));
-      const px = W - boundedW - 20;
-      const py = H - boundedH - 20;
+      const vw = lVel.videoWidth || (canvasIsPortrait ? 3 : 4);
+      const vh = lVel.videoHeight || (canvasIsPortrait ? 4 : 3);
+      const isLocalPortrait = vh > vw;
+      const targetMaxW = canvasIsPortrait ? Math.round(W * 0.27) : Math.round(W * 0.22);
+      const targetMaxH = Math.round(H * 0.28);
+      let pipW = isLocalPortrait ? Math.round(targetMaxW * 0.85) : targetMaxW;
+      let pipH = Math.round(pipW * (vh / vw));
+      if (pipH > targetMaxH) {
+        pipH = targetMaxH;
+        pipW = Math.round(pipH * (vw / vh));
+      }
+      const margin = canvasIsPortrait ? 16 : 20;
+      const px = W - pipW - margin;
+      const py = H - pipH - margin;
 
       ctx.save();
       ctx.fillStyle = '#020617';
       ctx.strokeStyle = 'rgba(255,255,255,0.35)';
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.roundRect(px, py, boundedW, boundedH, 12);
+      ctx.roundRect(px, py, pipW, pipH, 12);
       ctx.fill();
       ctx.clip();
-      drawContainOrCover(ctx, lVel, px, py, boundedW, boundedH, 'cover');
+      drawContainOrCover(ctx, lVel, px, py, pipW, pipH, 'cover');
       ctx.restore();
 
       ctx.save();
       ctx.strokeStyle = 'rgba(255,255,255,0.35)';
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.roundRect(px, py, boundedW, boundedH, 12);
+      ctx.roundRect(px, py, pipW, pipH, 12);
       ctx.stroke();
       ctx.restore();
     }

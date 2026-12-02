@@ -1,7 +1,7 @@
 {
   "name": "crm-frontend",
   "private": true,
-  "version": "1.6.175",
+  "version": "1.6.176",
   "description": "Reneo CRM Omnichannel Frontend Web App (React, Vite & Tailwind CSS)",
   "type": "module",
   "scripts": {
