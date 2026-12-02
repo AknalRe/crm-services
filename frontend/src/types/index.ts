@@ -1112,6 +1112,29 @@ export interface MediaLibraryItem {
   originalFileName?: string;
 }
 
+export interface MediaLibraryCriteria {
+  kind?: 'all' | 'image' | 'video' | 'document' | 'audio';
+  channel?: string;
+  sessionName?: string;
+  source?: string;
+  q?: string;
+  olderThanDays?: number;
+  minSizeMb?: number;
+  minSizeBytes?: number;
+}
+
+export interface MediaLibraryPageResponse {
+  data: MediaLibraryItem[];
+  pagination: PaginationMeta & {
+    totalBytes?: number;
+    filteredBytes?: number;
+  };
+  facets: {
+    channels: string[];
+    sessions: string[];
+  };
+}
+
 export interface ContentIdeaItem {
   id: string;
   title: string;

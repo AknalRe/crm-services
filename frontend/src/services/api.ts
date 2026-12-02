@@ -1221,6 +1221,46 @@ export const api = {
     return res.data.data || [];
   },
 
+  getMediaLibraryPage: async (
+    params: import('../types').MediaLibraryCriteria & {
+      page?: number;
+      limit?: number;
+    }
+  ): Promise<import('../types').MediaLibraryPageResponse> => {
+    const res = await client.get('/media', { params });
+    const items: import('../types').MediaLibraryItem[] = res.data.data || [];
+    return {
+      data: items,
+      pagination: res.data.pagination || {
+        page: params.page || 1,
+        limit: params.limit || items.length || 24,
+        total: items.length,
+        totalPages: 1,
+        totalAll: items.length,
+        totalBytes: items.reduce((acc, i) => acc + i.sizeBytes, 0),
+        filteredBytes: items.reduce((acc, i) => acc + i.sizeBytes, 0),
+      },
+      facets: res.data.facets || { channels: [], sessions: [] },
+    };
+  },
+
+  bulkDeleteMedia: async (payload: {
+    filenames?: string[];
+    criteria?: import('../types').MediaLibraryCriteria;
+    dryRun?: boolean;
+  }): Promise<{
+    deleted?: number;
+    freedBytes?: number;
+    deletedFilenames?: string[];
+    dryRun?: boolean;
+    count?: number;
+    totalBytes?: number;
+    sampleFilenames?: string[];
+  }> => {
+    const res = await client.post('/media/bulk-delete', payload);
+    return res.data.data || {};
+  },
+
   deleteMediaFile: async (filename: string): Promise<void> => {
     await client.delete(`/media/files/${encodeURIComponent(filename)}`);
   },

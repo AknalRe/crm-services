@@ -199,3 +199,130 @@ test('inferMimeFromFilename and archive saving support rar, 7z, tar, gz, and cus
     await fs.promises.unlink(path.join(uploadsDir, '.meta', `${name}.json`)).catch(() => {});
   }
 });
+
+test('mediaRouter supports paginated/filtered listing and criteria/selection bulk-delete', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-media-pagination-bulk-'));
+  const metaDir = path.join(tmpDir, '.meta');
+  fs.mkdirSync(metaDir, { recursive: true });
+
+  const oldDate = new Date(Date.now() - 40 * 86_400_000);
+  const recentDate = new Date(Date.now() - 1 * 86_400_000);
+
+  const seed = [
+    { name: 'img-old-wa.jpg', size: 2048, mtime: oldDate, meta: { channel: 'WHATSAPP', sessionName: 'sales', source: 'INBOUND', originalFileName: 'nota-lama.jpg' } },
+    { name: 'vid-old-ig.mp4', size: 4096, mtime: oldDate, meta: { channel: 'INSTAGRAM', sessionName: 'ig_main', source: 'INBOUND', originalFileName: 'rekaman-ig.mp4' } },
+    { name: 'img-new-wa.png', size: 1024, mtime: recentDate, meta: { channel: 'WHATSAPP', sessionName: 'sales', source: 'UPLOAD', originalFileName: 'promo-baru.png' } },
+    { name: 'doc-new-fb.pdf', size: 3072, mtime: recentDate, meta: { channel: 'FACEBOOK', sessionName: 'fb_page', source: 'OUTBOUND', originalFileName: 'katalog.pdf' } },
+  ];
+
+  for (const entry of seed) {
+    const filePath = path.join(tmpDir, entry.name);
+    fs.writeFileSync(filePath, Buffer.alloc(entry.size, 65));
+    fs.utimesSync(filePath, entry.mtime, entry.mtime);
+    fs.writeFileSync(path.join(metaDir, `${entry.name}.json`), JSON.stringify(entry.meta));
+  }
+
+  try {
+    // User without broadcasts.send gets 403 on bulk-delete
+    const viewerApp = Fastify();
+    viewerApp.addHook('onRequest', async (req) => {
+      (req as any)._authResolved = true;
+      (req as any)._authUser = SAMPLE_SESSION;
+    });
+    await viewerApp.register(mediaRouter, {
+      prefix: '/api/media',
+      uploadsDir: tmpDir,
+      resolveAuthUser: async () => SAMPLE_SESSION,
+    });
+    const forbiddenRes = await viewerApp.inject({
+      method: 'POST',
+      url: '/api/media/bulk-delete',
+      payload: { filenames: ['img-old-wa.jpg'] },
+    });
+    assert.equal(forbiddenRes.statusCode, 403);
+    await viewerApp.close();
+
+    // Admin/editor session tests pagination, filters, dry-run preview, criteria delete, and explicit delete
+    const adminSession: AuthUserSession = {
+      ...SAMPLE_SESSION,
+      role: 'ADMIN',
+      permissions: ['broadcasts', 'broadcasts.send', 'conversations'],
+    };
+    const adminApp = Fastify();
+    adminApp.addHook('onRequest', async (req) => {
+      (req as any)._authResolved = true;
+      (req as any)._authUser = adminSession;
+    });
+    await adminApp.register(mediaRouter, {
+      prefix: '/api/media',
+      uploadsDir: tmpDir,
+      resolveAuthUser: async () => adminSession,
+    });
+
+    // Page 1, limit 2
+    const page1Res = await adminApp.inject({
+      method: 'GET',
+      url: '/api/media?page=1&limit=2',
+    });
+    assert.equal(page1Res.statusCode, 200);
+    const page1Body = page1Res.json();
+    assert.equal(page1Body.data.length, 2);
+    assert.equal(page1Body.pagination.total, 4);
+    assert.equal(page1Body.pagination.totalAll, 4);
+    assert.equal(page1Body.pagination.totalPages, 2);
+    assert.deepEqual(page1Body.facets.channels, ['FACEBOOK', 'INSTAGRAM', 'WHATSAPP']);
+
+    // Filter by channel=WHATSAPP & olderThanDays=30
+    const oldWaRes = await adminApp.inject({
+      method: 'GET',
+      url: '/api/media?page=1&limit=10&channel=WHATSAPP&olderThanDays=30',
+    });
+    assert.equal(oldWaRes.statusCode, 200);
+    const oldWaBody = oldWaRes.json();
+    assert.equal(oldWaBody.data.length, 1);
+    assert.equal(oldWaBody.data[0].filename, 'img-old-wa.jpg');
+
+    // Dry-run bulk delete for olderThanDays=30 should preview 2 old files without removing them
+    const dryRunRes = await adminApp.inject({
+      method: 'POST',
+      url: '/api/media/bulk-delete',
+      payload: { dryRun: true, criteria: { olderThanDays: 30 } },
+    });
+    assert.equal(dryRunRes.statusCode, 200);
+    const dryRunBody = dryRunRes.json();
+    assert.equal(dryRunBody.data.dryRun, true);
+    assert.equal(dryRunBody.data.count, 2);
+    assert.equal(dryRunBody.data.totalBytes, 2048 + 4096);
+    assert.equal(fs.existsSync(path.join(tmpDir, 'img-old-wa.jpg')), true);
+
+    // Execute bulk delete for olderThanDays=30
+    const execCriteriaRes = await adminApp.inject({
+      method: 'POST',
+      url: '/api/media/bulk-delete',
+      payload: { criteria: { olderThanDays: 30 } },
+    });
+    assert.equal(execCriteriaRes.statusCode, 200);
+    const execCriteriaBody = execCriteriaRes.json();
+    assert.equal(execCriteriaBody.data.deleted, 2);
+    assert.equal(execCriteriaBody.data.freedBytes, 2048 + 4096);
+    assert.equal(fs.existsSync(path.join(tmpDir, 'img-old-wa.jpg')), false);
+    assert.equal(fs.existsSync(path.join(metaDir, 'img-old-wa.jpg.json')), false);
+    assert.equal(fs.existsSync(path.join(tmpDir, 'vid-old-ig.mp4')), false);
+    assert.equal(fs.existsSync(path.join(tmpDir, 'img-new-wa.png')), true);
+
+    // Explicit filenames bulk delete for doc-new-fb.pdf
+    const explicitRes = await adminApp.inject({
+      method: 'POST',
+      url: '/api/media/bulk-delete',
+      payload: { filenames: ['doc-new-fb.pdf'] },
+    });
+    assert.equal(explicitRes.statusCode, 200);
+    assert.equal(explicitRes.json().data.deleted, 1);
+    assert.equal(fs.existsSync(path.join(tmpDir, 'doc-new-fb.pdf')), false);
+    assert.equal(fs.existsSync(path.join(tmpDir, 'img-new-wa.png')), true);
+
+    await adminApp.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

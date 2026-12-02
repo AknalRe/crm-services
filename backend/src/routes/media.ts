@@ -738,6 +738,164 @@ function resolveMediaAppPrefix(req: FastifyRequest): string {
   return refMatch ? refMatch[1] : '';
 }
 
+export interface MediaBulkDeleteCriteria {
+  kind?: 'all' | 'image' | 'video' | 'document' | 'audio';
+  channel?: string;
+  sessionName?: string;
+  source?: string;
+  q?: string;
+  olderThanDays?: number;
+  minSizeBytes?: number;
+}
+
+export interface GalleryMediaItemDto {
+  filename: string;
+  url: string;
+  relativeUrl: string;
+  mimeType: string;
+  mediaKind: 'image' | 'video' | 'audio' | 'document';
+  sizeBytes: number;
+  createdAt: string;
+  channel?: string;
+  sessionName?: string;
+  senderName?: string;
+  senderPhone?: string;
+  source?: 'INBOUND' | 'OUTBOUND' | 'UPLOAD' | 'BROADCAST';
+  label?: string;
+  originalFileName?: string;
+}
+
+export function normalizeMediaCriteria(raw?: Record<string, any> | null): MediaBulkDeleteCriteria {
+  const src = raw || {};
+  const kindRaw = String(src.kind || 'all').trim().toLowerCase();
+  const kind =
+    kindRaw === 'image' || kindRaw === 'video' || kindRaw === 'document' || kindRaw === 'audio'
+      ? kindRaw
+      : 'all';
+  const channel = String(src.channel || '').trim();
+  const sessionName = String(src.sessionName || '').trim();
+  const source = String(src.source || '').trim();
+  const q = String(src.q ?? src.search ?? '').trim();
+
+  const olderNum = Number(src.olderThanDays);
+  const olderThanDays = Number.isFinite(olderNum) && olderNum > 0 ? olderNum : undefined;
+
+  let minSizeBytes: number | undefined;
+  const minBytesNum = Number(src.minSizeBytes);
+  const minMbNum = Number(src.minSizeMb);
+  if (Number.isFinite(minBytesNum) && minBytesNum > 0) {
+    minSizeBytes = Math.floor(minBytesNum);
+  } else if (Number.isFinite(minMbNum) && minMbNum > 0) {
+    minSizeBytes = Math.floor(minMbNum * 1024 * 1024);
+  }
+
+  return {
+    kind,
+    channel: channel && channel.toLowerCase() !== 'all' ? channel : undefined,
+    sessionName: sessionName && sessionName.toLowerCase() !== 'all' ? sessionName : undefined,
+    source: source && source.toLowerCase() !== 'all' ? source : undefined,
+    q: q || undefined,
+    olderThanDays,
+    minSizeBytes,
+  };
+}
+
+export function matchesMediaCriteria(
+  item: GalleryMediaItemDto,
+  criteria: MediaBulkDeleteCriteria,
+  nowMs = Date.now()
+): boolean {
+  if (criteria.kind && criteria.kind !== 'all' && item.mediaKind !== criteria.kind) {
+    return false;
+  }
+  if (criteria.channel) {
+    const ch = (item.channel || 'DIRECT').toUpperCase();
+    if (ch !== criteria.channel.toUpperCase()) return false;
+  }
+  if (criteria.sessionName) {
+    if ((item.sessionName || '') !== criteria.sessionName) return false;
+  }
+  if (criteria.source) {
+    const src = (item.source || 'UPLOAD').toUpperCase();
+    if (src !== criteria.source.toUpperCase()) return false;
+  }
+  if (criteria.olderThanDays && criteria.olderThanDays > 0) {
+    const createdMs = Date.parse(item.createdAt);
+    const cutoffMs = nowMs - criteria.olderThanDays * 86_400_000;
+    if (!Number.isFinite(createdMs) || createdMs > cutoffMs) {
+      return false;
+    }
+  }
+  if (criteria.minSizeBytes && criteria.minSizeBytes > 0) {
+    if (item.sizeBytes < criteria.minSizeBytes) {
+      return false;
+    }
+  }
+  if (criteria.q) {
+    const needle = criteria.q.toLowerCase();
+    const haystack = [
+      item.filename,
+      item.originalFileName,
+      item.label,
+      item.sessionName,
+      item.senderName,
+      item.senderPhone,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    if (!haystack.includes(needle)) return false;
+  }
+  return true;
+}
+
+async function readMediaMetadataFromDir(metaDir: string, filename: string): Promise<MediaMetadata | null> {
+  try {
+    const metaPath = path.join(metaDir, `${filename}.json`);
+    if (fs.existsSync(metaPath)) {
+      const content = await fs.promises.readFile(metaPath, 'utf-8');
+      return JSON.parse(content) as MediaMetadata;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+async function deleteStoredMediaFile(
+  filename: string,
+  uploadsDir: string,
+  metaDir: string
+): Promise<{ deleted: boolean; freedBytes: number }> {
+  const filePath = path.join(uploadsDir, filename);
+  let freedBytes = 0;
+  let existed = false;
+
+  if (fs.existsSync(filePath)) {
+    existed = true;
+    try {
+      const st = await fs.promises.stat(filePath);
+      freedBytes = st.size;
+    } catch {
+      // ignore stat error
+    }
+    await fs.promises.unlink(filePath);
+  }
+
+  const metaPath = path.join(metaDir, `${filename}.json`);
+  if (fs.existsSync(metaPath)) {
+    await fs.promises.unlink(metaPath).catch(() => {});
+  }
+
+  try {
+    await db.delete(persistedMedia).where(eq(persistedMedia.key, `uploads/${filename}`));
+  } catch {
+    // Ignore DB error in environments without DB connection
+  }
+
+  return { deleted: existed, freedBytes };
+}
+
 export default async function mediaRouter(
   fastify: FastifyInstance,
   opts: MediaRouterOptions = {}
@@ -745,120 +903,273 @@ export default async function mediaRouter(
   const resolveAuthUser = opts.resolveAuthUser || getCurrentAuthUser;
   const resolveSigningSecret = opts.resolveSigningSecret || getAuthSigningSecret;
   const activeUploadsDir = opts.uploadsDir ? path.resolve(opts.uploadsDir) : UPLOADS_DIR;
+  const activeMetaDir = path.join(activeUploadsDir, '.meta');
   const activeProfilesDir = path.join(activeUploadsDir, 'profiles');
 
-  // List all uploaded media files in uploads/
+  const loadAllGalleryItems = async (req: FastifyRequest): Promise<GalleryMediaItemDto[]> => {
+    if (!fs.existsSync(activeUploadsDir)) {
+      fs.mkdirSync(activeUploadsDir, { recursive: true });
+    }
+    const entries = await fs.promises.readdir(activeUploadsDir, { withFileTypes: true });
+    const proto =
+      (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() ||
+      req.protocol ||
+      'http';
+    const host =
+      (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() ||
+      req.headers.host ||
+      'localhost';
+    const appPrefix = resolveMediaAppPrefix(req);
+
+    const validEntries = entries.filter(
+      (e) => e.isFile() && /^[a-zA-Z0-9._-]+$/.test(e.name)
+    );
+
+    const items = await Promise.all(
+      validEntries.map(async (e): Promise<GalleryMediaItemDto> => {
+        const full = path.join(activeUploadsDir, e.name);
+        const stat = await fs.promises.stat(full);
+        const ext = path.extname(e.name).toLowerCase();
+        const mimeType = EXT_MIME[ext] || 'application/octet-stream';
+        const relativeUrl = `/api/media/files/${e.name}`;
+
+        let meta = await readMediaMetadataFromDir(activeMetaDir, e.name);
+        if (!meta && !opts.uploadsDir) {
+          // Auto-backfill metadata from chat_messages table if this file originated from a chat
+          try {
+            const matchedMsg = await db
+              .select({
+                channel: chatMessages.channel,
+                wahaSession: chatMessages.wahaSession,
+                senderName: chatMessages.senderName,
+                senderPhone: chatMessages.senderPhone,
+                direction: chatMessages.direction,
+                mediaName: chatMessages.mediaName,
+              })
+              .from(chatMessages)
+              .where(ilike(chatMessages.mediaUrl, `%${e.name}%`))
+              .limit(1);
+
+            if (matchedMsg && matchedMsg[0]) {
+              const m = matchedMsg[0];
+              const ch = (m.channel || 'WHATSAPP').toUpperCase();
+              const sess = m.wahaSession || undefined;
+              const label =
+                ch === 'WHATSAPP'
+                  ? sess
+                    ? `WA • ${sess}`
+                    : 'WhatsApp'
+                  : sess
+                  ? `${ch} • ${sess}`
+                  : ch;
+
+              meta = {
+                channel: ch,
+                sessionName: sess,
+                senderName: m.senderName || undefined,
+                senderPhone: m.senderPhone || undefined,
+                source: m.direction === 'INBOUND' ? 'INBOUND' : 'OUTBOUND',
+                originalFileName: m.mediaName || undefined,
+                label,
+              };
+              void saveMediaMetadata(e.name, meta);
+            }
+          } catch {
+            // Ignore DB error if connection or query is not ready
+          }
+        }
+
+        const channel = meta?.channel || undefined;
+        const sessionName = meta?.sessionName || undefined;
+        const label =
+          meta?.label ||
+          (channel
+            ? `${channel === 'WHATSAPP' ? 'WA' : channel}${sessionName ? ` • ${sessionName}` : ''}`
+            : undefined);
+
+        const mediaKind: GalleryMediaItemDto['mediaKind'] = mimeType.startsWith('image/')
+          ? 'image'
+          : mimeType.startsWith('video/')
+          ? 'video'
+          : mimeType.startsWith('audio/')
+          ? 'audio'
+          : 'document';
+
+        return {
+          filename: e.name,
+          url: `${proto}://${host}${appPrefix}${relativeUrl}`,
+          relativeUrl,
+          mimeType,
+          mediaKind,
+          sizeBytes: stat.size,
+          createdAt: stat.mtime.toISOString(),
+          channel,
+          sessionName,
+          senderName: meta?.senderName,
+          senderPhone: meta?.senderPhone,
+          source: meta?.source,
+          label,
+          originalFileName: meta?.originalFileName,
+        };
+      })
+    );
+    items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return items;
+  };
+
+  // List uploaded media files with optional pagination and criteria filters
   fastify.get(
     '/',
     { preHandler: requirePermission('broadcasts', 'conversations') },
     async (req: FastifyRequest, reply: FastifyReply) => {
       try {
-        ensureUploadsDir();
-        const entries = await fs.promises.readdir(UPLOADS_DIR, { withFileTypes: true });
-        const proto =
-          (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() ||
-          req.protocol ||
-          'http';
-        const host =
-          (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() ||
-          req.headers.host ||
-          'localhost';
-        const appPrefix = resolveMediaAppPrefix(req);
+        const qObj = (req.query || {}) as Record<string, any>;
+        const allItems = await loadAllGalleryItems(req);
+        const totalAll = allItems.length;
+        const totalBytes = allItems.reduce((acc, i) => acc + i.sizeBytes, 0);
 
-        const validEntries = entries.filter(
-          (e) => e.isFile() && /^[a-zA-Z0-9._-]+$/.test(e.name)
-        );
+        const channelsSet = new Set<string>();
+        const sessionsSet = new Set<string>();
+        for (const item of allItems) {
+          if (item.channel) channelsSet.add(item.channel.toUpperCase());
+          if (item.sessionName) sessionsSet.add(item.sessionName);
+        }
 
-        const items = await Promise.all(
-          validEntries.map(async (e) => {
-            const full = path.join(UPLOADS_DIR, e.name);
-            const stat = await fs.promises.stat(full);
-            const ext = path.extname(e.name).toLowerCase();
-            const mimeType = EXT_MIME[ext] || 'application/octet-stream';
-            const relativeUrl = `/api/media/files/${e.name}`;
+        const criteria = normalizeMediaCriteria(qObj);
+        const filtered = allItems.filter((item) => matchesMediaCriteria(item, criteria));
+        const filteredBytes = filtered.reduce((acc, i) => acc + i.sizeBytes, 0);
+        const total = filtered.length;
 
-            let meta = await readMediaMetadata(e.name);
-            if (!meta) {
-              // Auto-backfill metadata from chat_messages table if this file originated from a chat
-              try {
-                const matchedMsg = await db
-                  .select({
-                    channel: chatMessages.channel,
-                    wahaSession: chatMessages.wahaSession,
-                    senderName: chatMessages.senderName,
-                    senderPhone: chatMessages.senderPhone,
-                    direction: chatMessages.direction,
-                    mediaName: chatMessages.mediaName,
-                  })
-                  .from(chatMessages)
-                  .where(ilike(chatMessages.mediaUrl, `%${e.name}%`))
-                  .limit(1);
+        const hasPaginationParams =
+          qObj.page !== undefined || qObj.limit !== undefined;
+        const parsedLimit = Number(qObj.limit);
+        const limit = hasPaginationParams
+          ? Math.min(120, Math.max(1, Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.floor(parsedLimit) : 24))
+          : Math.max(1, total);
+        const totalPages = hasPaginationParams ? Math.max(1, Math.ceil(total / limit)) : 1;
+        const parsedPage = Number(qObj.page);
+        const page = hasPaginationParams
+          ? Math.min(totalPages, Math.max(1, Number.isFinite(parsedPage) && parsedPage > 0 ? Math.floor(parsedPage) : 1))
+          : 1;
 
-                if (matchedMsg && matchedMsg[0]) {
-                  const m = matchedMsg[0];
-                  const ch = (m.channel || 'WHATSAPP').toUpperCase();
-                  const sess = m.wahaSession || undefined;
-                  const label =
-                    ch === 'WHATSAPP'
-                      ? sess
-                        ? `WA • ${sess}`
-                        : 'WhatsApp'
-                      : sess
-                      ? `${ch} • ${sess}`
-                      : ch;
+        const pagedItems = hasPaginationParams
+          ? filtered.slice((page - 1) * limit, page * limit)
+          : filtered;
 
-                  meta = {
-                    channel: ch,
-                    sessionName: sess,
-                    senderName: m.senderName || undefined,
-                    senderPhone: m.senderPhone || undefined,
-                    source: m.direction === 'INBOUND' ? 'INBOUND' : 'OUTBOUND',
-                    originalFileName: m.mediaName || undefined,
-                    label,
-                  };
-                  void saveMediaMetadata(e.name, meta);
-                }
-              } catch {
-                // Ignore DB error if connection or query is not ready
-              }
+        return reply.send({
+          success: true,
+          data: pagedItems,
+          pagination: {
+            page,
+            limit: hasPaginationParams ? limit : total,
+            total,
+            totalPages,
+            totalAll,
+            totalBytes,
+            filteredBytes,
+          },
+          facets: {
+            channels: Array.from(channelsSet).sort(),
+            sessions: Array.from(sessionsSet).sort(),
+          },
+        });
+      } catch (error: any) {
+        return reply.status(500).send({ success: false, error: error.message });
+      }
+    }
+  );
+
+  // Bulk delete gallery media files by selected filenames and/or criteria (with dryRun preview)
+  fastify.post<{
+    Body: {
+      filenames?: string[];
+      criteria?: MediaBulkDeleteCriteria & { minSizeMb?: number; search?: string };
+      dryRun?: boolean;
+    };
+  }>(
+    '/bulk-delete',
+    { preHandler: requirePermission('broadcasts.send') },
+    async (req, reply) => {
+      try {
+        const body = req.body || {};
+        const explicitNames = Array.isArray(body.filenames)
+          ? Array.from(
+              new Set(
+                body.filenames
+                  .map((n) => String(n || '').trim())
+                  .filter((n) => /^[a-zA-Z0-9._-]+$/.test(n) && n !== '.' && n !== '..')
+              )
+            )
+          : [];
+        const hasCriteria = Boolean(body.criteria && typeof body.criteria === 'object');
+
+        if (explicitNames.length === 0 && !hasCriteria) {
+          return reply.status(400).send({
+            success: false,
+            error: 'Pilih minimal satu berkas atau tentukan kriteria penghapusan.',
+          });
+        }
+
+        const allItems = await loadAllGalleryItems(req);
+        const itemByName = new Map(allItems.map((i) => [i.filename, i]));
+        const targets: GalleryMediaItemDto[] = [];
+        const targetSet = new Set<string>();
+
+        if (explicitNames.length > 0) {
+          for (const name of explicitNames) {
+            const matched = itemByName.get(name);
+            if (matched && !targetSet.has(name)) {
+              targetSet.add(name);
+              targets.push(matched);
             }
+          }
+        }
 
-            const channel = meta?.channel || undefined;
-            const sessionName = meta?.sessionName || undefined;
-            const label =
-              meta?.label ||
-              (channel
-                ? `${channel === 'WHATSAPP' ? 'WA' : channel}${sessionName ? ` • ${sessionName}` : ''}`
-                : undefined);
+        if (hasCriteria) {
+          const criteria = normalizeMediaCriteria(body.criteria);
+          for (const item of allItems) {
+            if (!targetSet.has(item.filename) && matchesMediaCriteria(item, criteria)) {
+              targetSet.add(item.filename);
+              targets.push(item);
+            }
+          }
+        }
 
-            const mediaKind = mimeType.startsWith('image/')
-              ? 'image'
-              : mimeType.startsWith('video/')
-              ? 'video'
-              : mimeType.startsWith('audio/')
-              ? 'audio'
-              : 'document';
+        const totalBytes = targets.reduce((acc, item) => acc + item.sizeBytes, 0);
 
-            return {
-              filename: e.name,
-              url: `${proto}://${host}${appPrefix}${relativeUrl}`,
-              relativeUrl,
-              mimeType,
-              mediaKind,
-              sizeBytes: stat.size,
-              createdAt: stat.mtime.toISOString(),
-              channel,
-              sessionName,
-              senderName: meta?.senderName,
-              senderPhone: meta?.senderPhone,
-              source: meta?.source,
-              label,
-              originalFileName: meta?.originalFileName,
-            };
-          })
-        );
-        items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-        return reply.send({ success: true, data: items });
+        if (body.dryRun) {
+          return reply.send({
+            success: true,
+            data: {
+              dryRun: true,
+              count: targets.length,
+              totalBytes,
+              sampleFilenames: targets.slice(0, 8).map((t) => t.originalFileName || t.filename),
+            },
+          });
+        }
+
+        let deleted = 0;
+        let freedBytes = 0;
+        const deletedFilenames: string[] = [];
+
+        for (const item of targets) {
+          const res = await deleteStoredMediaFile(item.filename, activeUploadsDir, activeMetaDir);
+          if (res.deleted) {
+            deleted += 1;
+            freedBytes += res.freedBytes;
+            deletedFilenames.push(item.filename);
+          }
+        }
+
+        return reply.send({
+          success: true,
+          data: {
+            deleted,
+            freedBytes,
+            deletedFilenames,
+          },
+        });
       } catch (error: any) {
         return reply.status(500).send({ success: false, error: error.message });
       }
@@ -875,14 +1186,7 @@ export default async function mediaRouter(
         if (!/^[a-zA-Z0-9._-]+$/.test(filename) || filename === '.' || filename === '..') {
           return reply.status(400).send({ success: false, error: 'Invalid filename' });
         }
-        const filePath = path.join(UPLOADS_DIR, filename);
-        if (fs.existsSync(filePath)) {
-          await fs.promises.unlink(filePath);
-        }
-        const metaPath = path.join(META_DIR, `${filename}.json`);
-        if (fs.existsSync(metaPath)) {
-          await fs.promises.unlink(metaPath).catch(() => {});
-        }
+        await deleteStoredMediaFile(filename, activeUploadsDir, activeMetaDir);
         return reply.send({ success: true });
       } catch (error: any) {
         return reply.status(500).send({ success: false, error: error.message });
