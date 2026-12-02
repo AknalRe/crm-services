@@ -934,7 +934,7 @@ export default async function channelsRouter(fastify: FastifyInstance) {
       }
 
       if (channel === 'INSTAGRAM' && oauthCreds.metaAppId && oauthCreds.instagramConfigId && oauthCreds.metaAppSecret) {
-        const target = `https://www.facebook.com/dialog/oauth?client_id=${encodeURIComponent(oauthCreds.metaAppId)}&config_id=${encodeURIComponent(oauthCreds.instagramConfigId)}&display=popup&override_default_response_type=true&redirect_uri=${encodeURIComponent(callbackUrl)}&response_type=code&state=${encodeURIComponent(state)}&prompt=login`;
+        const target = `https://www.facebook.com/dialog/oauth?client_id=${encodeURIComponent(oauthCreds.metaAppId)}&config_id=${encodeURIComponent(oauthCreds.instagramConfigId)}&override_default_response_type=true&redirect_uri=${encodeURIComponent(callbackUrl)}&response_type=code&state=${encodeURIComponent(state)}`;
         return reply.redirect(target);
       }
 
@@ -1474,7 +1474,7 @@ export default async function channelsRouter(fastify: FastifyInstance) {
       if (accountsToSave.length === 0) {
         const emptyHint =
           parsedState.channel === 'INSTAGRAM'
-            ? 'Tidak ditemukan akun Instagram Business yang terhubung ke Facebook Page Anda.'
+            ? 'Tidak ditemukan akun Instagram Pro/Business pada Portofolio Bisnis atau Facebook Page Anda. Pastikan akun Instagram bertipe Bisnis/Kreator dan sudah ditautkan.'
             : 'Tidak ada akun kanal yang berhasil diambil dari OAuth.';
         return failRedirect(emptyHint);
       }
