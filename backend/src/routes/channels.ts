@@ -1285,43 +1285,47 @@ export default async function channelsRouter(fastify: FastifyInstance) {
               }
             }
 
-            const pagesRes = await axios.get('https://graph.facebook.com/v20.0/me/accounts', {
-              params: {
-                limit: 100,
-                fields:
-                  'id,name,access_token,instagram_business_account{id,username,name},connected_instagram_account{id,username,name}',
-                access_token: userToken,
-              },
-              timeout: 15000,
-            });
             const seenIgIds = new Set<string>();
-            for (const page of pagesRes.data?.data || []) {
-              const pageToken = String(page.access_token || userToken);
-              const wantFacebook = parsedState.channel === 'FACEBOOK' || parsedState.channel === 'META';
-              const wantInstagram = parsedState.channel === 'INSTAGRAM' || parsedState.channel === 'META';
+            try {
+              const pagesRes = await axios.get('https://graph.facebook.com/v20.0/me/accounts', {
+                params: {
+                  limit: 100,
+                  fields:
+                    'id,name,access_token,instagram_business_account{id,username,name},connected_instagram_account{id,username,name}',
+                  access_token: userToken,
+                },
+                timeout: 15000,
+              });
+              for (const page of pagesRes.data?.data || []) {
+                const pageToken = String(page.access_token || userToken);
+                const wantFacebook = parsedState.channel === 'FACEBOOK' || parsedState.channel === 'META';
+                const wantInstagram = parsedState.channel === 'INSTAGRAM' || parsedState.channel === 'META';
 
-              if (wantFacebook) {
-                accountsToSave.push({
-                  channel: 'FACEBOOK',
-                  name: String(page.name || page.id),
-                  accountId: String(page.id),
-                  accessToken: pageToken,
-                  subscribePageId: String(page.id),
-                  subscribePageToken: pageToken,
-                });
+                if (wantFacebook) {
+                  accountsToSave.push({
+                    channel: 'FACEBOOK',
+                    name: String(page.name || page.id),
+                    accountId: String(page.id),
+                    accessToken: pageToken,
+                    subscribePageId: String(page.id),
+                    subscribePageToken: pageToken,
+                  });
+                }
+                const ig = page.instagram_business_account || page.connected_instagram_account;
+                if (wantInstagram && ig?.id && !seenIgIds.has(String(ig.id))) {
+                  seenIgIds.add(String(ig.id));
+                  accountsToSave.push({
+                    channel: 'INSTAGRAM',
+                    name: ig.username ? `@${ig.username}` : ig.name || page.name,
+                    accountId: String(ig.id),
+                    accessToken: pageToken,
+                    subscribePageId: String(page.id),
+                    subscribePageToken: pageToken,
+                  });
+                }
               }
-              const ig = page.instagram_business_account || page.connected_instagram_account;
-              if (wantInstagram && ig?.id && !seenIgIds.has(String(ig.id))) {
-                seenIgIds.add(String(ig.id));
-                accountsToSave.push({
-                  channel: 'INSTAGRAM',
-                  name: ig.username ? `@${ig.username}` : ig.name || page.name,
-                  accountId: String(ig.id),
-                  accessToken: pageToken,
-                  subscribePageId: String(page.id),
-                  subscribePageToken: pageToken,
-                });
-              }
+            } catch {
+              // Unified Login for Instagram may omit pages_show_list; fall through to /me/businesses and /debug_token
             }
 
             // Fallback: also inspect Meta Business Portfolios (/me/businesses) for Instagram Business accounts not linked to a classic Facebook Page
@@ -1389,17 +1393,27 @@ export default async function channelsRouter(fastify: FastifyInstance) {
                 for (const igId of igTargetIds) {
                   if (seenIgIds.has(igId)) continue;
                   try {
-                    const igNode = await axios.get(`https://graph.facebook.com/v20.0/${encodeURIComponent(igId)}`, {
-                      params: { fields: 'id,username,name', access_token: userToken },
-                      timeout: 8000,
-                    });
+                    let igData: any = null;
+                    try {
+                      const igNode = await axios.get(`https://graph.facebook.com/v20.0/${encodeURIComponent(igId)}`, {
+                        params: { fields: 'id,username,name', access_token: userToken },
+                        timeout: 8000,
+                      });
+                      igData = igNode.data;
+                    } catch {
+                      const igGraphNode = await axios.get(`https://graph.instagram.com/v21.0/${encodeURIComponent(igId)}`, {
+                        params: { fields: 'id,user_id,username,name', access_token: userToken },
+                        timeout: 8000,
+                      });
+                      igData = igGraphNode.data;
+                    }
                     seenIgIds.add(igId);
                     accountsToSave.push({
                       channel: 'INSTAGRAM',
-                      name: igNode.data?.username
-                        ? `@${igNode.data.username}`
-                        : igNode.data?.name || 'Instagram',
-                      accountId: String(igNode.data?.id || igId),
+                      name: igData?.username
+                        ? `@${igData.username}`
+                        : igData?.name || 'Instagram',
+                      accountId: String(igData?.id || igId),
                       accessToken: userToken,
                     });
                   } catch {
@@ -1414,6 +1428,30 @@ export default async function channelsRouter(fastify: FastifyInstance) {
                 }
               } catch {
                 // ignore if debug_token fails
+              }
+            }
+
+            // Fallback 3: try graph.instagram.com/v21.0/me for Unified Login tokens without granular target_ids
+            if ((parsedState.channel === 'INSTAGRAM' || parsedState.channel === 'META') && seenIgIds.size === 0) {
+              try {
+                const meIgRes = await axios.get('https://graph.instagram.com/v21.0/me', {
+                  params: { fields: 'id,user_id,username,name', access_token: userToken },
+                  timeout: 8000,
+                });
+                const igUserId = String(meIgRes.data?.user_id || meIgRes.data?.id || '').trim();
+                if (igUserId && !seenIgIds.has(igUserId)) {
+                  seenIgIds.add(igUserId);
+                  accountsToSave.push({
+                    channel: 'INSTAGRAM',
+                    name: meIgRes.data?.username
+                      ? `@${meIgRes.data.username}`
+                      : meIgRes.data?.name || 'Instagram',
+                    accountId: igUserId,
+                    accessToken: userToken,
+                  });
+                }
+              } catch {
+                // ignore if token is not direct IG user token
               }
             }
           }
