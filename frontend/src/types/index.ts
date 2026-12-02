@@ -1489,6 +1489,8 @@ export interface CallConfig {
   brandName?: string;
   publicBaseUrl: string;
   iceServers: CallIceServer[];
+  cloudflareTurnTokenId?: string;
+  cloudflareTurnApiToken?: string;
 }
 
 export interface ChannelCallCapabilities {

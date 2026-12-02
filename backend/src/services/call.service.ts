@@ -53,6 +53,8 @@ export interface CallConfig {
   brandName: string;
   publicBaseUrl: string;
   iceServers: CallIceServer[];
+  cloudflareTurnTokenId?: string;
+  cloudflareTurnApiToken?: string;
 }
 
 export interface ChannelCallCapabilities {
@@ -141,6 +143,17 @@ export const DEFAULT_ICE_SERVERS: CallIceServer[] = [
   { urls: 'stun:stun.cloudflare.com:3478' },
 ];
 
+export function buildEphemeralCoturnCredential(
+  secret: string,
+  ttlSeconds = 12 * 3600,
+  nowSec = Math.floor(Date.now() / 1000)
+): { username: string; credential: string } {
+  const expiry = nowSec + Math.max(300, Math.round(ttlSeconds));
+  const username = `${expiry}:crm`;
+  const credential = crypto.createHmac('sha1', secret).update(username).digest('base64');
+  return { username, credential };
+}
+
 export function getEnvTurnServers(): CallIceServer[] {
   const out: CallIceServer[] = [];
   const rawJson = String((config as any).calls?.iceServersJson || '').trim();
@@ -160,14 +173,78 @@ export function getEnvTurnServers(): CallIceServer[] {
   }
   const turnUrl = String((config as any).calls?.turnUrl || '').trim();
   if (turnUrl) {
-    const entry: CallIceServer = { urls: turnUrl.includes(',') ? turnUrl.split(',').map((u) => u.trim()).filter(Boolean) : turnUrl };
+    const urlsList = turnUrl.includes(',')
+      ? turnUrl
+          .split(',')
+          .map((u) => u.trim())
+          .filter(Boolean)
+      : turnUrl;
+    const entry: CallIceServer = { urls: urlsList };
+    const staticSecret = String((config as any).calls?.turnStaticSecret || '').trim();
     const username = String((config as any).calls?.turnUsername || '').trim();
     const credential = String((config as any).calls?.turnCredential || '').trim();
-    if (username) entry.username = username;
-    if (credential) entry.credential = credential;
+    if (username && credential) {
+      entry.username = username;
+      entry.credential = credential;
+    } else if (staticSecret) {
+      const tempCred = buildEphemeralCoturnCredential(staticSecret);
+      entry.username = tempCred.username;
+      entry.credential = tempCred.credential;
+    } else {
+      if (username) entry.username = username;
+      if (credential) entry.credential = credential;
+    }
     out.push(entry);
   }
   return out;
+}
+
+const cloudflareTurnCache = new Map<string, { servers: CallIceServer[]; expiresAt: number }>();
+
+export async function fetchCloudflareTurnServers(
+  tokenId: string,
+  apiToken: string
+): Promise<CallIceServer[]> {
+  const cleanId = String(tokenId || '').trim();
+  const cleanSecret = String(apiToken || '').trim();
+  if (!cleanId || !cleanSecret) return [];
+
+  const cacheKey = `${cleanId}:${cleanSecret.slice(-6)}`;
+  const cached = cloudflareTurnCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.servers;
+  }
+
+  try {
+    const res = await axios.post(
+      `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(
+        cleanId
+      )}/credentials/generate-ice-servers`,
+      { ttl: 3600 },
+      {
+        headers: {
+          Authorization: `Bearer ${cleanSecret}`,
+          'Content-Type': 'application/json',
+        },
+        timeout: 6000,
+      }
+    );
+    const list = Array.isArray(res.data?.iceServers)
+      ? res.data.iceServers
+      : res.data?.iceServers
+      ? [res.data.iceServers]
+      : [];
+    const cleaned = sanitizeIceServers(list).filter((s) => hasTurnEntry([s]));
+    if (cleaned.length > 0) {
+      cloudflareTurnCache.set(cacheKey, {
+        servers: cleaned,
+        expiresAt: Date.now() + 45 * 60_000,
+      });
+    }
+    return cleaned;
+  } catch {
+    return cached?.servers || [];
+  }
 }
 
 function hasTurnEntry(servers: CallIceServer[]): boolean {
@@ -285,6 +362,10 @@ export function sanitizeCallConfig(raw: unknown): CallConfig {
     publicBaseUrl:
       typeof obj.publicBaseUrl === 'string' ? obj.publicBaseUrl.trim().replace(/\/+$/, '') : '',
     iceServers: sanitizeIceServers(obj.iceServers),
+    cloudflareTurnTokenId:
+      typeof obj.cloudflareTurnTokenId === 'string' ? obj.cloudflareTurnTokenId.trim() : '',
+    cloudflareTurnApiToken:
+      typeof obj.cloudflareTurnApiToken === 'string' ? obj.cloudflareTurnApiToken.trim() : '',
   };
 }
 
@@ -1040,11 +1121,25 @@ export class CallService {
     const companyId = getActiveCompanyId(companyIdOverride);
     const settings = await getCompanySettingMap(companyId);
     const cfg = sanitizeCallConfig(settings.call_config);
-    const envTurns = getEnvTurnServers();
-    if (envTurns.length > 0 && !hasTurnEntry(cfg.iceServers)) {
+    const extraServers: CallIceServer[] = [];
+
+    if (!hasTurnEntry(cfg.iceServers)) {
+      const cfTokenId =
+        cfg.cloudflareTurnTokenId || String((config as any).calls?.cloudflareTurnTokenId || '').trim();
+      const cfApiToken =
+        cfg.cloudflareTurnApiToken || String((config as any).calls?.cloudflareTurnApiToken || '').trim();
+      if (cfTokenId && cfApiToken) {
+        const cfServers = await fetchCloudflareTurnServers(cfTokenId, cfApiToken);
+        extraServers.push(...cfServers);
+      }
+      const envTurns = getEnvTurnServers();
+      extraServers.push(...envTurns);
+    }
+
+    if (extraServers.length > 0) {
       return {
         ...cfg,
-        iceServers: [...cfg.iceServers, ...envTurns],
+        iceServers: [...cfg.iceServers, ...extraServers],
       };
     }
     return cfg;
@@ -1052,9 +1147,14 @@ export class CallService {
 
   public async saveCallConfig(raw: unknown, companyIdOverride?: string): Promise<CallConfig> {
     const companyId = getActiveCompanyId(companyIdOverride);
+    const settings = await getCompanySettingMap(companyId);
+    const prev = sanitizeCallConfig(settings.call_config);
     const sanitized = sanitizeCallConfig(raw);
+    if (!sanitized.cloudflareTurnApiToken && prev.cloudflareTurnApiToken && sanitized.cloudflareTurnTokenId) {
+      sanitized.cloudflareTurnApiToken = prev.cloudflareTurnApiToken;
+    }
     await upsertCompanySetting('call_config', JSON.stringify(sanitized), companyId);
-    return sanitized;
+    return this.getCallConfig(companyId);
   }
 
   private async hydrateCallSession(row: typeof callSessions.$inferSelect) {
@@ -2653,7 +2753,7 @@ export class CallService {
     const participants = callSignalHub.getParticipants(row.id);
 
     const settings = await getCompanySettingMap(row.companyId);
-    const callConfig = sanitizeCallConfig(settings.call_config);
+    const callConfig = await this.getCallConfig(row.companyId);
     let profileBrandName = '';
     if (convRow && settings.csat_survey_config) {
       const surveyConfig = parseCsatSurveyConfig(settings.csat_survey_config);

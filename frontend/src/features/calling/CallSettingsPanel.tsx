@@ -448,6 +448,40 @@ export const CallSettingsPanel: React.FC<CallSettingsPanelProps> = ({ canEdit })
               </div>
             ))}
           </div>
+
+          <div className="mt-3 p-3 rounded-lg bg-slate-50 border border-gray-200 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h5 className="text-xs font-semibold text-gray-900">
+                  Cloudflare Realtime TURN (Opsional · Port 443)
+                </h5>
+                <p className="text-[11px] text-gray-500">
+                  Isi Token ID dan API Token Cloudflare TURN agar koneksi mobile/4G melewati relay global port 443, atau biarkan kosong untuk memakai server TURN bawaan / WebSocket Media Relay otomatis.
+                </p>
+              </div>
+              <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                WebSocket Relay Cadangan Aktif
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                type="text"
+                disabled={!canEdit}
+                value={form.cloudflareTurnTokenId || ''}
+                onChange={(e) => setForm({ ...form, cloudflareTurnTokenId: e.target.value })}
+                placeholder="Cloudflare TURN Token ID"
+                className="h-9 md:h-8 px-2.5 rounded border border-gray-300 bg-white text-xs font-mono focus:outline-none focus:border-indigo-500 min-w-0"
+              />
+              <input
+                type="password"
+                disabled={!canEdit}
+                value={form.cloudflareTurnApiToken || ''}
+                onChange={(e) => setForm({ ...form, cloudflareTurnApiToken: e.target.value })}
+                placeholder="Cloudflare TURN API Token"
+                className="h-9 md:h-8 px-2.5 rounded border border-gray-300 bg-white text-xs font-mono focus:outline-none focus:border-indigo-500 min-w-0"
+              />
+            </div>
+          </div>
         </div>
       </div>
     </div>

@@ -75,6 +75,12 @@ services:
       WEBHOOK_URL: http://backend:5000/api/waha/webhook
       FRONTEND_URL: http://localhost:${FRONTEND_PORT:-8080}
       MEDIA_UPLOAD_DIR: /app/data/uploads
+      CALL_TURN_URL: ${CALL_TURN_URL:-turn:${TURN_PUBLIC_HOST:-localhost}:3478?transport=udp,turn:${TURN_PUBLIC_HOST:-localhost}:3478?transport=tcp}
+      CALL_TURN_STATIC_AUTH_SECRET: ${TURN_STATIC_AUTH_SECRET:-reneo-crm-turn-secret-change-me}
+      CALL_TURN_USERNAME: ${CALL_TURN_USERNAME:-}
+      CALL_TURN_CREDENTIAL: ${CALL_TURN_CREDENTIAL:-}
+      CLOUDFLARE_TURN_TOKEN_ID: ${CLOUDFLARE_TURN_TOKEN_ID:-}
+      CLOUDFLARE_TURN_API_TOKEN: ${CLOUDFLARE_TURN_API_TOKEN:-}
     volumes:
       - crm_data:/app/data
     depends_on:
@@ -82,6 +88,26 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    networks:
+      - crm_network
+
+  # Built-in STUN/TURN Server (Coturn) for reliable WebRTC audio/video over 4G/5G & NAT
+  coturn:
+    image: coturn/coturn:4.6-alpine
+    container_name: crm_coturn
+    restart: unless-stopped
+    ports:
+      - "${TURN_PORT:-3478}:3478/udp"
+      - "${TURN_PORT:-3478}:3478/tcp"
+      - "${TURN_TLS_PORT:-5349}:5349/tcp"
+      - "49152-49200:49152-49200/udp"
+    volumes:
+      - ./deploy/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    command:
+      - "-c"
+      - "/etc/coturn/turnserver.conf"
+      - "--realm=${TURN_REALM:-crm.local}"
+      - "--static-auth-secret=${TURN_STATIC_AUTH_SECRET:-reneo-crm-turn-secret-change-me}"
     networks:
       - crm_network
 

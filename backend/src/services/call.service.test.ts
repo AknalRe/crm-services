@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildEphemeralCoturnCredential,
   buildPublicCallUrl,
   buildCallAnalytics,
   callSignalHub,
@@ -459,4 +460,13 @@ test('callSignalHub supports multi-participant group roster, targeted peer routi
   unsubA();
   unsubB();
   callSignalHub.clear(callId);
+});
+
+test('buildEphemeralCoturnCredential generates HMAC-SHA1 time-limited TURN credentials', () => {
+  const cred = buildEphemeralCoturnCredential('super-secret', 3600, 1700000000);
+  assert.equal(cred.username, '1700003600:crm');
+  assert.ok(cred.credential.length >= 20);
+  // Deterministic for same inputs
+  const cred2 = buildEphemeralCoturnCredential('super-secret', 3600, 1700000000);
+  assert.equal(cred.credential, cred2.credential);
 });

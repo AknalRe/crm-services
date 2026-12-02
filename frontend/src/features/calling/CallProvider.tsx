@@ -298,6 +298,7 @@ export const CallProvider: React.FC<CallProviderProps> = ({
         onConnectionStateChange: (st) => setConnectionState(st),
         onScreenShareChange: (sharing) => setIsScreenSharing(sharing),
         onIceWarning: (msg) => setIceWarning(msg),
+        relayAuth: { callId, participantId: 'agent' },
         onSignalOut: async (signal) => {
           try {
             await api.sendAgentCallSignal(callId, signal);
@@ -329,6 +330,7 @@ export const CallProvider: React.FC<CallProviderProps> = ({
         onConnectionStateChange: (st) => setConnectionState(st),
         onScreenShareChange: (sharing) => setIsScreenSharing(sharing),
         onIceWarning: (msg) => setIceWarning(msg),
+        relayAuth: { callId, participantId: 'agent' },
         onSignalOut: async (signal) => {
           try {
             await api.sendAgentCallSignal(callId, signal);

@@ -252,6 +252,10 @@ export const PublicCallPage: React.FC = () => {
             onIceWarning: (msg) => {
               if (msg) setActionNotice(msg);
             },
+            relayAuth: {
+              guestToken: token,
+              participantId: joined.participantId || pid,
+            },
             onSignalOut: async (signal) => {
               try {
                 await api.sendGuestCallSignal(token, signal);
@@ -314,6 +318,10 @@ export const PublicCallPage: React.FC = () => {
         onScreenShareChange: (sharing) => setIsScreenSharing(sharing),
         onIceWarning: (msg) => {
           if (msg) setActionNotice(msg);
+        },
+        relayAuth: {
+          guestToken: token,
+          participantId: 'guest',
         },
         onSignalOut: async (signal) => {
           try {

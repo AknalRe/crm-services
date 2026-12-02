@@ -41,6 +41,7 @@ import {
   evaluateDomainGuardRequest,
   verifyReneoRuntimeEnvironment,
 } from './services/domainGuard';
+import { attachCallWebSocketRelay } from './services/wsRelay';
 import './services/queue.service'; // Start BullMQ worker
 
 const fastify = Fastify({
@@ -160,6 +161,7 @@ async function main() {
 
   // Start Fastify Server
   try {
+    attachCallWebSocketRelay(fastify.server);
     await fastify.listen({ port: config.port, host: '0.0.0.0' });
     console.log(`=======================================================`);
     console.log(`🚀 Fastify + Drizzle CRM API running on port ${config.port}`);

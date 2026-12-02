@@ -37,7 +37,7 @@ RUN --mount=type=cache,target=/root/.npm \
 FROM node:20-alpine AS runner
 WORKDIR /app
 
-RUN apk add --no-cache nginx openssl
+RUN apk add --no-cache nginx openssl coturn
 
 # Copy Frontend SPA build to Nginx
 COPY --from=frontend-builder /app/frontend/dist /usr/share/nginx/html

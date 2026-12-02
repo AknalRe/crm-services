@@ -50,6 +50,10 @@ export const config = {
     turnUrl: process.env.CALL_TURN_URL || process.env.TURN_URL || '',
     turnUsername: process.env.CALL_TURN_USERNAME || process.env.TURN_USERNAME || '',
     turnCredential: process.env.CALL_TURN_CREDENTIAL || process.env.TURN_CREDENTIAL || '',
+    turnStaticSecret:
+      process.env.CALL_TURN_STATIC_AUTH_SECRET || process.env.TURN_STATIC_AUTH_SECRET || '',
+    cloudflareTurnTokenId: process.env.CLOUDFLARE_TURN_TOKEN_ID || '',
+    cloudflareTurnApiToken: process.env.CLOUDFLARE_TURN_API_TOKEN || '',
   },
 };
 

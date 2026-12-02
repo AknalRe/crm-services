@@ -1,4 +1,5 @@
 import type { CallIceServer, CallMediaType, CallSignalPayload } from '../../types';
+import { WsMediaRelayClient, type WsRelayAuth } from './wsMediaFallback';
 
 export type WebRtcConnectionState =
   | 'idle'
@@ -14,6 +15,7 @@ export interface WebRtcEngineCallbacks {
   onConnectionStateChange?: (state: WebRtcConnectionState) => void;
   onScreenShareChange?: (sharing: boolean) => void;
   onIceWarning?: (warning: string | null) => void;
+  relayAuth?: WsRelayAuth;
   onSignalOut?: (signal: {
     kind: 'offer' | 'answer' | 'ice' | 'renegotiate';
     sdp?: string;
@@ -119,6 +121,10 @@ export class WebRtcCallEngine {
   private screenStream: MediaStream | null = null;
   private remoteStream: MediaStream = new MediaStream();
   private pendingIceCandidates: RTCIceCandidateInit[] = [];
+  private prePcSignals: CallSignalPayload[] = [];
+  private wsRelay: WsMediaRelayClient | null = null;
+  private relayActive = false;
+  private relayFallbackTimer: ReturnType<typeof setTimeout> | null = null;
   private facingMode: 'user' | 'environment' = 'user';
   private isMuted = false;
   private isVideoOn = false;
@@ -130,6 +136,7 @@ export class WebRtcCallEngine {
   private iceRestartCount = 0;
   private iceStallTimer: ReturnType<typeof setTimeout> | null = null;
   private disconnectRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
+  private destroyed = false;
 
   constructor(
     private iceServers: CallIceServer[],
@@ -153,6 +160,62 @@ export class WebRtcCallEngine {
     if (this.disconnectRecoveryTimer) {
       clearTimeout(this.disconnectRecoveryTimer);
       this.disconnectRecoveryTimer = null;
+    }
+    if (this.relayFallbackTimer) {
+      clearTimeout(this.relayFallbackTimer);
+      this.relayFallbackTimer = null;
+    }
+  }
+
+  private activateWsRelayFallback() {
+    if (this.destroyed || this.wsRelay || !this.callbacks.relayAuth || !this.trickleEnabled) return;
+    if (this.pc?.connectionState === 'connected') return;
+
+    const relay = new WsMediaRelayClient(this.callbacks.relayAuth, {
+      onRelayConnected: (peers) => {
+        if (this.destroyed) return;
+        if (peers.length > 0) {
+          this.relayActive = true;
+          this.callbacks.onIceWarning?.(null);
+          this.callbacks.onConnectionStateChange?.('connected');
+        }
+      },
+      onPeerMediaActive: () => {
+        if (this.destroyed || this.relayActive) return;
+        this.relayActive = true;
+        this.callbacks.onIceWarning?.(null);
+        this.callbacks.onConnectionStateChange?.('connected');
+      },
+      onPeerStreamChange: (_pid, stream) => {
+        if (this.destroyed) return;
+        if (this.pc?.connectionState !== 'connected') {
+          this.callbacks.onRemoteStream?.(stream);
+        }
+      },
+      onClosed: () => {
+        this.wsRelay = null;
+        this.relayActive = false;
+      },
+    });
+    this.wsRelay = relay;
+    relay.start(this.isScreenSharing ? this.screenStream || this.localStream : this.localStream, this.isScreenSharing);
+  }
+
+  private stopWsRelayIfNativeConnected() {
+    if (this.wsRelay) {
+      this.wsRelay.destroy();
+      this.wsRelay = null;
+    }
+    this.relayActive = false;
+  }
+
+  private notifyLocalStreamUpdated(stream: MediaStream | null) {
+    this.callbacks.onLocalStream?.(stream);
+    if (this.wsRelay) {
+      this.wsRelay.updateLocalStream(
+        this.isScreenSharing ? this.screenStream || this.localStream : this.localStream,
+        this.isScreenSharing
+      );
     }
   }
 
@@ -280,22 +343,31 @@ export class WebRtcCallEngine {
       if (iceState === 'connected' || iceState === 'completed') {
         this.clearIceTimers();
         this.iceRestartCount = 0;
+        this.stopWsRelayIfNativeConnected();
         this.callbacks.onIceWarning?.(null);
       } else if (iceState === 'checking' && this.trickleEnabled && !this.iceStallTimer) {
+        if (!this.relayFallbackTimer && this.callbacks.relayAuth) {
+          this.relayFallbackTimer = setTimeout(() => {
+            this.relayFallbackTimer = null;
+            if (this.pc && this.pc.connectionState !== 'connected') {
+              this.activateWsRelayFallback();
+            }
+          }, 5500);
+        }
         this.iceStallTimer = setTimeout(() => {
           this.iceStallTimer = null;
           if (!this.pc) return;
           if (this.pc.iceConnectionState === 'checking' || this.pc.iceConnectionState === 'disconnected') {
-            if (!hasTurnServerConfigured(this.iceServers)) {
+            if (!hasTurnServerConfigured(this.iceServers) && !this.relayActive) {
               this.callbacks.onIceWarning?.(
-                'Koneksi media langsung sedang terhambat jaringan/NAT. Menambahkan server TURN di Pengaturan → Panggilan disarankan untuk jaringan seluler.'
+                'Koneksi langsung terhambat NAT/firewall. Mengalihkan ke relay server...'
               );
             }
             if (!this.polite) {
               this.triggerIceRestartIfAllowed();
             }
           }
-        }, 8500);
+        }, 7000);
       } else if (iceState === 'disconnected' && this.trickleEnabled && !this.disconnectRecoveryTimer) {
         this.disconnectRecoveryTimer = setTimeout(() => {
           this.disconnectRecoveryTimer = null;
@@ -304,6 +376,7 @@ export class WebRtcCallEngine {
           }
         }, 2500);
       } else if (iceState === 'failed' && this.trickleEnabled) {
+        this.activateWsRelayFallback();
         if (!this.polite) {
           this.triggerIceRestartIfAllowed();
         }
@@ -314,12 +387,29 @@ export class WebRtcCallEngine {
       const st = pc.connectionState;
       if (st === 'connected') {
         this.clearIceTimers();
+        this.stopWsRelayIfNativeConnected();
         this.callbacks.onIceWarning?.(null);
         this.callbacks.onConnectionStateChange?.('connected');
-      } else if (st === 'connecting') this.callbacks.onConnectionStateChange?.('connecting');
-      else if (st === 'disconnected') this.callbacks.onConnectionStateChange?.('reconnecting');
-      else if (st === 'failed') this.callbacks.onConnectionStateChange?.('failed');
-      else if (st === 'closed') this.callbacks.onConnectionStateChange?.('disconnected');
+      } else if (st === 'connecting') {
+        if (!this.relayActive) {
+          this.callbacks.onConnectionStateChange?.('connecting');
+        }
+        if (this.trickleEnabled && !this.relayFallbackTimer && this.callbacks.relayAuth) {
+          this.relayFallbackTimer = setTimeout(() => {
+            this.relayFallbackTimer = null;
+            if (this.pc && this.pc.connectionState !== 'connected') {
+              this.activateWsRelayFallback();
+            }
+          }, 6000);
+        }
+      } else if (st === 'disconnected') {
+        if (!this.relayActive) this.callbacks.onConnectionStateChange?.('reconnecting');
+      } else if (st === 'failed') {
+        this.activateWsRelayFallback();
+        if (!this.relayActive) this.callbacks.onConnectionStateChange?.('failed');
+      } else if (st === 'closed') {
+        if (!this.relayActive) this.callbacks.onConnectionStateChange?.('disconnected');
+      }
     };
 
     this.pc = pc;
@@ -434,6 +524,15 @@ export class WebRtcCallEngine {
         this.makingOffer = false;
       }
     });
+    await this.flushPrePcSignals();
+    if (!this.relayFallbackTimer && this.callbacks.relayAuth) {
+      this.relayFallbackTimer = setTimeout(() => {
+        this.relayFallbackTimer = null;
+        if (this.pc && this.pc.connectionState !== 'connected') {
+          this.activateWsRelayFallback();
+        }
+      }, 6500);
+    }
   }
 
   // WebRTC Room: Prepare peer connection as responder (waits for offer signal from remote peer)
@@ -445,6 +544,23 @@ export class WebRtcCallEngine {
     this.attachLocalTracks(pc);
     const videoSender = this.findVideoTransceiver()?.sender || null;
     void this.applyVideoSenderLimits(videoSender, 900_000);
+    await this.flushPrePcSignals();
+    if (!this.relayFallbackTimer && this.callbacks.relayAuth) {
+      this.relayFallbackTimer = setTimeout(() => {
+        this.relayFallbackTimer = null;
+        if (this.pc && this.pc.connectionState !== 'connected') {
+          this.activateWsRelayFallback();
+        }
+      }, 7500);
+    }
+  }
+
+  private async flushPrePcSignals() {
+    if (!this.pc || this.prePcSignals.length === 0) return;
+    const queued = this.prePcSignals.splice(0);
+    for (const sig of queued) {
+      await this.handleIncomingSignal(sig);
+    }
   }
 
   // WebRTC Room: Rebuild RTCPeerConnection keeping existing localStream/screenStream (used when remote peer refreshes)
@@ -506,6 +622,13 @@ export class WebRtcCallEngine {
   }
 
   public async handleIncomingSignal(signal: CallSignalPayload): Promise<void> {
+    if (!this.pc) {
+      // Queue early offer/ICE arriving while camera/mic permission prompt is still open
+      if (this.prePcSignals.length < 100) {
+        this.prePcSignals.push(signal);
+      }
+      return;
+    }
     return this.enqueueSignal(async () => {
       const pc = this.pc;
       if (!pc) return;
@@ -586,7 +709,7 @@ export class WebRtcCallEngine {
         t.enabled = enabled;
       });
       this.isVideoOn = enabled;
-      this.callbacks.onLocalStream?.(new MediaStream(this.localStream.getTracks()));
+      this.notifyLocalStreamUpdated(new MediaStream(this.localStream.getTracks()));
       return enabled;
     }
 
@@ -601,7 +724,7 @@ export class WebRtcCallEngine {
           await ensurePortraitTrackIfNeeded(track);
           this.localStream.addTrack(track);
           this.isVideoOn = true;
-          this.callbacks.onLocalStream?.(new MediaStream(this.localStream.getTracks()));
+          this.notifyLocalStreamUpdated(new MediaStream(this.localStream.getTracks()));
 
           const transceiver = this.findVideoTransceiver();
           if (transceiver) {
@@ -724,7 +847,7 @@ export class WebRtcCallEngine {
     }
 
     this.isVideoOn = true;
-    this.callbacks.onLocalStream?.(new MediaStream(this.localStream.getTracks()));
+    this.notifyLocalStreamUpdated(new MediaStream(this.localStream.getTracks()));
   }
 
   public async setScreenShare(enabled: boolean): Promise<boolean> {
@@ -745,7 +868,7 @@ export class WebRtcCallEngine {
           void this.applyVideoSenderLimits(transceiver.sender, 900_000);
         }
       }
-      this.callbacks.onLocalStream?.(this.localStream ? new MediaStream(this.localStream.getTracks()) : null);
+      this.notifyLocalStreamUpdated(this.localStream ? new MediaStream(this.localStream.getTracks()) : null);
       return false;
     }
 
@@ -780,7 +903,7 @@ export class WebRtcCallEngine {
       void this.applyVideoSenderLimits(sender, 1_500_000);
       await this.sendRenegotiateOffer(false);
     }
-    this.callbacks.onLocalStream?.(screen);
+    this.notifyLocalStreamUpdated(screen);
     return true;
   }
 
@@ -793,7 +916,10 @@ export class WebRtcCallEngine {
   }
 
   public destroy() {
+    this.destroyed = true;
     this.clearIceTimers();
+    this.prePcSignals = [];
+    this.stopWsRelayIfNativeConnected();
     this.pendingIceCandidates = [];
     this.screenStream?.getTracks().forEach((t) => t.stop());
     this.screenStream = null;
