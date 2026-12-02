@@ -1,6 +1,25 @@
+import fs from 'fs';
+import path from 'path';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import formbody from '@fastify/formbody';
+
+function resolveBackendAppVersion(): string {
+  for (const rel of ['../package.json', '../../package.json']) {
+    try {
+      const p = path.resolve(__dirname, rel);
+      if (fs.existsSync(p)) {
+        const parsed = JSON.parse(fs.readFileSync(p, 'utf-8'));
+        if (parsed?.version) return String(parsed.version);
+      }
+    } catch {
+      // fallback to next candidate
+    }
+  }
+  return '0.0.0';
+}
+
+const APP_VERSION = resolveBackendAppVersion();
 import { config } from './config';
 import { initDb } from './db';
 import { DEFAULT_COMPANY_ID } from './db/schema';
@@ -98,6 +117,7 @@ async function main() {
       : { verified: true };
     return {
       status: status.verified ? 'ok' : 'restricted',
+      version: APP_VERSION,
       reneoVerified: status.verified,
       engine: 'Fastify + Drizzle ORM',
       timestamp: new Date().toISOString(),
@@ -164,7 +184,7 @@ async function main() {
     attachCallWebSocketRelay(fastify.server);
     await fastify.listen({ port: config.port, host: '0.0.0.0' });
     console.log(`=======================================================`);
-    console.log(`🚀 Fastify + Drizzle CRM API running on port ${config.port}`);
+    console.log(`🚀 Fastify + Drizzle CRM API v${APP_VERSION} running on port ${config.port}`);
     console.log(`🔗 Health Check: http://localhost:${config.port}/health`);
     console.log(`=======================================================`);
   } catch (err) {

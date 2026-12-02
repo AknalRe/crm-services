@@ -1001,6 +1001,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   })}
                 </div>
               </div>
+
+              <div className="pt-1 flex items-center justify-between text-[10px] text-gray-500">
+                <span>Reneo CRM</span>
+                <span className="font-mono">v{__APP_VERSION__}</span>
+              </div>
             </div>
         </div>
       )}

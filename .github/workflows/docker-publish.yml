@@ -26,6 +26,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Verify SemVer manifest consistency
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            node scripts/version.mjs check "${{ github.ref_name }}"
+          else
+            node scripts/version.mjs check
+          fi
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
