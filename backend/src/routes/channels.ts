@@ -4,7 +4,7 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db';
-import { channelAccounts, channelConnectLinks, DEFAULT_COMPANY_ID, socialComments } from '../db/schema';
+import { channelAccounts, channelConnectLinks, companies, DEFAULT_COMPANY_ID, socialComments } from '../db/schema';
 import { licenseService } from '../services/license.service';
 import { getSystemSettingMap, runWithCompany, upsertSystemSetting } from '../services/tenantContext';
 import { getRequestCompanyId, requirePermission } from './auth';
@@ -555,7 +555,7 @@ export default async function channelsRouter(fastify: FastifyInstance) {
   // OAuth helpers (Reneo OAuth Broker + Direct Meta/Instagram/Threads OAuth with DB & env fallback)
   const DEFAULT_RENEO_META_APP_ID = '2556815898055273';
   const DEFAULT_RENEO_INSTAGRAM_APP_ID = '';
-  const DEFAULT_RENEO_INSTAGRAM_CONFIG_ID = '1125506166779553';
+  const DEFAULT_RENEO_INSTAGRAM_CONFIG_ID = '1479571721012396';
   const DEFAULT_RENEO_FACEBOOK_CONFIG_ID = '998969132941772';
   const DEFAULT_RENEO_WHATSAPP_CONFIG_ID = '28923665663996389';
   const DEFAULT_RENEO_THREADS_APP_ID = '1175210078400052';
@@ -900,10 +900,21 @@ export default async function channelsRouter(fastify: FastifyInstance) {
       }
       const baseUrl = (config.meta.publicBaseUrl || `${proto}://${host}${appPrefix}`).replace(/\/+$/, '');
       const callbackUrl = `${baseUrl}/api/channels/oauth/callback`;
+      let companySlug = '';
+      try {
+        const [compRow] = await db
+          .select({ slug: companies.slug })
+          .from(companies)
+          .where(eq(companies.id, targetCompanyId));
+        companySlug = String(compRow?.slug || '').trim();
+      } catch {
+        // ignore lookup error
+      }
       const state = signOAuthState({
         channel,
         connectToken: connectToken || null,
         companyId: targetCompanyId,
+        companySlug,
         returnBase: baseUrl,
       });
 
@@ -925,6 +936,7 @@ export default async function channelsRouter(fastify: FastifyInstance) {
           igDirect: true,
           connectToken: connectToken || null,
           companyId: targetCompanyId,
+          companySlug,
           returnBase: baseUrl,
         });
         const igScope =
@@ -1009,10 +1021,11 @@ export default async function channelsRouter(fastify: FastifyInstance) {
 
     const parsedState = verifyOAuthState(String(req.query?.state || ''));
     const returnBase = parsedState?.returnBase || config.frontendUrl.replace(/\/+$/, '');
+    const companySlugSeg = parsedState?.companySlug ? `/${encodeURIComponent(String(parsedState.companySlug))}` : '';
     const failRedirect = (msg: string) => {
       const dest = parsedState?.connectToken
         ? `${returnBase}/connect-channel?token=${encodeURIComponent(parsedState.connectToken)}&oauth=error&msg=${encodeURIComponent(msg)}`
-        : `${returnBase}/settings/omnichannel?oauth=error&msg=${encodeURIComponent(msg)}`;
+        : `${returnBase}${companySlugSeg}/settings/omnichannel?oauth=error&msg=${encodeURIComponent(msg)}`;
       return reply.redirect(dest);
     };
 
@@ -1117,6 +1130,7 @@ export default async function channelsRouter(fastify: FastifyInstance) {
           let shortToken = String(req.query?.access_token || '').trim();
           let fallbackUserId = '';
           if (!shortToken && req.query?.code && oauthCreds.threadsAppSecret) {
+            const cleanThreadsCode = String(req.query.code).replace(/#_$/, '').trim();
             const tokenRes = await axios.post(
               'https://graph.threads.net/oauth/access_token',
               new URLSearchParams({
@@ -1124,7 +1138,7 @@ export default async function channelsRouter(fastify: FastifyInstance) {
                 client_secret: oauthCreds.threadsAppSecret,
                 grant_type: 'authorization_code',
                 redirect_uri: callbackUrl,
-                code: req.query.code,
+                code: cleanThreadsCode,
               }).toString(),
               { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: 15000 }
             );
@@ -1164,12 +1178,13 @@ export default async function channelsRouter(fastify: FastifyInstance) {
         } else if (oauthCreds.metaAppId) {
           let shortUserToken = String(req.query?.access_token || '').trim();
           if (!shortUserToken && req.query?.code && oauthCreds.metaAppSecret) {
+            const cleanMetaCode = String(req.query.code).replace(/#_$/, '').trim();
             const tokenRes = await axios.get('https://graph.facebook.com/v20.0/oauth/access_token', {
               params: {
                 client_id: oauthCreds.metaAppId,
                 client_secret: oauthCreds.metaAppSecret,
                 redirect_uri: callbackUrl,
-                code: req.query.code,
+                code: cleanMetaCode,
               },
               timeout: 15000,
             });
@@ -1474,7 +1489,7 @@ export default async function channelsRouter(fastify: FastifyInstance) {
       if (accountsToSave.length === 0) {
         const emptyHint =
           parsedState.channel === 'INSTAGRAM'
-            ? 'Tidak ditemukan akun Instagram Pro/Business pada Portofolio Bisnis atau Facebook Page Anda. Pastikan akun Instagram bertipe Bisnis/Kreator dan sudah ditautkan.'
+            ? 'Tidak ditemukan akun Instagram Bisnis/Kreator yang terhubung ke Halaman Facebook atau Portofolio Bisnis Anda. Pastikan akun IG sudah bertipe Profesional dan ditautkan ke Halaman Facebook.'
             : 'Tidak ada akun kanal yang berhasil diambil dari OAuth.';
         return failRedirect(emptyHint);
       }
@@ -1563,7 +1578,7 @@ export default async function channelsRouter(fastify: FastifyInstance) {
         );
       }
 
-      return reply.redirect(`${returnBase}/settings/omnichannel?oauth=success&count=${savedCount}`);
+      return reply.redirect(`${returnBase}${companySlugSeg}/settings/omnichannel?oauth=success&count=${savedCount}`);
     } catch (error: any) {
       return failRedirect(error.response?.data?.error?.message || error.message || 'OAuth gagal');
     }
