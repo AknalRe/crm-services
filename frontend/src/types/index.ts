@@ -1540,7 +1540,7 @@ export interface CallSessionItem {
 }
 
 export interface CallSignalPayload {
-  kind: 'offer' | 'answer' | 'ice' | 'renegotiate' | 'status';
+  kind: 'offer' | 'answer' | 'ice' | 'renegotiate' | 'status' | 'rejoin';
   sdp?: string;
   candidate?: Record<string, unknown>;
   status?: CallStatus;

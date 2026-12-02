@@ -316,3 +316,50 @@ test('buildCallAnalytics aggregates answer rate, durations, ratings per channel/
     false
   );
 });
+
+test('callSignalHub clearRoomForRejoin wipes stale offers/ICE and emitToGuestOnly notifies without buffering', () => {
+  const callId = 'test-call-rejoin-1';
+  callSignalHub.clear(callId);
+
+  callSignalHub.pushToGuest(callId, {
+    kind: 'answer',
+    sdp: 'v=0 stale-answer',
+    from: 'agent',
+    sentAt: new Date().toISOString(),
+  });
+  callSignalHub.pushToAgent(callId, 'company-1', {
+    kind: 'offer',
+    sdp: 'v=0 stale-offer',
+    from: 'guest',
+    sentAt: new Date().toISOString(),
+  });
+
+  assert.equal(callSignalHub.getBufferedForGuest(callId).length, 1);
+  assert.equal(callSignalHub.getBufferedForAgent(callId).length, 1);
+
+  callSignalHub.clearRoomForRejoin(callId);
+  assert.equal(callSignalHub.getBufferedForGuest(callId).length, 0);
+  assert.equal(callSignalHub.getBufferedForAgent(callId).length, 0);
+
+  const liveReceived: string[] = [];
+  const unsub = callSignalHub.subscribeGuest(
+    callId,
+    (sig) => {
+      liveReceived.push(sig.kind);
+    },
+    true
+  );
+
+  callSignalHub.emitToGuestOnly(callId, {
+    kind: 'rejoin',
+    mediaType: 'VIDEO',
+    from: 'agent',
+    sentAt: new Date().toISOString(),
+  });
+
+  assert.deepEqual(liveReceived, ['rejoin']);
+  assert.equal(callSignalHub.getBufferedForGuest(callId).length, 0);
+
+  unsub();
+  callSignalHub.clear(callId);
+});

@@ -79,7 +79,7 @@ export interface ChannelCallCapabilities {
 }
 
 export interface CallSignalPayload {
-  kind: 'offer' | 'answer' | 'ice' | 'renegotiate' | 'status';
+  kind: 'offer' | 'answer' | 'ice' | 'renegotiate' | 'status' | 'rejoin';
   sdp?: string;
   candidate?: Record<string, unknown>;
   status?: CallStatus;
@@ -611,6 +611,19 @@ class CallSignalHub {
     this.emitter.emit(`guest:${callId}`, signal);
   }
 
+  public emitToGuestOnly(callId: string, signal: CallSignalPayload) {
+    this.emitter.emit(`guest:${callId}`, signal);
+  }
+
+  public clearRoomForRejoin(callId: string) {
+    const room = this.buffers.get(callId);
+    if (room) {
+      room.forAgent = [];
+      room.forGuest = [];
+      room.updatedAt = Date.now();
+    }
+  }
+
   public pushToAgent(callId: string, companyId: string, signal: CallSignalPayload) {
     const room = this.getOrCreate(callId);
     room.forAgent.push(signal);
@@ -1055,6 +1068,7 @@ export class CallService {
 
   public async listActiveCalls(companyIdOverride?: string) {
     const companyId = getActiveCompanyId(companyIdOverride);
+    const nowMs = Date.now();
     const rows = await db
       .select()
       .from(callSessions)
@@ -1066,7 +1080,85 @@ export class CallService {
       )
       .orderBy(desc(callSessions.startedAt))
       .limit(20);
-    return Promise.all(rows.map((r) => this.hydrateCallSession(r)));
+
+    const activeRows = rows.filter((r) => {
+      if (r.provider === 'WEBRTC_ROOM') {
+        if (r.status !== 'ACTIVE' && r.guestTokenExpiresAt && r.guestTokenExpiresAt.getTime() < nowMs) {
+          return false;
+        }
+        return true;
+      }
+      if (r.status !== 'ACTIVE' && nowMs - r.startedAt.getTime() > 3 * 60_000) {
+        return false;
+      }
+      return true;
+    });
+
+    return Promise.all(activeRows.map((r) => this.hydrateCallSession(r)));
+  }
+
+  public async rejoinAgentCall(params: {
+    callId: string;
+    companyId?: string;
+    agentId?: string | null;
+    agentName?: string | null;
+  }) {
+    const companyId = getActiveCompanyId(params.companyId);
+    const [row] = await db
+      .select()
+      .from(callSessions)
+      .where(and(eq(callSessions.id, params.callId), eq(callSessions.companyId, companyId)))
+      .limit(1);
+
+    if (!row) {
+      const err: any = new Error('Sesi panggilan tidak ditemukan.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const callConfig = await this.getCallConfig(companyId);
+    const isTerminal =
+      row.status === 'ENDED' ||
+      row.status === 'REJECTED' ||
+      row.status === 'MISSED' ||
+      row.status === 'FAILED' ||
+      (row.provider === 'WEBRTC_ROOM' &&
+        row.status !== 'ACTIVE' &&
+        row.guestTokenExpiresAt &&
+        row.guestTokenExpiresAt.getTime() < Date.now());
+
+    const hydrated = await this.hydrateCallSession(row);
+    if (isTerminal) {
+      return {
+        expired: true,
+        call: hydrated,
+        iceServers: callConfig.iceServers,
+        bufferedSignals: [] as CallSignalPayload[],
+      };
+    }
+
+    let bufferedSignals: CallSignalPayload[] = [];
+    if (row.provider === 'WEBRTC_ROOM') {
+      if (row.status === 'ACTIVE') {
+        // Clear dead pre-refresh SDP/ICE signals and ask the connected guest to send a fresh offer
+        callSignalHub.clearRoomForRejoin(row.id);
+        callSignalHub.emitToGuestOnly(row.id, {
+          kind: 'rejoin',
+          mediaType: row.mediaType as CallMediaType,
+          from: 'agent',
+          sentAt: new Date().toISOString(),
+        });
+      } else {
+        bufferedSignals = callSignalHub.getBufferedForAgent(row.id);
+      }
+    }
+
+    return {
+      expired: false,
+      call: hydrated,
+      iceServers: callConfig.iceServers,
+      bufferedSignals,
+    };
   }
 
   public async listCallHistory(params: {

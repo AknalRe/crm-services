@@ -60,6 +60,49 @@ interface CallProviderProps {
   children: React.ReactNode;
 }
 
+const ACTIVE_CALL_STORAGE_KEY = 'reneo_active_call_ui';
+
+interface StoredCallUiState {
+  callId: string;
+  isExpanded: boolean;
+  isMuted: boolean;
+  isVideoOn: boolean;
+  updatedAt: number;
+}
+
+function readStoredCallUi(): StoredCallUiState | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(ACTIVE_CALL_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.callId !== 'string') return null;
+    if (Date.now() - Number(parsed.updatedAt || 0) > 4 * 3600_000) {
+      window.sessionStorage.removeItem(ACTIVE_CALL_STORAGE_KEY);
+      return null;
+    }
+    return parsed as StoredCallUiState;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredCallUi(state: Omit<StoredCallUiState, 'updatedAt'> | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!state) {
+      window.sessionStorage.removeItem(ACTIVE_CALL_STORAGE_KEY);
+      return;
+    }
+    window.sessionStorage.setItem(
+      ACTIVE_CALL_STORAGE_KEY,
+      JSON.stringify({ ...state, updatedAt: Date.now() })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export const CallProvider: React.FC<CallProviderProps> = ({
   enabled,
   currentAgentId,
@@ -84,6 +127,17 @@ export const CallProvider: React.FC<CallProviderProps> = ({
 
   activeCallRef.current = activeCall;
   incomingCallRef.current = incomingCall;
+
+  // Keep current tab's active call UI state in sessionStorage so browser reload restores the overlay & camera mode
+  useEffect(() => {
+    if (!activeCall) return;
+    writeStoredCallUi({
+      callId: activeCall.id,
+      isExpanded,
+      isMuted,
+      isVideoOn,
+    });
+  }, [activeCall, isExpanded, isMuted, isVideoOn]);
 
   const cleanupEngine = useCallback(() => {
     ringtonePlayer.stop();
@@ -173,6 +227,7 @@ export const CallProvider: React.FC<CallProviderProps> = ({
       if (activeCallRef.current?.id === call.id) {
         if (call.status === 'ENDED' || call.status === 'REJECTED' || call.status === 'MISSED' || call.status === 'FAILED') {
           cleanupEngine();
+          writeStoredCallUi(null);
           setActiveCall(null);
           setIsExpanded(false);
           if (call.status === 'MISSED') {
@@ -207,6 +262,122 @@ export const CallProvider: React.FC<CallProviderProps> = ({
       unsubSignal();
     };
   }, [enabled, currentAgentId, cleanupEngine, toast]);
+
+  const reconnectActiveCall = useCallback(
+    async (
+      target: CallSessionItem,
+      opts?: { wantVideo?: boolean; wantMuted?: boolean; isCancelled?: () => boolean }
+    ) => {
+      if (target.provider !== 'WEBRTC_ROOM') {
+        setConnectionState('disconnected');
+        return;
+      }
+
+      const wantVideo = opts?.wantVideo ?? target.mediaType === 'VIDEO';
+      try {
+        const iceServers = await api
+          .getCallConfig()
+          .then((cfg) => cfg.iceServers || [])
+          .catch(() => [] as CallIceServer[]);
+        if (opts?.isCancelled?.()) return;
+
+        const engine = createEngineForCall(target.id, iceServers);
+        try {
+          await engine.prepareRoomAsResponder(wantVideo ? 'VIDEO' : 'VOICE');
+          if (opts?.isCancelled?.()) {
+            engine.destroy();
+            return;
+          }
+          if (opts?.wantMuted) {
+            engine.setMuted(true);
+            setIsMuted(true);
+          }
+        } catch (mediaErr: any) {
+          if (opts?.isCancelled?.()) {
+            engine.destroy();
+            return;
+          }
+          setConnectionState('disconnected');
+          toast.error(
+            mediaErr?.message ||
+              'Klik "Sambung Ulang Audio/Video" untuk mengaktifkan mikrofon/kamera setelah memuat ulang halaman.'
+          );
+        }
+
+        const rejoined = await api.rejoinCall(target.id);
+        if (opts?.isCancelled?.()) return;
+
+        if (rejoined.expired) {
+          cleanupEngine();
+          writeStoredCallUi(null);
+          setActiveCall(null);
+          setIsExpanded(false);
+          return;
+        }
+
+        setActiveCall(rejoined.call);
+        for (const sig of rejoined.bufferedSignals || []) {
+          await engine.handleIncomingSignal(sig);
+        }
+      } catch (err: any) {
+        if (!opts?.isCancelled?.()) {
+          setConnectionState('disconnected');
+          console.warn('[CallProvider] Reconnect call failed:', err?.message);
+        }
+      }
+    },
+    [createEngineForCall, cleanupEngine, toast]
+  );
+
+  // Recover ongoing active/ringing calls after browser refresh so CRM call overlay never vanishes
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+
+    const recover = async () => {
+      try {
+        const activeCalls = await api.listActiveCalls();
+        if (cancelled || activeCalls.length === 0) return;
+
+        const saved = readStoredCallUi();
+        const myCall =
+          (saved ? activeCalls.find((c) => c.id === saved.callId) : undefined) ||
+          activeCalls.find(
+            (c) =>
+              (c.status === 'ACTIVE' || (c.direction === 'OUTBOUND' && c.status === 'RINGING')) &&
+              (!currentAgentId || !c.assignedAgentId || c.assignedAgentId === currentAgentId)
+          );
+
+        if (myCall && !activeCallRef.current) {
+          const hasSavedPrefs = saved?.callId === myCall.id;
+          const nextExpanded = hasSavedPrefs ? saved.isExpanded : myCall.mediaType === 'VIDEO';
+          setActiveCall(myCall);
+          setIsExpanded(nextExpanded);
+          await reconnectActiveCall(myCall, {
+            wantVideo: hasSavedPrefs ? saved.isVideoOn : myCall.mediaType === 'VIDEO',
+            wantMuted: hasSavedPrefs ? saved.isMuted : false,
+            isCancelled: () => cancelled,
+          });
+          return;
+        }
+
+        const ringingInbound = activeCalls.find(
+          (c) => c.direction === 'INBOUND' && c.status === 'RINGING'
+        );
+        if (ringingInbound && !incomingCallRef.current && !activeCallRef.current) {
+          setIncomingCall(ringingInbound);
+          ringtonePlayer.start();
+        }
+      } catch {
+        // Ignore silent recovery error on startup
+      }
+    };
+
+    void recover();
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, currentAgentId, reconnectActiveCall]);
 
   // Cleanup media tracks on unmount
   useEffect(() => {
@@ -381,6 +552,7 @@ export const CallProvider: React.FC<CallProviderProps> = ({
   const endActiveCall = useCallback(async () => {
     const target = activeCallRef.current;
     cleanupEngine();
+    writeStoredCallUi(null);
     setActiveCall(null);
     setIsExpanded(false);
     if (!target) return;
@@ -483,6 +655,12 @@ export const CallProvider: React.FC<CallProviderProps> = ({
           onToggleVideo={() => void toggleVideo()}
           onToggleScreenShare={() => void toggleScreenShare()}
           onSwitchCamera={() => void switchCamera()}
+          onReconnect={() =>
+            void reconnectActiveCall(activeCall, {
+              wantVideo: isVideoOn || activeCall.mediaType === 'VIDEO',
+              wantMuted: isMuted,
+            })
+          }
           onEnd={() => void endActiveCall()}
         />
       )}

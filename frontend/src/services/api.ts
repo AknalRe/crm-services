@@ -2058,6 +2058,17 @@ export const api = {
     const res = await client.post(`/calls/${callId}/end`, { reason });
     return res.data.data;
   },
+  rejoinCall: async (
+    callId: string
+  ): Promise<{
+    expired: boolean;
+    call: import('../types').CallSessionItem;
+    iceServers: import('../types').CallIceServer[];
+    bufferedSignals: import('../types').CallSignalPayload[];
+  }> => {
+    const res = await client.post(`/calls/${callId}/rejoin`);
+    return res.data.data;
+  },
   sendAgentCallSignal: async (
     callId: string,
     signal: {

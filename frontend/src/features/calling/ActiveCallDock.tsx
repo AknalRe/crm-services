@@ -34,7 +34,17 @@ interface ActiveCallDockProps {
   onToggleVideo: () => void;
   onToggleScreenShare: () => void;
   onSwitchCamera: () => void;
+  onReconnect?: () => void;
   onEnd: () => void;
+}
+
+function getTrackDimensions(stream: MediaStream | null): { w: number; h: number } {
+  const track = stream?.getVideoTracks()?.[0];
+  const s = track?.getSettings?.();
+  return {
+    w: typeof s?.width === 'number' ? s.width : 0,
+    h: typeof s?.height === 'number' ? s.height : 0,
+  };
 }
 
 function formatTimer(seconds: number): string {
@@ -57,6 +67,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
   onToggleVideo,
   onToggleScreenShare,
   onSwitchCamera,
+  onReconnect,
   onEnd,
 }) => {
   const toast = useToast();
@@ -65,6 +76,8 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [isSwapped, setIsSwapped] = useState(false);
+  const [remoteVideoSize, setRemoteVideoSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [localVideoSize, setLocalVideoSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   // Draggable offset for the floating mini-dock so it never blocks CRM controls
   const [dockOffset, setDockOffset] = useState({ x: 0, y: 0 });
@@ -85,6 +98,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
   }, [hasLocalVideo, isSwapped]);
 
   useEffect(() => {
+    setRemoteVideoSize(getTrackDimensions(remoteStream));
     if (remoteAudioRef.current) {
       remoteAudioRef.current.srcObject = remoteStream || null;
       if (remoteStream) {
@@ -100,6 +114,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
   }, [remoteStream, isExpanded, hasRemoteVideo, effectiveSwapped]);
 
   useEffect(() => {
+    setLocalVideoSize(getTrackDimensions(localStream));
     if (localVideoRef.current) {
       localVideoRef.current.srcObject = localStream || null;
       if (localStream) {
@@ -107,6 +122,16 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
       }
     }
   }, [localStream, isExpanded, isVideoOn, isScreenSharing, effectiveSwapped]);
+
+  const remoteIsLandscape =
+    remoteVideoSize.w > 0 && remoteVideoSize.h > 0
+      ? remoteVideoSize.w > remoteVideoSize.h * 1.1
+      : false;
+  const localIsLandscape =
+    isScreenSharing ||
+    (localVideoSize.w > 0 && localVideoSize.h > 0
+      ? localVideoSize.w > localVideoSize.h * 1.1
+      : false);
 
   useEffect(() => {
     if (call.status !== 'ACTIVE' && connectionState !== 'connected') {
@@ -127,6 +152,8 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
       ? formatTimer(elapsedSec)
       : connectionState === 'reconnecting'
       ? 'Menyambung ulang...'
+      : connectionState === 'disconnected' || connectionState === 'failed'
+      ? 'Terputus • perlu sambung ulang'
       : call.status === 'RINGING' && call.provider === 'WEBRTC_ROOM'
       ? 'Menunggu pelanggan...'
       : call.status === 'RINGING'
@@ -282,7 +309,9 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                 title={effectiveSwapped ? 'Klik untuk menukar tampilan video' : undefined}
                 className={
                   effectiveSwapped
-                    ? 'absolute bottom-3 right-3 z-20 w-24 aspect-[3/4] sm:w-48 sm:aspect-video rounded-xl sm:rounded-lg overflow-hidden border border-white/25 bg-slate-950 shadow-lg cursor-pointer hover:border-indigo-400 transition-colors flex items-center justify-center'
+                    ? `absolute bottom-3 right-3 z-20 ${
+                        remoteIsLandscape ? 'w-36 sm:w-44 aspect-video' : 'w-24 sm:w-28 aspect-[3/4]'
+                      } rounded-xl sm:rounded-lg overflow-hidden border border-white/25 bg-slate-950 shadow-lg cursor-pointer hover:border-indigo-400 transition-colors flex items-center justify-center`
                     : hasRemoteVideo
                     ? 'w-full h-full flex items-center justify-center'
                     : 'hidden'
@@ -292,12 +321,24 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                   ref={remoteVideoRef}
                   autoPlay
                   playsInline
+                  onLoadedMetadata={(e) => {
+                    const v = e.currentTarget;
+                    if (v.videoWidth > 0 && v.videoHeight > 0) {
+                      setRemoteVideoSize({ w: v.videoWidth, h: v.videoHeight });
+                    }
+                  }}
+                  onResize={(e) => {
+                    const v = e.currentTarget;
+                    if (v.videoWidth > 0 && v.videoHeight > 0) {
+                      setRemoteVideoSize({ w: v.videoWidth, h: v.videoHeight });
+                    }
+                  }}
                   className={
                     effectiveSwapped
                       ? `w-full h-full object-cover ${hasRemoteVideo ? 'block' : 'hidden'}`
-                      : `w-full h-full sm:w-auto sm:h-auto sm:max-w-full sm:max-h-[62vh] sm:rounded-lg object-cover sm:object-contain bg-black sm:shadow-md ${
-                          hasRemoteVideo ? 'block' : 'hidden'
-                        }`
+                      : `w-full h-full sm:w-auto sm:h-auto sm:max-w-full sm:max-h-[62vh] sm:rounded-lg ${
+                          remoteVideoSize.w > remoteVideoSize.h * 1.45 ? 'object-contain' : 'object-cover sm:object-contain'
+                        } bg-black sm:shadow-md ${hasRemoteVideo ? 'block' : 'hidden'}`
                   }
                 />
                 {effectiveSwapped && !hasRemoteVideo && (
@@ -322,6 +363,16 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     <p className="text-base font-semibold text-white">{call.contactName}</p>
                     <p className="text-xs text-slate-400 mt-1">{statusText}</p>
                   </div>
+                  {(connectionState === 'disconnected' || connectionState === 'failed') && onReconnect && !isMetaNative && (
+                    <button
+                      type="button"
+                      onClick={onReconnect}
+                      className="mt-1 h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Sambung Ulang Audio/Video</span>
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -334,9 +385,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     effectiveSwapped
                       ? 'w-full h-full flex items-center justify-center relative'
                       : `absolute bottom-3 right-3 z-20 ${
-                          isScreenSharing
-                            ? 'w-36 aspect-video sm:w-48'
-                            : 'w-24 aspect-[3/4] sm:w-48 sm:aspect-video'
+                          localIsLandscape ? 'w-36 sm:w-44 aspect-video' : 'w-24 sm:w-28 aspect-[3/4]'
                         } rounded-xl sm:rounded-lg overflow-hidden border border-white/25 bg-slate-950 shadow-lg cursor-pointer hover:border-indigo-400 transition-colors`
                   }
                 >
@@ -345,11 +394,23 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     autoPlay
                     muted
                     playsInline
+                    onLoadedMetadata={(e) => {
+                      const v = e.currentTarget;
+                      if (v.videoWidth > 0 && v.videoHeight > 0) {
+                        setLocalVideoSize({ w: v.videoWidth, h: v.videoHeight });
+                      }
+                    }}
+                    onResize={(e) => {
+                      const v = e.currentTarget;
+                      if (v.videoWidth > 0 && v.videoHeight > 0) {
+                        setLocalVideoSize({ w: v.videoWidth, h: v.videoHeight });
+                      }
+                    }}
                     className={
                       effectiveSwapped
-                        ? `w-full h-full sm:w-auto sm:h-auto sm:max-w-full sm:max-h-[62vh] sm:rounded-lg object-contain bg-black sm:shadow-md ${
-                            mirrorLocal ? '-scale-x-100' : ''
-                          }`
+                        ? `w-full h-full sm:w-auto sm:h-auto sm:max-w-full sm:max-h-[62vh] sm:rounded-lg ${
+                            isScreenSharing ? 'object-contain' : 'object-cover sm:object-contain'
+                          } bg-black sm:shadow-md ${mirrorLocal ? '-scale-x-100' : ''}`
                         : `w-full h-full object-cover ${mirrorLocal ? '-scale-x-100' : ''}`
                     }
                   />

@@ -54,11 +54,50 @@ export function waitForIceGathering(pc: RTCPeerConnection, timeoutMs = 3000): Pr
   });
 }
 
-function getPreferredCameraDimensions(): Pick<MediaTrackConstraints, 'width' | 'height'> {
-  const isPortrait = typeof window !== 'undefined' && window.innerHeight > window.innerWidth;
-  return isPortrait
-    ? { width: { ideal: 720, max: 1080 }, height: { ideal: 1280, max: 1280 } }
-    : { width: { ideal: 1280, max: 1280 }, height: { ideal: 720, max: 720 } };
+function isPortraitViewport(): boolean {
+  return typeof window !== 'undefined' && window.innerHeight > window.innerWidth;
+}
+
+function getPreferredCameraDimensions(): Pick<MediaTrackConstraints, 'width' | 'height' | 'aspectRatio'> {
+  return isPortraitViewport()
+    ? {
+        aspectRatio: { ideal: 3 / 4 },
+        width: { ideal: 720 },
+        height: { ideal: 960 },
+      }
+    : {
+        aspectRatio: { ideal: 16 / 9 },
+        width: { ideal: 1280, max: 1280 },
+        height: { ideal: 720, max: 720 },
+      };
+}
+
+async function ensurePortraitTrackIfNeeded(track: MediaStreamTrack | undefined | null): Promise<void> {
+  if (!track || !isPortraitViewport() || typeof track.applyConstraints !== 'function') return;
+  try {
+    const settings = track.getSettings?.() || {};
+    if (settings.width && settings.height && settings.width > settings.height) {
+      try {
+        await track.applyConstraints({
+          aspectRatio: { ideal: 3 / 4 },
+          width: { ideal: 720 },
+          height: { ideal: 960 },
+        });
+      } catch {
+        // Fallback simpler aspectRatio constraint
+      }
+      const after = track.getSettings?.() || {};
+      if (after.width && after.height && after.width > after.height) {
+        try {
+          await track.applyConstraints({ aspectRatio: 3 / 4 });
+        } catch {
+          // Device driver locked native orientation
+        }
+      }
+    }
+  } catch {
+    // Ignore constraint probe failures
+  }
 }
 
 export class WebRtcCallEngine {
@@ -178,6 +217,11 @@ export class WebRtcCallEngine {
       }
     }
 
+    const videoTrack = this.localStream.getVideoTracks()[0];
+    if (videoTrack) {
+      await ensurePortraitTrackIfNeeded(videoTrack);
+    }
+
     this.isVideoOn = this.localStream.getVideoTracks().length > 0;
     this.isMuted = false;
     this.callbacks.onLocalStream?.(this.localStream);
@@ -240,6 +284,52 @@ export class WebRtcCallEngine {
     await this.acquireLocalMedia({ video: mediaType === 'VIDEO' });
     const pc = this.createPeerConnection(true);
     this.attachLocalTracks(pc);
+  }
+
+  // WebRTC Room: Rebuild RTCPeerConnection keeping existing localStream/screenStream (used when remote peer refreshes)
+  public async restartPeerAsInitiator(mediaType: CallMediaType): Promise<void> {
+    if (!this.localStream) {
+      await this.startRoomAsInitiator(mediaType);
+      return;
+    }
+
+    this.callbacks.onConnectionStateChange?.('connecting');
+    if (this.pc) {
+      this.pc.onicecandidate = null;
+      this.pc.ontrack = null;
+      this.pc.onconnectionstatechange = null;
+      try {
+        this.pc.close();
+      } catch {
+        // Ignore close error
+      }
+      this.pc = null;
+    }
+
+    this.pendingIceCandidates = [];
+    const pc = this.createPeerConnection(true);
+
+    for (const audioTrack of this.localStream.getAudioTracks()) {
+      pc.addTrack(audioTrack, this.localStream);
+    }
+
+    const activeVideoTrack = this.isScreenSharing
+      ? this.screenStream?.getVideoTracks()[0]
+      : this.localStream.getVideoTracks()[0];
+    if (activeVideoTrack) {
+      pc.addTrack(activeVideoTrack, this.localStream);
+    }
+
+    const offer = await pc.createOffer({
+      offerToReceiveAudio: true,
+      offerToReceiveVideo: true,
+    });
+    await pc.setLocalDescription(offer);
+    await this.callbacks.onSignalOut?.({
+      kind: 'offer',
+      sdp: offer.sdp,
+      mediaType,
+    });
   }
 
   public async handleIncomingSignal(signal: CallSignalPayload): Promise<void> {
@@ -321,6 +411,7 @@ export class WebRtcCallEngine {
         });
         const track = camStream.getVideoTracks()[0];
         if (track) {
+          await ensurePortraitTrackIfNeeded(track);
           this.localStream.addTrack(track);
           this.pc.addTrack(track, this.localStream);
           this.isVideoOn = true;
@@ -418,6 +509,7 @@ export class WebRtcCallEngine {
         : new Error('Tidak dapat mengganti kamera pada perangkat ini.');
     }
 
+    await ensurePortraitTrackIfNeeded(newTrack);
     this.facingMode =
       (newTrack.getSettings?.().facingMode as 'user' | 'environment' | undefined) || nextFacing;
     this.localStream.addTrack(newTrack);

@@ -28,6 +28,15 @@ function formatTimer(seconds: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+function getTrackDimensions(stream: MediaStream | null): { w: number; h: number } {
+  const track = stream?.getVideoTracks()?.[0];
+  const s = track?.getSettings?.();
+  return {
+    w: typeof s?.width === 'number' ? s.width : 0,
+    h: typeof s?.height === 'number' ? s.height : 0,
+  };
+}
+
 export const PublicCallPage: React.FC = () => {
   const token =
     typeof window !== 'undefined'
@@ -46,6 +55,8 @@ export const PublicCallPage: React.FC = () => {
   const [isVideoOn, setIsVideoOn] = useState(false);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [isSwapped, setIsSwapped] = useState(false);
+  const [remoteVideoSize, setRemoteVideoSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [localVideoSize, setLocalVideoSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [elapsedSec, setElapsedSec] = useState(0);
   const [joining, setJoining] = useState(false);
   const [declining, setDeclining] = useState(false);
@@ -114,6 +125,7 @@ export const PublicCallPage: React.FC = () => {
   }, [token, cleanup]);
 
   useEffect(() => {
+    setRemoteVideoSize(getTrackDimensions(remoteStream));
     if (remoteAudioRef.current) {
       remoteAudioRef.current.srcObject = remoteStream || null;
       if (remoteStream) void remoteAudioRef.current.play().catch(() => {});
@@ -122,14 +134,15 @@ export const PublicCallPage: React.FC = () => {
       remoteVideoRef.current.srcObject = remoteStream || null;
       if (remoteStream) void remoteVideoRef.current.play().catch(() => {});
     }
-  }, [remoteStream, phase]);
+  }, [remoteStream, phase, isSwapped]);
 
   useEffect(() => {
+    setLocalVideoSize(getTrackDimensions(localStream));
     if (localVideoRef.current) {
       localVideoRef.current.srcObject = localStream || null;
       if (localStream) void localVideoRef.current.play().catch(() => {});
     }
-  }, [localStream, isVideoOn, isScreenSharing, phase]);
+  }, [localStream, isVideoOn, isScreenSharing, phase, isSwapped]);
 
   useEffect(() => {
     if (connectionState !== 'connected') return;
@@ -186,6 +199,10 @@ export const PublicCallPage: React.FC = () => {
               cleanup();
               setPhase('ended');
             }
+            return;
+          }
+          if (sig.kind === 'rejoin') {
+            void engine.restartPeerAsInitiator(sig.mediaType || joined.mediaType).catch(() => {});
             return;
           }
           void engine.handleIncomingSignal(sig);
@@ -504,6 +521,15 @@ export const PublicCallPage: React.FC = () => {
   const mirrorLocal = shouldMirrorLocalPreview(localStream, isScreenSharing);
   const hasLocalVideo = Boolean((isVideoOn || isScreenSharing) && localStream);
   const effectiveSwapped = isSwapped && hasLocalVideo;
+  const remoteIsLandscape =
+    remoteVideoSize.w > 0 && remoteVideoSize.h > 0
+      ? remoteVideoSize.w > remoteVideoSize.h * 1.1
+      : false;
+  const localIsLandscape =
+    isScreenSharing ||
+    (localVideoSize.w > 0 && localVideoSize.h > 0
+      ? localVideoSize.w > localVideoSize.h * 1.1
+      : false);
 
   return (
     <div className="fixed inset-0 bg-slate-950 text-white flex flex-col font-sans overflow-hidden overscroll-none select-none">
@@ -554,7 +580,9 @@ export const PublicCallPage: React.FC = () => {
           onClick={effectiveSwapped ? () => setIsSwapped(false) : undefined}
           className={
             effectiveSwapped
-              ? 'absolute bottom-3 right-3 z-20 w-24 sm:w-40 aspect-[3/4] sm:aspect-video rounded-xl overflow-hidden border border-white/25 bg-slate-900 shadow-lg cursor-pointer flex items-center justify-center'
+              ? `absolute bottom-3 right-3 z-20 ${
+                  remoteIsLandscape ? 'w-36 sm:w-44 aspect-video' : 'w-24 sm:w-28 aspect-[3/4]'
+                } rounded-xl overflow-hidden border border-white/25 bg-slate-900 shadow-lg cursor-pointer flex items-center justify-center`
               : hasRemoteVideo
               ? 'w-full h-full flex items-center justify-center'
               : 'hidden'
@@ -564,10 +592,24 @@ export const PublicCallPage: React.FC = () => {
             ref={remoteVideoRef}
             autoPlay
             playsInline
+            onLoadedMetadata={(e) => {
+              const v = e.currentTarget;
+              if (v.videoWidth > 0 && v.videoHeight > 0) {
+                setRemoteVideoSize({ w: v.videoWidth, h: v.videoHeight });
+              }
+            }}
+            onResize={(e) => {
+              const v = e.currentTarget;
+              if (v.videoWidth > 0 && v.videoHeight > 0) {
+                setRemoteVideoSize({ w: v.videoWidth, h: v.videoHeight });
+              }
+            }}
             className={
               effectiveSwapped
                 ? `w-full h-full object-cover ${hasRemoteVideo ? 'block' : 'hidden'}`
-                : `w-full h-full object-contain ${hasRemoteVideo ? 'block' : 'hidden'}`
+                : `w-full h-full sm:w-auto sm:h-auto sm:max-w-full sm:max-h-full ${
+                    remoteVideoSize.w > remoteVideoSize.h * 1.45 ? 'object-contain' : 'object-cover sm:object-contain'
+                  } ${hasRemoteVideo ? 'block' : 'hidden'}`
             }
           />
           {effectiveSwapped && !hasRemoteVideo && (
@@ -611,7 +653,9 @@ export const PublicCallPage: React.FC = () => {
             className={
               effectiveSwapped
                 ? 'w-full h-full flex items-center justify-center relative'
-                : 'absolute bottom-3 right-3 z-20 w-24 sm:w-40 aspect-[3/4] sm:aspect-video rounded-xl overflow-hidden border border-white/25 bg-slate-900 shadow-lg cursor-pointer'
+                : `absolute bottom-3 right-3 z-20 ${
+                    localIsLandscape ? 'w-36 sm:w-44 aspect-video' : 'w-24 sm:w-28 aspect-[3/4]'
+                  } rounded-xl overflow-hidden border border-white/25 bg-slate-900 shadow-lg cursor-pointer`
             }
           >
             <video
@@ -619,9 +663,23 @@ export const PublicCallPage: React.FC = () => {
               autoPlay
               muted
               playsInline
+              onLoadedMetadata={(e) => {
+                const v = e.currentTarget;
+                if (v.videoWidth > 0 && v.videoHeight > 0) {
+                  setLocalVideoSize({ w: v.videoWidth, h: v.videoHeight });
+                }
+              }}
+              onResize={(e) => {
+                const v = e.currentTarget;
+                if (v.videoWidth > 0 && v.videoHeight > 0) {
+                  setLocalVideoSize({ w: v.videoWidth, h: v.videoHeight });
+                }
+              }}
               className={
                 effectiveSwapped
-                  ? `w-full h-full object-contain ${mirrorLocal ? '-scale-x-100' : ''}`
+                  ? `w-full h-full sm:w-auto sm:h-auto sm:max-w-full sm:max-h-full ${
+                      isScreenSharing ? 'object-contain' : 'object-cover sm:object-contain'
+                    } ${mirrorLocal ? '-scale-x-100' : ''}`
                   : `w-full h-full object-cover ${mirrorLocal ? '-scale-x-100' : ''}`
               }
             />

@@ -247,6 +247,27 @@ export default async function callsRouter(fastify: FastifyInstance) {
     }
   );
 
+  // Rejoin an ongoing call session after browser reload and request fresh WebRTC handshake
+  fastify.post<{ Params: { id: string } }>(
+    '/:id/rejoin',
+    { preHandler: requirePermission('conversations', 'conversations.reply') },
+    async (req, reply) => {
+      try {
+        const companyId = getRequestCompanyId(req);
+        const user = await getCurrentAuthUser(req);
+        const data = await callService.rejoinAgentCall({
+          callId: req.params.id,
+          companyId,
+          agentId: user?.id || null,
+          agentName: user?.name || 'CS',
+        });
+        return reply.send({ success: true, data });
+      } catch (err: any) {
+        return reply.status(err?.statusCode || 500).send({ success: false, error: err.message });
+      }
+    }
+  );
+
   // Relay WebRTC signaling (offer, answer, ice) from CS browser to guest browser
   fastify.post<{
     Params: { id: string };
