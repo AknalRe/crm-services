@@ -79,6 +79,7 @@ import api from '../services/api';
 import { subscribeLiveEvent } from '../services/liveEvents';
 import { getApiBaseUrl } from '../services/paths';
 import { ConversationCallActions } from '../features/calling/ConversationCallActions';
+import { ConversationMediaAssetsPanel } from '../features/conversations/ConversationMediaAssetsPanel';
 import {
   AuthStatus,
   CannedResponse,
@@ -1153,6 +1154,8 @@ export const Conversations: React.FC<ConversationsProps> = ({
   const [wahaPrivacy, setWahaPrivacy] = useState<WahaPrivacyConfig | null>(null);
   const [retryingMessageId, setRetryingMessageId] = useState<string | null>(null);
   const [showContactPanel, setShowContactPanel] = useState<boolean>(readContactPanelPref);
+  const [rightPanelTab, setRightPanelTab] = useState<'profile' | 'media'>('profile');
+  const pendingAssetJumpRef = useRef<{ conversationId: string; messageId: string } | null>(null);
   const [showListFilters, setShowListFilters] = useState(false);
   const [showMobileChatActions, setShowMobileChatActions] = useState(false);
   const [showComposerTools, setShowComposerTools] = useState(false);
@@ -2448,6 +2451,44 @@ export const Conversations: React.FC<ConversationsProps> = ({
       toast.info('Pesan yang dikutip belum termuat atau berada di luar riwayat');
     }
   };
+
+  useEffect(() => {
+    const pending = pendingAssetJumpRef.current;
+    if (!pending || selectedConversation?.id !== pending.conversationId) return;
+    if (messages.some((m) => m.id === pending.messageId)) {
+      pendingAssetJumpRef.current = null;
+      setTimeout(() => handleJumpToMessage(pending.messageId), 120);
+    }
+  }, [messages, selectedConversation?.id]);
+
+  const handleJumpToAssetMessage = useCallback(
+    async (conversationId: string, messageId: string) => {
+      if (selectedConversation?.id === conversationId) {
+        handleJumpToMessage(messageId);
+        return;
+      }
+      pendingAssetJumpRef.current = { conversationId, messageId };
+      const inList = conversations.find((c) => c.id === conversationId);
+      if (inList) {
+        setSelectedConversation(inList);
+        return;
+      }
+      try {
+        const list = await api.getConversations();
+        const fetched = list.find((c) => c.id === conversationId);
+        if (fetched) {
+          setSelectedConversation(fetched);
+        } else {
+          pendingAssetJumpRef.current = null;
+          toast.info('Percakapan sumber aset media belum ditemukan.');
+        }
+      } catch {
+        pendingAssetJumpRef.current = null;
+        toast.error('Tidak dapat membuka percakapan sumber aset media tersebut.');
+      }
+    },
+    [conversations, selectedConversation?.id, toast]
+  );
 
   const participantsLookup = useMemo(() => {
     const map = new Map<string, ParticipantLookupEntry>();
@@ -5976,11 +6017,39 @@ export const Conversations: React.FC<ConversationsProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => toggleContactPanel()}
-                    title={showContactPanel ? 'Tutup Detail Kontak' : 'Buka Detail Kontak'}
+                    onClick={() => {
+                      if (showContactPanel && rightPanelTab === 'media') {
+                        toggleContactPanel(false);
+                      } else {
+                        setRightPanelTab('media');
+                        toggleContactPanel(true);
+                      }
+                    }}
+                    title="Lihat Aset Media Percakapan & Sesi Channel"
+                    className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors ${
+                      showContactPanel && rightPanelTab === 'media'
+                        ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                        : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-700'
+                    }`}
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    <span className="hidden xl:inline">Aset Media</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (showContactPanel && rightPanelTab === 'profile') {
+                        toggleContactPanel(false);
+                      } else {
+                        setRightPanelTab('profile');
+                        toggleContactPanel(true);
+                      }
+                    }}
+                    title={showContactPanel && rightPanelTab === 'profile' ? 'Tutup Detail Kontak' : 'Buka Detail Kontak'}
                     className="h-7 w-7 rounded-md border border-gray-200 bg-white hover:bg-gray-50 text-gray-600 inline-flex items-center justify-center shrink-0"
                   >
-                    {showContactPanel ? (
+                    {showContactPanel && rightPanelTab === 'profile' ? (
                       <PanelRightClose className="w-3.5 h-3.5" />
                     ) : (
                       <PanelRightOpen className="w-3.5 h-3.5" />
@@ -6158,6 +6227,19 @@ export const Conversations: React.FC<ConversationsProps> = ({
                                 type="button"
                                 onClick={() => {
                                   setShowMobileChatActions(false);
+                                  setRightPanelTab('media');
+                                  toggleContactPanel(true);
+                                }}
+                                className="w-full h-8 px-2.5 rounded border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-[11px] font-semibold flex items-center gap-2"
+                              >
+                                <FolderOpen className="w-3.5 h-3.5 text-indigo-600" />
+                                <span>Lihat Aset Media</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowMobileChatActions(false);
+                                  setRightPanelTab('profile');
                                   toggleContactPanel(true);
                                 }}
                                 className="w-full h-8 px-2.5 rounded border border-indigo-200 bg-indigo-50 text-indigo-700 text-[11px] font-semibold flex items-center gap-2"
@@ -6174,10 +6256,37 @@ export const Conversations: React.FC<ConversationsProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => toggleContactPanel()}
+                    onClick={() => {
+                      if (showContactPanel && rightPanelTab === 'media') {
+                        toggleContactPanel(false);
+                      } else {
+                        setRightPanelTab('media');
+                        toggleContactPanel(true);
+                      }
+                    }}
+                    title="Lihat Aset Media"
+                    className={`h-8 w-8 rounded-md border inline-flex items-center justify-center shrink-0 transition-colors ${
+                      showContactPanel && rightPanelTab === 'media'
+                        ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                        : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-600'
+                    }`}
+                  >
+                    <FolderOpen className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (showContactPanel && rightPanelTab === 'profile') {
+                        toggleContactPanel(false);
+                      } else {
+                        setRightPanelTab('profile');
+                        toggleContactPanel(true);
+                      }
+                    }}
                     title={showContactPanel ? 'Tutup Detail Kontak' : 'Buka Detail Kontak'}
                     className={`h-8 w-8 rounded-md border inline-flex items-center justify-center shrink-0 transition-colors ${
-                      showContactPanel
+                      showContactPanel && rightPanelTab === 'profile'
                         ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
                         : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-600'
                     }`}
@@ -6746,6 +6855,17 @@ export const Conversations: React.FC<ConversationsProps> = ({
                     typeof msgMeta?.guestUrl === 'string' && msgMeta.guestUrl.trim()
                       ? msgMeta.guestUrl.trim()
                       : null;
+                  const recordingRawUrl = String(
+                    msg.mediaUrl || msgMeta?.recordingUrl || ''
+                  ).trim();
+                  const hasRecording = Boolean(recordingRawUrl);
+                  const recMediaKind =
+                    msg.mediaType === 'video' || msgMeta?.recordingMediaKind === 'video'
+                      ? 'video'
+                      : 'audio';
+                  const recUrl = hasRecording ? resolveMediaUrl(recordingRawUrl) : '';
+                  const recFileName =
+                    msg.mediaName || msgMeta?.recordingFileName || `rekaman-${msg.id}`;
 
                   return (
                     <React.Fragment key={msg.id}>
@@ -6759,7 +6879,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                         className="flex justify-center py-1"
                       >
                         <div
-                          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs shadow-2xs max-w-[92%] ${
+                          className={`flex flex-col gap-2 px-3 py-2 rounded-lg border text-xs shadow-2xs max-w-[92%] sm:max-w-md ${
                             isMissedOrFailed
                               ? 'bg-rose-50 border-rose-200 text-rose-800'
                               : callStatus === 'ACTIVE'
@@ -6767,42 +6887,100 @@ export const Conversations: React.FC<ConversationsProps> = ({
                               : 'bg-white border-slate-200 text-slate-700'
                           }`}
                         >
-                          <span
-                            className={`w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 ${
-                              isMissedOrFailed
-                                ? 'bg-rose-100 text-rose-700'
-                                : isVideoCall
-                                ? 'bg-indigo-100 text-indigo-700'
-                                : 'bg-emerald-100 text-emerald-700'
-                            }`}
-                          >
-                            {isVideoCall ? (
-                              <Video className="w-3.5 h-3.5" />
-                            ) : (
-                              <Phone className="w-3.5 h-3.5" />
-                            )}
-                          </span>
-                          <div className="min-w-0">
-                            <span className="font-medium">{msg.body}</span>
-                            <span className="text-[10px] font-mono text-slate-400 ml-2">
-                              {callTime}
-                            </span>
-                          </div>
-                          {callGuestUrl && (callStatus === 'RINGING' || callStatus === 'INITIATED' || callStatus === 'ACTIVE') && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                void navigator.clipboard
-                                  ?.writeText(callGuestUrl)
-                                  .then(() => toast.success('Tautan panggilan disalin.'))
-                                  .catch(() => {});
-                              }}
-                              title="Salin tautan ruang panggilan"
-                              className="h-6 px-2 rounded border border-slate-200 bg-white hover:bg-slate-50 text-[10px] font-medium text-slate-700 inline-flex items-center gap-1 shrink-0"
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 ${
+                                isMissedOrFailed
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : isVideoCall
+                                  ? 'bg-indigo-100 text-indigo-700'
+                                  : 'bg-emerald-100 text-emerald-700'
+                              }`}
                             >
-                              <Copy className="w-3 h-3" />
-                              <span>Salin</span>
-                            </button>
+                              {isVideoCall ? (
+                                <Video className="w-3.5 h-3.5" />
+                              ) : (
+                                <Phone className="w-3.5 h-3.5" />
+                              )}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <span className="font-medium">{msg.body}</span>
+                              <span className="text-[10px] font-mono text-slate-400 ml-2">
+                                {callTime}
+                              </span>
+                            </div>
+                            {callGuestUrl && (callStatus === 'RINGING' || callStatus === 'INITIATED' || callStatus === 'ACTIVE') && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void navigator.clipboard
+                                    ?.writeText(callGuestUrl)
+                                    .then(() => toast.success('Tautan panggilan disalin.'))
+                                    .catch(() => {});
+                                }}
+                                title="Salin tautan ruang panggilan"
+                                className="h-6 px-2 rounded border border-slate-200 bg-white hover:bg-slate-50 text-[10px] font-medium text-slate-700 inline-flex items-center gap-1 shrink-0"
+                              >
+                                <Copy className="w-3 h-3" />
+                                <span>Salin</span>
+                              </button>
+                            )}
+                          </div>
+
+                          {hasRecording && (
+                            <div className="pt-2 border-t border-slate-200/80 space-y-1.5">
+                              <div className="flex items-center justify-between gap-2 text-[10px] text-slate-600">
+                                <span className="inline-flex items-center gap-1 font-semibold text-indigo-700">
+                                  <Play className="w-3 h-3" />
+                                  <span>
+                                    {recMediaKind === 'video' ? 'Rekaman Video Call' : 'Rekaman Telepon'}
+                                    {msgMeta?.recordedByAgentName ? ` • ${msgMeta.recordedByAgentName}` : ''}
+                                  </span>
+                                </span>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  {recMediaKind === 'video' && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setLightboxMedia({
+                                          url: recUrl,
+                                          name: recFileName,
+                                          type: 'video',
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-0.5 text-indigo-600 hover:underline font-medium"
+                                    >
+                                      <Maximize2 className="w-2.5 h-2.5" />
+                                      <span>Perbesar</span>
+                                    </button>
+                                  )}
+                                  <a
+                                    href={recUrl}
+                                    download={recFileName}
+                                    className="inline-flex items-center gap-0.5 text-slate-600 hover:text-indigo-700"
+                                  >
+                                    <Download className="w-2.5 h-2.5" />
+                                    <span>Unduh</span>
+                                  </a>
+                                </div>
+                              </div>
+                              {recMediaKind === 'video' ? (
+                                <video
+                                  src={recUrl}
+                                  controls
+                                  playsInline
+                                  preload="metadata"
+                                  className="w-full max-h-56 rounded border border-slate-200 bg-black"
+                                />
+                              ) : (
+                                <audio
+                                  src={recUrl}
+                                  controls
+                                  preload="metadata"
+                                  className="w-full h-8"
+                                />
+                              )}
+                            </div>
                           )}
                         </div>
                       </div>
@@ -10275,7 +10453,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
         </div>
       )}
 
-      {/* Right Contact Profile (Collapsible: drawer on <xl, docked column on xl+) */}
+      {/* Right Contact Profile / Media Assets (Collapsible: drawer on <xl, docked column on xl+) */}
       {showContactPanel && selectedConversation?.contact && (
         <>
           <div
@@ -10284,19 +10462,51 @@ export const Conversations: React.FC<ConversationsProps> = ({
             aria-hidden="true"
           />
           <div className="absolute inset-y-0 right-0 z-30 w-full sm:w-80 xl:static xl:z-auto xl:w-80 border-l border-gray-200 bg-white px-4 pb-5 flex flex-col shrink-0 overflow-y-auto min-h-0 shadow-xl xl:shadow-none">
-          <div className="sticky top-0 z-10 bg-white/95 backdrop-blur -mx-4 px-4 py-3 mb-3 border-b border-gray-100 flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
-              Detail Kontak
-            </span>
+          <div className="sticky top-0 z-10 bg-white/95 backdrop-blur -mx-4 px-3 py-2.5 mb-3 border-b border-gray-100 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-gray-100 border border-gray-200 min-w-0">
+              <button
+                type="button"
+                onClick={() => setRightPanelTab('profile')}
+                className={`h-7 px-2.5 rounded-md text-[11px] font-semibold transition-colors truncate ${
+                  rightPanelTab === 'profile'
+                    ? 'bg-white text-indigo-700 shadow-2xs'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                Detail Kontak
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightPanelTab('media')}
+                className={`h-7 px-2.5 rounded-md text-[11px] font-semibold transition-colors inline-flex items-center gap-1 truncate ${
+                  rightPanelTab === 'media'
+                    ? 'bg-white text-indigo-700 shadow-2xs'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                <FolderOpen className="w-3 h-3 shrink-0" />
+                <span>Aset Media</span>
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => toggleContactPanel(false)}
-              title="Tutup Detail Kontak"
-              className="p-1.5 -mr-1 rounded-md hover:bg-gray-100 text-gray-500"
+              title="Tutup Panel Samping"
+              className="p-1.5 -mr-1 rounded-md hover:bg-gray-100 text-gray-500 shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
+
+          {rightPanelTab === 'media' ? (
+            <ConversationMediaAssetsPanel
+              conversation={selectedConversation}
+              resolveMediaUrl={resolveMediaUrl}
+              onPreviewLightbox={(media) => setLightboxMedia(media)}
+              onJumpToAssetMessage={(convId, msgId) => void handleJumpToAssetMessage(convId, msgId)}
+            />
+          ) : (
+            <>
 
           <div className="text-center pb-4 border-b border-gray-200">
             <ContactAvatar
@@ -11218,11 +11428,15 @@ export const Conversations: React.FC<ConversationsProps> = ({
               const activityTimeline = messages
                 .filter((m) => {
                   const mm = parseChatMessageMeta(m);
+                  const isRecordedCall =
+                    (m.messageType === 'CALL' || mm?.kind === 'CALL') &&
+                    Boolean(m.mediaUrl || mm?.recordingUrl);
                   return (
                     m.messageType === 'ACTIVITY' ||
                     mm?.kind === 'ACTIVITY' ||
                     m.messageType === 'NOTE' ||
-                    m.messageType === 'CSAT'
+                    m.messageType === 'CSAT' ||
+                    isRecordedCall
                   );
                 })
                 .slice()
@@ -11253,13 +11467,17 @@ export const Conversations: React.FC<ConversationsProps> = ({
                     <div className="px-3 pb-3 pt-2 border-t border-gray-100 bg-gray-50/60">
                       {activityTimeline.length === 0 ? (
                         <p className="text-[11px] text-gray-400">
-                          Belum ada aktivitas tercatat (ubah status, penugasan agent, label, sematan, atau CSAT).
+                          Belum ada aktivitas tercatat (ubah status, penugasan agent, label, sematan, rekaman call, atau CSAT).
                         </p>
                       ) : (
                         <div className="space-y-1.5 max-h-64 overflow-y-auto pr-0.5">
                           {activityTimeline.map((act) => {
                             const actMeta = parseChatMessageMeta(act);
+                            const isRecordedCall =
+                              (act.messageType === 'CALL' || actMeta?.kind === 'CALL') &&
+                              Boolean(act.mediaUrl || actMeta?.recordingUrl);
                             const actor =
+                              actMeta?.recordedByAgentName ||
                               actMeta?.actorName ||
                               act.senderName ||
                               (act.messageType === 'CSAT' ? 'Sistem CSAT' : 'Agent');
@@ -11268,6 +11486,8 @@ export const Conversations: React.FC<ConversationsProps> = ({
                                 ? `menulis catatan internal: "${act.body}"`
                                 : act.messageType === 'CSAT'
                                 ? 'mengirim tautan survei CSAT'
+                                : isRecordedCall
+                                ? `menyimpan rekaman ${actMeta?.recordingMediaKind === 'video' ? 'video call' : 'telepon'}: ${act.body}`
                                 : act.body;
                             return (
                               <button
@@ -11327,6 +11547,8 @@ export const Conversations: React.FC<ConversationsProps> = ({
               </button>
             )}
           </div>
+            </>
+          )}
         </div>
         </>
       )}

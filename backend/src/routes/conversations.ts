@@ -5228,4 +5228,206 @@ export default async function conversationsRouter(fastify: FastifyInstance) {
       return reply.status(500).send({ success: false, error: err.message });
     }
   });
+
+  // GET media assets for current conversation or currently opened channel/session
+  fastify.get<{
+    Querystring: {
+      scope?: 'conversation' | 'session';
+      conversationId?: string;
+      channel?: string;
+      wahaSession?: string;
+      channelAccountId?: string;
+      type?: 'all' | 'recording' | 'video' | 'image' | 'audio' | 'document';
+      limit?: string;
+    };
+  }>(
+    '/media-assets',
+    { preHandler: requirePermission('conversations') },
+    async (req, reply) => {
+      try {
+        const companyId = getRequestCompanyId(req);
+        const scope = req.query?.scope === 'session' ? 'session' : 'conversation';
+        const conversationId = String(req.query?.conversationId || '').trim();
+        const typeFilter = String(req.query?.type || 'all').toLowerCase();
+        const rawLimit = Number.parseInt(String(req.query?.limit || '120'), 10);
+        const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 250) : 120;
+
+        let targetChannel = String(req.query?.channel || '').trim().toUpperCase();
+        let targetWahaSession = String(req.query?.wahaSession || '').trim();
+        let targetChannelAccountId = String(req.query?.channelAccountId || '').trim();
+
+        if (conversationId) {
+          const [convRow] = await db
+            .select({
+              id: conversations.id,
+              channel: conversations.channel,
+              wahaSession: conversations.wahaSession,
+              channelAccountId: conversations.channelAccountId,
+            })
+            .from(conversations)
+            .where(and(eq(conversations.id, conversationId), eq(conversations.companyId, companyId)))
+            .limit(1);
+
+          if (!convRow && scope === 'conversation') {
+            return reply.status(404).send({ success: false, error: 'Percakapan tidak ditemukan' });
+          }
+          if (convRow) {
+            if (!targetChannel) targetChannel = String(convRow.channel || '').toUpperCase();
+            if (!targetWahaSession && convRow.wahaSession) {
+              targetWahaSession = convRow.wahaSession;
+            }
+            if (!targetChannelAccountId && convRow.channelAccountId) {
+              targetChannelAccountId = convRow.channelAccountId;
+            }
+          }
+        }
+
+        if (scope === 'conversation' && !conversationId) {
+          return reply.send({ success: true, data: { items: [], scope, channel: targetChannel || null } });
+        }
+
+        const msgWhereConditions: any[] = [
+          eq(chatMessages.companyId, companyId),
+          isNotNull(chatMessages.mediaUrl),
+        ];
+
+        if (scope === 'conversation') {
+          msgWhereConditions.push(eq(chatMessages.conversationId, conversationId));
+        } else {
+          if (targetChannel) {
+            msgWhereConditions.push(eq(conversations.channel, targetChannel));
+          }
+          if (targetChannelAccountId) {
+            msgWhereConditions.push(eq(conversations.channelAccountId, targetChannelAccountId));
+          } else if (targetWahaSession) {
+            msgWhereConditions.push(eq(conversations.wahaSession, targetWahaSession));
+          }
+        }
+
+        const rows = await db
+          .select({
+            id: chatMessages.id,
+            conversationId: chatMessages.conversationId,
+            messageType: chatMessages.messageType,
+            direction: chatMessages.direction,
+            channel: chatMessages.channel,
+            wahaSession: chatMessages.wahaSession,
+            senderName: chatMessages.senderName,
+            body: chatMessages.body,
+            mediaUrl: chatMessages.mediaUrl,
+            mediaType: chatMessages.mediaType,
+            mediaName: chatMessages.mediaName,
+            metadataJson: chatMessages.metadataJson,
+            createdAt: chatMessages.createdAt,
+            convIsGroup: conversations.isGroup,
+            convDisplayName: conversations.channelDisplayName,
+            convPushName: conversations.pushName,
+            convExcludeFromMetrics: conversations.excludeFromMetrics,
+            contactName: contacts.namaLengkap,
+            contactNick: contacts.namaPanggilan,
+            contactPhone: contacts.nomorWhatsapp,
+            accountName: channelAccounts.name,
+          })
+          .from(chatMessages)
+          .innerJoin(conversations, eq(chatMessages.conversationId, conversations.id))
+          .leftJoin(contacts, eq(chatMessages.contactId, contacts.id))
+          .leftJoin(channelAccounts, eq(conversations.channelAccountId, channelAccounts.id))
+          .where(and(...msgWhereConditions))
+          .orderBy(desc(chatMessages.createdAt))
+          .limit(limit * 2);
+
+        const items = [];
+        for (const row of rows) {
+          const mediaUrl = String(row.mediaUrl || '').trim();
+          if (!mediaUrl) continue;
+
+          let meta: Record<string, any> = {};
+          if (row.metadataJson) {
+            try {
+              const parsed = JSON.parse(row.metadataJson);
+              if (parsed && typeof parsed === 'object') meta = parsed;
+            } catch {
+              // ignore invalid metadata
+            }
+          }
+
+          if (meta.isDeleted || meta.revoked) continue;
+
+          const isCallRecording = Boolean(
+            row.messageType === 'CALL' || meta.kind === 'CALL' || meta.recordingUrl
+          );
+          const rawType = String(row.mediaType || '').toLowerCase();
+          const mimeType =
+            String(meta.recordingMimeType || meta.mimeType || inferMimeFromFilename(row.mediaName || mediaUrl) || '') ||
+            null;
+          let assetCategory: 'recording' | 'video' | 'image' | 'audio' | 'document' = 'document';
+          if (isCallRecording) {
+            assetCategory = 'recording';
+          } else if (rawType === 'image' || mimeType?.startsWith('image/')) {
+            assetCategory = 'image';
+          } else if (rawType === 'video' || mimeType?.startsWith('video/')) {
+            assetCategory = 'video';
+          } else if (rawType === 'audio' || mimeType?.startsWith('audio/')) {
+            assetCategory = 'audio';
+          } else {
+            assetCategory = 'document';
+          }
+
+          if (typeFilter && typeFilter !== 'all' && assetCategory !== typeFilter) {
+            continue;
+          }
+
+          const displayTitle = row.convIsGroup
+            ? row.convDisplayName || row.contactName || 'Grup'
+            : row.contactName || row.convPushName || row.convDisplayName || row.contactPhone || 'Pelanggan';
+
+          items.push({
+            id: row.id,
+            conversationId: row.conversationId,
+            contactName: displayTitle,
+            isGroup: Boolean(row.convIsGroup),
+            evaluated: !row.convExcludeFromMetrics && !row.convIsGroup,
+            channel: row.channel,
+            wahaSession: row.wahaSession || null,
+            channelAccountName: row.accountName || null,
+            messageType: row.messageType,
+            direction: row.direction as 'INBOUND' | 'OUTBOUND',
+            senderName: row.senderName || null,
+            body: row.body || null,
+            mediaUrl,
+            mediaType: row.mediaType || (mimeType?.startsWith('video/') ? 'video' : mimeType?.startsWith('audio/') ? 'audio' : null),
+            mediaName: row.mediaName || meta.recordingFileName || null,
+            mimeType,
+            assetCategory,
+            isCallRecording,
+            recordingMediaKind:
+              meta.recordingMediaKind === 'video' || rawType === 'video' ? 'video' : 'audio',
+            callDurationSec:
+              typeof meta.recordingDurationSec === 'number'
+                ? meta.recordingDurationSec
+                : typeof meta.durationSec === 'number'
+                ? meta.durationSec
+                : null,
+            callId: meta.callId || null,
+            createdAt: row.createdAt.toISOString(),
+          });
+
+          if (items.length >= limit) break;
+        }
+
+        return reply.send({
+          success: true,
+          data: {
+            items,
+            scope,
+            channel: targetChannel || null,
+            wahaSession: targetWahaSession || null,
+            channelAccountId: targetChannelAccountId || null,
+          },
+        });
+      } catch (err: any) {
+        return reply.status(err?.statusCode || 500).send({ success: false, error: err.message });
+      }
+    }
+  );
 }

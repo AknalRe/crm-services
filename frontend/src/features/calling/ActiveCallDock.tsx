@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Copy,
+  Disc,
   GripHorizontal,
   Maximize2,
   Mic,
@@ -11,6 +12,7 @@ import {
   PhoneOff,
   PictureInPicture2,
   RefreshCw,
+  Square,
   Users,
   Video,
   VideoOff,
@@ -34,6 +36,10 @@ interface ActiveCallDockProps {
   isScreenSharing: boolean;
   isExpanded: boolean;
   iceWarning?: string | null;
+  isRecording?: boolean;
+  recordingSec?: number;
+  isUploadingRecording?: boolean;
+  onToggleRecording?: () => void;
   onToggleExpand: () => void;
   onToggleMute: () => void;
   onToggleVideo: () => void;
@@ -69,6 +75,10 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
   isScreenSharing,
   isExpanded,
   iceWarning,
+  isRecording = false,
+  recordingSec = 0,
+  isUploadingRecording = false,
+  onToggleRecording,
   onToggleExpand,
   onToggleMute,
   onToggleVideo,
@@ -285,6 +295,17 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                       }`}
                     />
                     <span className="text-xs text-gray-500 font-mono">{statusText}</span>
+                    {isRecording && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-mono font-semibold ml-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-rose-600 animate-pulse" />
+                        <span>REC {formatTimer(recordingSec)}</span>
+                      </span>
+                    )}
+                    {isUploadingRecording && !isRecording && (
+                      <span className="text-[10px] font-medium text-indigo-600 ml-1">
+                        • Menyimpan rekaman...
+                      </span>
+                    )}
                     {isInPip && (
                       <span className="text-[10px] font-medium text-indigo-600 ml-1">
                         • Mode Pop-out Aktif
@@ -549,6 +570,38 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     </button>
                   </>
                 )}
+
+                {onToggleRecording && (
+                  <button
+                    type="button"
+                    disabled={isUploadingRecording}
+                    onClick={onToggleRecording}
+                    title={
+                      isRecording
+                        ? 'Hentikan & simpan rekaman ke percakapan'
+                        : 'Rekam panggilan/video call ke linimasa & aset media'
+                    }
+                    aria-label={isRecording ? 'Stop Rekam' : 'Rekam Panggilan'}
+                    className={`h-11 w-11 sm:h-9 sm:w-auto sm:px-3 rounded-full sm:rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 border transition-colors shrink-0 disabled:opacity-60 ${
+                      isRecording
+                        ? 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100'
+                        : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
+                    }`}
+                  >
+                    {isRecording ? (
+                      <Square className="w-3.5 h-3.5 fill-rose-600 text-rose-600" />
+                    ) : (
+                      <Disc className="w-4 h-4 text-rose-600" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {isRecording
+                        ? `Stop (${formatTimer(recordingSec)})`
+                        : isUploadingRecording
+                        ? 'Menyimpan...'
+                        : 'Rekam'}
+                    </span>
+                  </button>
+                )}
               </div>
 
               <button
@@ -591,6 +644,12 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
+              {isRecording && (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-mono font-semibold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-600 animate-pulse" />
+                  <span>{formatTimer(recordingSec)}</span>
+                </span>
+              )}
               <span className="text-[11px] font-mono text-gray-500 mr-1">{statusText}</span>
               {isPipSupported && (
                 <button
@@ -674,6 +733,26 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     <MonitorUp className="w-4 h-4" />
                   </button>
                 </>
+              )}
+
+              {onToggleRecording && (
+                <button
+                  type="button"
+                  disabled={isUploadingRecording}
+                  onClick={onToggleRecording}
+                  title={isRecording ? 'Hentikan & simpan rekaman' : 'Rekam panggilan'}
+                  className={`h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors disabled:opacity-60 ${
+                    isRecording
+                      ? 'bg-rose-50 border-rose-300 text-rose-700'
+                      : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
+                  }`}
+                >
+                  {isRecording ? (
+                    <Square className="w-3.5 h-3.5 fill-rose-600 text-rose-600" />
+                  ) : (
+                    <Disc className="w-4 h-4 text-rose-600" />
+                  )}
+                </button>
               )}
 
               {call.guestUrl && (

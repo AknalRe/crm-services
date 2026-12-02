@@ -4,6 +4,20 @@ import { getCurrentAuthUser, getRequestCompanyId, requirePermission } from './au
 import { resolveRequestPublicBase } from './waha';
 
 export default async function callsRouter(fastify: FastifyInstance) {
+  // Allow binary audio/video recording uploads up to server bodyLimit without base64 bloat
+  for (const mediaMime of [
+    'video/webm',
+    'audio/webm',
+    'audio/ogg',
+    'video/mp4',
+    'audio/mp4',
+    'application/octet-stream',
+  ]) {
+    fastify.addContentTypeParser(mediaMime, { parseAs: 'buffer' }, (_req, body, done) => {
+      done(null, body);
+    });
+  }
+
   // Get call settings for current company
   fastify.get(
     '/config',
@@ -314,6 +328,80 @@ export default async function callsRouter(fastify: FastifyInstance) {
           },
         });
         return reply.send({ success: true, data });
+      } catch (err: any) {
+        return reply.status(err?.statusCode || 500).send({ success: false, error: err.message });
+      }
+    }
+  );
+
+  // Upload call or video call recording from CRM agent side -> stored as media asset + conversation timeline
+  fastify.post<{
+    Params: { id: string };
+    Querystring: { durationSec?: string; mediaKind?: string; fileName?: string; mimeType?: string };
+    Body:
+      | Buffer
+      | {
+          base64?: string;
+          mimeType?: string;
+          fileName?: string;
+          durationSec?: number;
+          mediaKind?: 'audio' | 'video';
+        };
+  }>(
+    '/:id/recording',
+    { preHandler: requirePermission('conversations.reply', 'conversations.manage') },
+    async (req, reply) => {
+      try {
+        const companyId = getRequestCompanyId(req);
+        const user = await getCurrentAuthUser(req);
+        const rawBody = req.body;
+        const headerMime = String(req.headers['content-type'] || '')
+          .split(';')[0]
+          .trim()
+          .toLowerCase();
+
+        if (Buffer.isBuffer(rawBody)) {
+          const durationSec = Number.parseFloat(String(req.query?.durationSec || '0')) || 0;
+          const mediaKind: 'audio' | 'video' =
+            req.query?.mediaKind === 'video' || headerMime.startsWith('video/')
+              ? 'video'
+              : 'audio';
+          const data = await callService.saveCallRecording({
+            callId: req.params.id,
+            companyId,
+            agentId: user?.id || null,
+            agentName: user?.name || 'CS',
+            buffer: rawBody,
+            mimeType: req.query?.mimeType || headerMime || undefined,
+            fileName: req.query?.fileName,
+            durationSec,
+            mediaKind,
+          });
+          return reply.status(201).send({ success: true, data });
+        }
+
+        const bodyObj = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as Record<
+          string,
+          any
+        >;
+        if (!bodyObj.base64) {
+          return reply.status(400).send({
+            success: false,
+            error: 'Data rekaman panggilan kosong atau format unggahan tidak didukung.',
+          });
+        }
+        const data = await callService.saveCallRecording({
+          callId: req.params.id,
+          companyId,
+          agentId: user?.id || null,
+          agentName: user?.name || 'CS',
+          base64: String(bodyObj.base64),
+          mimeType: bodyObj.mimeType,
+          fileName: bodyObj.fileName,
+          durationSec: Number(bodyObj.durationSec || 0),
+          mediaKind: bodyObj.mediaKind === 'video' ? 'video' : 'audio',
+        });
+        return reply.status(201).send({ success: true, data });
       } catch (err: any) {
         return reply.status(err?.statusCode || 500).send({ success: false, error: err.message });
       }

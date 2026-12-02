@@ -21,6 +21,7 @@ import { parseCsatSurveyConfig, resolveCsatProfileForConversation } from './csat
 import { fromWahaChatId, normalizePhoneNumber } from './phone.utils';
 import { getActiveCompanyId, getCompanySettingMap, upsertCompanySetting } from './tenantContext';
 import { isPrivateOrInternalUrl, wahaService } from './waha.service';
+import { saveBase64MediaFile, saveMediaBufferFile } from '../routes/media';
 
 export type CallProvider = 'WEBRTC_ROOM' | 'META_CLOUD';
 export type CallMediaType = 'VOICE' | 'VIDEO';
@@ -1103,6 +1104,12 @@ export class CallService {
       guestTokenExpiresAt: row.guestTokenExpiresAt ? row.guestTokenExpiresAt.toISOString() : null,
       assignedAgentId: row.assignedAgentId,
       assignedAgentName: row.assignedAgentName,
+      recordingUrl: meta.recordingUrl || null,
+      recordingMimeType: meta.recordingMimeType || null,
+      recordingMediaKind: meta.recordingMediaKind || null,
+      recordingDurationSec:
+        typeof meta.recordingDurationSec === 'number' ? meta.recordingDurationSec : null,
+      recordingFileName: meta.recordingFileName || null,
       remoteSdpOffer: row.remoteSdpOffer || null,
       startedAt: row.startedAt.toISOString(),
       answeredAt: row.answeredAt ? row.answeredAt.toISOString() : null,
@@ -1126,6 +1133,7 @@ export class CallService {
       provider: row.provider as CallProvider,
     });
 
+    const storedSessionMeta = parseMetaJson(row.metadataJson);
     const metaObj = {
       kind: 'CALL',
       callId: row.id,
@@ -1137,8 +1145,18 @@ export class CallService {
       channel: row.channel,
       channelLabel: CHANNEL_LABELS[row.channel] || row.channel,
       agentName: row.assignedAgentName || null,
-      guestUrl: params.guestUrl || parseMetaJson(row.metadataJson).guestUrl || null,
+      guestUrl: params.guestUrl || storedSessionMeta.guestUrl || null,
       endReason: row.endReason || null,
+      ...(storedSessionMeta.recordingUrl
+        ? {
+            recordingUrl: storedSessionMeta.recordingUrl,
+            recordingMimeType: storedSessionMeta.recordingMimeType || null,
+            recordingMediaKind: storedSessionMeta.recordingMediaKind || null,
+            recordingDurationSec: storedSessionMeta.recordingDurationSec ?? null,
+            recordingFileName: storedSessionMeta.recordingFileName || null,
+            recordedByAgentName: storedSessionMeta.recordedByAgentName || null,
+          }
+        : {}),
       ...(params.extraMeta || {}),
     };
 
@@ -3142,6 +3160,167 @@ export class CallService {
 
     callSignalHub.pushToAgent(row.id, row.companyId, payload);
     return { ok: true };
+  }
+
+  public async saveCallRecording(params: {
+    callId: string;
+    companyId?: string;
+    agentId?: string | null;
+    agentName?: string | null;
+    buffer?: Buffer;
+    base64?: string;
+    mimeType?: string;
+    fileName?: string;
+    durationSec?: number;
+    mediaKind?: 'audio' | 'video';
+  }) {
+    const companyId = getActiveCompanyId(params.companyId);
+    const [row] = await db
+      .select()
+      .from(callSessions)
+      .where(and(eq(callSessions.id, params.callId), eq(callSessions.companyId, companyId)))
+      .limit(1);
+
+    if (!row) {
+      const err: any = new Error('Sesi panggilan tidak ditemukan.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const [conv] = await db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.id, row.conversationId))
+      .limit(1);
+    const [contact] = await db
+      .select()
+      .from(contacts)
+      .where(eq(contacts.id, row.contactId))
+      .limit(1);
+
+    const mediaKind: 'audio' | 'video' =
+      params.mediaKind === 'video' || String(params.mimeType || '').toLowerCase().startsWith('video/')
+        ? 'video'
+        : 'audio';
+    const cleanMime = String(params.mimeType || (mediaKind === 'video' ? 'video/webm' : 'audio/webm'))
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    const durationSec = Math.max(0, Math.round(Number(params.durationSec || 0)));
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const defaultExt = mediaKind === 'video' ? '.webm' : '.weba';
+    const originalFileName =
+      String(params.fileName || '').trim() ||
+      `rekaman-${mediaKind === 'video' ? 'vc' : 'telepon'}-${stamp}${defaultExt}`;
+    const contactName =
+      conv?.channelDisplayName || contact?.namaLengkap || contact?.nomorWhatsapp || 'Pelanggan';
+    const chLabel = CHANNEL_LABELS[row.channel] || row.channel;
+    const channelBadge = row.wahaSession ? `${chLabel} • ${row.wahaSession}` : chLabel;
+    const recorderName = params.agentName || row.assignedAgentName || 'CS';
+
+    const metadata = {
+      companyId,
+      conversationId: row.conversationId,
+      contactId: row.contactId,
+      contactName,
+      channel: row.channel,
+      sessionName: row.wahaSession || undefined,
+      senderName: recorderName,
+      source: 'UPLOAD' as const,
+      originalFileName,
+      label: channelBadge,
+    };
+
+    const saved = params.buffer
+      ? await saveMediaBufferFile({
+          buffer: params.buffer,
+          mimeType: cleanMime,
+          fileName: originalFileName,
+          maxBytes: 48 * 1024 * 1024,
+          fallbackExt: defaultExt,
+          metadata,
+        })
+      : await saveBase64MediaFile({
+          base64: String(params.base64 || ''),
+          mimeType: cleanMime,
+          fileName: originalFileName,
+          maxBytes: 48 * 1024 * 1024,
+          fallbackExt: defaultExt,
+          metadata,
+        });
+
+    const existingMeta = parseMetaJson(row.metadataJson);
+    const prevRecordings: Array<Record<string, any>> = Array.isArray(existingMeta.recordings)
+      ? existingMeta.recordings
+      : [];
+    const newRecEntry = {
+      url: saved.relativeUrl,
+      mimeType: saved.mimeType,
+      mediaKind,
+      fileName: originalFileName,
+      durationSec,
+      recordedByAgentId: params.agentId || null,
+      recordedByAgentName: recorderName,
+      createdAt: new Date().toISOString(),
+    };
+    const nextSessionMeta = {
+      ...existingMeta,
+      recordingUrl: saved.relativeUrl,
+      recordingMimeType: saved.mimeType,
+      recordingMediaKind: mediaKind,
+      recordingFileName: originalFileName,
+      recordingDurationSec: durationSec,
+      recordedByAgentName: recorderName,
+      recordings: [...prevRecordings, newRecEntry],
+    };
+
+    const now = new Date();
+    const [updatedSession] = await db
+      .update(callSessions)
+      .set({
+        metadataJson: JSON.stringify(nextSessionMeta),
+        updatedAt: now,
+      })
+      .where(eq(callSessions.id, row.id))
+      .returning();
+
+    // Ensure a timeline CALL message exists & attach the playable recording to the conversation session
+    const chatMessageId = await this.upsertCallChatMessage({
+      sessionRow: updatedSession,
+      extraMeta: {
+        recordingUrl: saved.relativeUrl,
+        recordingMimeType: saved.mimeType,
+        recordingMediaKind: mediaKind,
+        recordingFileName: originalFileName,
+        recordingDurationSec: durationSec,
+        recordedByAgentName: recorderName,
+      },
+    });
+
+    await db
+      .update(chatMessages)
+      .set({
+        mediaUrl: saved.relativeUrl,
+        mediaType: mediaKind,
+        mediaName: originalFileName,
+      })
+      .where(eq(chatMessages.id, chatMessageId));
+
+    const hydrated = await this.hydrateCallSession(updatedSession);
+    liveEvents.emitForCompany(companyId, 'conversations:update', {
+      conversationId: row.conversationId,
+      channel: row.channel,
+    });
+    liveEvents.emitForCompany(companyId, 'calls:update', {
+      action: 'recording_saved',
+      call: hydrated,
+      recording: newRecEntry,
+    });
+
+    return {
+      ...newRecEntry,
+      call: hydrated,
+    };
   }
 
   public async findCallIdByGuestToken(token: string): Promise<{ id: string; companyId: string } | null> {

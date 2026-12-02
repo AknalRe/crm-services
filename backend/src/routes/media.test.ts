@@ -184,8 +184,17 @@ test('inferMimeFromFilename and archive saving support rar, 7z, tar, gz, and cus
   });
   assert.ok(savedCdr.filename.endsWith('.cdr'), savedCdr.filename);
 
+  const savedRecAudio = await saveMediaBufferFile({
+    buffer: Buffer.from('WEBM-AUDIO-DEMO'),
+    mimeType: 'audio/webm',
+    fileName: 'rekaman-telepon.weba',
+  });
+  assert.ok(savedRecAudio.filename.endsWith('.weba'), savedRecAudio.filename);
+  assert.equal(savedRecAudio.mimeType, 'audio/webm');
+  assert.equal(inferMimeFromFilename('rekaman-vc.webm'), 'video/webm');
+
   const uploadsDir = resolveUploadsDir();
-  for (const name of [savedRar.filename, savedCdr.filename]) {
+  for (const name of [savedRar.filename, savedCdr.filename, savedRecAudio.filename]) {
     await fs.promises.unlink(path.join(uploadsDir, name)).catch(() => {});
     await fs.promises.unlink(path.join(uploadsDir, '.meta', `${name}.json`)).catch(() => {});
   }

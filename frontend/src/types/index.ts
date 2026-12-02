@@ -319,6 +319,12 @@ export interface ChatMessageMetadata {
   agentName?: string | null;
   guestUrl?: string | null;
   endReason?: string | null;
+  recordingUrl?: string | null;
+  recordingMimeType?: string | null;
+  recordingMediaKind?: 'audio' | 'video' | string | null;
+  recordingDurationSec?: number | null;
+  recordingFileName?: string | null;
+  recordedByAgentName?: string | null;
   action?: string;
   actorId?: string | null;
   actorName?: string | null;
@@ -1543,6 +1549,11 @@ export interface CallSessionItem {
   guestTokenExpiresAt?: string | null;
   assignedAgentId?: string | null;
   assignedAgentName?: string | null;
+  recordingUrl?: string | null;
+  recordingMimeType?: string | null;
+  recordingMediaKind?: 'audio' | 'video' | null;
+  recordingDurationSec?: number | null;
+  recordingFileName?: string | null;
   remoteSdpOffer?: string | null;
   startedAt: string;
   answeredAt?: string | null;
@@ -1577,6 +1588,31 @@ export interface CallSignalPayload {
   videoEnabled?: boolean;
   screenSharing?: boolean;
   sentAt: string;
+}
+
+export interface ConversationMediaAssetItem {
+  id: string;
+  conversationId: string;
+  contactName: string;
+  isGroup: boolean;
+  evaluated: boolean;
+  channel: string;
+  wahaSession?: string | null;
+  channelAccountName?: string | null;
+  messageType: string;
+  direction: 'INBOUND' | 'OUTBOUND';
+  senderName?: string | null;
+  body?: string | null;
+  mediaUrl: string;
+  mediaType?: string | null;
+  mediaName?: string | null;
+  mimeType?: string | null;
+  assetCategory: 'recording' | 'video' | 'image' | 'audio' | 'document';
+  isCallRecording: boolean;
+  recordingMediaKind?: 'audio' | 'video';
+  callDurationSec?: number | null;
+  callId?: string | null;
+  createdAt: string;
 }
 
 export interface PublicCallInfo {

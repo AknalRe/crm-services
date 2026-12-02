@@ -2144,6 +2144,56 @@ export const api = {
     const res = await client.post(`/public/calls/${encodeURIComponent(token)}/feedback`, payload);
     return res.data.data;
   },
+  uploadCallRecording: async (
+    callId: string,
+    payload: {
+      blob: Blob;
+      durationSec: number;
+      mediaKind: 'audio' | 'video';
+      fileName: string;
+    }
+  ): Promise<{
+    url: string;
+    mimeType: string;
+    mediaKind: 'audio' | 'video';
+    fileName: string;
+    durationSec: number;
+    call: import('../types').CallSessionItem;
+  }> => {
+    const mimeType =
+      (payload.blob.type || (payload.mediaKind === 'video' ? 'video/webm' : 'audio/webm'))
+        .split(';')[0]
+        .trim() || 'video/webm';
+    const res = await client.post(`/calls/${callId}/recording`, payload.blob, {
+      headers: { 'Content-Type': mimeType },
+      params: {
+        durationSec: Math.round(payload.durationSec),
+        mediaKind: payload.mediaKind,
+        fileName: payload.fileName,
+        mimeType,
+      },
+      timeout: 120_000,
+    });
+    return res.data.data;
+  },
+  listConversationMediaAssets: async (params: {
+    scope: 'conversation' | 'session';
+    conversationId?: string;
+    channel?: string;
+    wahaSession?: string;
+    channelAccountId?: string;
+    type?: string;
+    limit?: number;
+  }): Promise<{
+    items: import('../types').ConversationMediaAssetItem[];
+    scope: 'conversation' | 'session';
+    channel?: string | null;
+    wahaSession?: string | null;
+    channelAccountId?: string | null;
+  }> => {
+    const res = await client.get('/conversations/media-assets', { params });
+    return res.data.data;
+  },
   getCallAnalytics: async (params?: {
     period?: string;
     channel?: string;

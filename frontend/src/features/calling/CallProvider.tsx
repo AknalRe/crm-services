@@ -13,6 +13,7 @@ import { useToast } from '../../components/ui/ToastProvider';
 import { ringtonePlayer } from './ringtone';
 import { WebRtcCallEngine, WebRtcConnectionState } from './webrtcEngine';
 import { MultiPeerWebRtcEngine, RemotePeerState } from './multiPeerEngine';
+import { CallSessionRecorder } from './callRecorder';
 import { IncomingCallModal } from './IncomingCallModal';
 import { ActiveCallDock } from './ActiveCallDock';
 
@@ -44,6 +45,10 @@ interface CallContextValue {
   toggleVideo: () => Promise<void>;
   toggleScreenShare: () => Promise<void>;
   switchCamera: () => Promise<void>;
+  isRecording: boolean;
+  recordingSec: number;
+  isUploadingRecording: boolean;
+  toggleRecording: () => Promise<void>;
 }
 
 const CallContext = createContext<CallContextValue | null>(null);
@@ -124,15 +129,129 @@ export const CallProvider: React.FC<CallProviderProps> = ({
   const [isExpanded, setIsExpanded] = useState(false);
   const [iceWarning, setIceWarning] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
+  const [isUploadingRecording, setIsUploadingRecording] = useState(false);
 
   const engineRef = useRef<WebRtcCallEngine | null>(null);
   const groupEngineRef = useRef<MultiPeerWebRtcEngine | null>(null);
+  const recorderRef = useRef<CallSessionRecorder | null>(null);
+  const recordingCallIdRef = useRef<string | null>(null);
   const activeEngineCallIdRef = useRef<string | null>(null);
   const activeCallRef = useRef<CallSessionItem | null>(null);
   const incomingCallRef = useRef<CallSessionItem | null>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
+  const remotePeersRef = useRef<RemotePeerState[]>([]);
 
   activeCallRef.current = activeCall;
   incomingCallRef.current = incomingCall;
+  localStreamRef.current = localStream;
+  remoteStreamRef.current = remoteStream;
+  remotePeersRef.current = remotePeers;
+
+  useEffect(() => {
+    if (recorderRef.current) {
+      recorderRef.current.updateSources({
+        localStream,
+        remoteStream,
+        remotePeers,
+      });
+    }
+  }, [localStream, remoteStream, remotePeers]);
+
+  const stopAndUploadRecording = useCallback(
+    async (callIdOverride?: string | null) => {
+      const rec = recorderRef.current;
+      const targetCallId = callIdOverride || recordingCallIdRef.current || activeCallRef.current?.id;
+      if (!rec) return;
+
+      recorderRef.current = null;
+      recordingCallIdRef.current = null;
+      setIsRecording(false);
+      setRecordingSec(0);
+
+      const result = await rec.stop().catch(() => null);
+      if (!result || !targetCallId) return;
+
+      setIsUploadingRecording(true);
+      toast.info('Menyimpan rekaman panggilan ke linimasa & aset media...');
+      try {
+        await api.uploadCallRecording(targetCallId, {
+          blob: result.blob,
+          durationSec: result.durationSec,
+          mediaKind: result.mediaKind,
+          fileName: result.fileName,
+        });
+        toast.success('Rekaman panggilan berhasil disimpan di percakapan.');
+      } catch (err: any) {
+        toast.error(
+          err?.response?.data?.error ||
+            err?.message ||
+            'Gagal mengunggah rekaman ke server. Mengunduh salinan lokal...'
+        );
+        try {
+          const url = URL.createObjectURL(result.blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = result.fileName;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 5000);
+        } catch {
+          // ignore download fallback error
+        }
+      } finally {
+        setIsUploadingRecording(false);
+      }
+    },
+    [toast]
+  );
+
+  const toggleRecording = useCallback(async () => {
+    const call = activeCallRef.current;
+    if (!call) return;
+
+    if (recorderRef.current) {
+      await stopAndUploadRecording(call.id);
+      return;
+    }
+
+    const hasAnyVideo = Boolean(
+      call.mediaType === 'VIDEO' ||
+        localStreamRef.current?.getVideoTracks().some((t) => t.readyState === 'live' && t.enabled) ||
+        remoteStreamRef.current?.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted) ||
+        remotePeersRef.current.some((p) =>
+          p.stream.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted)
+        )
+    );
+
+    const recorder = new CallSessionRecorder();
+    recorderRef.current = recorder;
+    recordingCallIdRef.current = call.id;
+    try {
+      await recorder.start({
+        mode: hasAnyVideo ? 'video' : 'audio',
+        localStream: localStreamRef.current,
+        remoteStream: remoteStreamRef.current,
+        remotePeers: remotePeersRef.current,
+        isGroup: Boolean(call.isGroup),
+        localName: call.assignedAgentName || 'CS',
+        remoteName: call.contactName || 'Pelanggan',
+        onElapsedChange: (sec) => setRecordingSec(sec),
+        onMaxSizeReached: () => {
+          toast.info('Ukuran rekaman mencapai batas maksimum. Menyimpan rekaman...');
+          void stopAndUploadRecording(call.id);
+        },
+      });
+      setIsRecording(true);
+      setRecordingSec(0);
+    } catch (err: any) {
+      recorderRef.current = null;
+      recordingCallIdRef.current = null;
+      setIsRecording(false);
+      toast.error(err?.message || 'Gagal memulai perekaman panggilan.');
+    }
+  }, [stopAndUploadRecording, toast]);
 
   // Keep current tab's active call UI state in sessionStorage so browser reload restores the overlay & camera mode
   useEffect(() => {
@@ -272,17 +391,23 @@ export const CallProvider: React.FC<CallProviderProps> = ({
 
       if (activeCallRef.current?.id === call.id) {
         if (call.status === 'ENDED' || call.status === 'REJECTED' || call.status === 'MISSED' || call.status === 'FAILED') {
-          cleanupEngine();
-          writeStoredCallUi(null);
-          setActiveCall(null);
-          setIsExpanded(false);
-          if (call.status === 'MISSED') {
-            toast.info(`Panggilan dengan ${call.contactName} tidak terjawab.`);
-          } else if (call.status === 'REJECTED') {
-            toast.info(`Panggilan ditolak oleh ${call.contactName}.`);
-          } else if (call.status === 'ENDED') {
-            toast.info(`Panggilan dengan ${call.contactName} selesai.`);
-          }
+          const finishTeardown = async () => {
+            if (recorderRef.current) {
+              await stopAndUploadRecording(call.id);
+            }
+            cleanupEngine();
+            writeStoredCallUi(null);
+            setActiveCall(null);
+            setIsExpanded(false);
+            if (call.status === 'MISSED') {
+              toast.info(`Panggilan dengan ${call.contactName} tidak terjawab.`);
+            } else if (call.status === 'REJECTED') {
+              toast.info(`Panggilan ditolak oleh ${call.contactName}.`);
+            } else if (call.status === 'ENDED') {
+              toast.info(`Panggilan dengan ${call.contactName} selesai.`);
+            }
+          };
+          void finishTeardown();
         } else {
           setActiveCall(call);
         }
@@ -661,6 +786,9 @@ export const CallProvider: React.FC<CallProviderProps> = ({
 
   const endActiveCall = useCallback(async () => {
     const target = activeCallRef.current;
+    if (recorderRef.current && target?.id) {
+      await stopAndUploadRecording(target.id);
+    }
     cleanupEngine();
     writeStoredCallUi(null);
     setActiveCall(null);
@@ -671,7 +799,7 @@ export const CallProvider: React.FC<CallProviderProps> = ({
     } catch {
       // Ignore end network errors
     }
-  }, [cleanupEngine]);
+  }, [cleanupEngine, stopAndUploadRecording]);
 
   const toggleMute = useCallback(() => {
     const next = !isMuted;
@@ -742,6 +870,10 @@ export const CallProvider: React.FC<CallProviderProps> = ({
         toggleVideo,
         toggleScreenShare,
         switchCamera,
+        isRecording,
+        recordingSec,
+        isUploadingRecording,
+        toggleRecording,
       }}
     >
       {children}
@@ -767,6 +899,10 @@ export const CallProvider: React.FC<CallProviderProps> = ({
           isScreenSharing={isScreenSharing}
           isExpanded={isExpanded}
           iceWarning={iceWarning}
+          isRecording={isRecording}
+          recordingSec={recordingSec}
+          isUploadingRecording={isUploadingRecording}
+          onToggleRecording={() => void toggleRecording()}
           onToggleExpand={() => setIsExpanded((v) => !v)}
           onToggleMute={toggleMute}
           onToggleVideo={() => void toggleVideo()}
