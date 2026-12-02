@@ -27,6 +27,7 @@ import PublicChannelConnectPage from './pages/PublicChannelConnectPage';
 import { CallProvider } from './features/calling/CallProvider';
 import LandingPage from './pages/LandingPage';
 import GuidePage from './pages/GuidePage';
+import { ReneoCrmLogo } from './components/ReneoCrmLogo';
 import api from './services/api';
 import { hasAnyPerm, hasPerm, isMenuUnlockedByLicense, getMenuLockReason } from './lib/permissions';
 import { LockedFeatureCard } from './components/ui/LockedFeatureCard';
@@ -179,9 +180,18 @@ function AppShell() {
   const landingPath = getLandingPath(currentPathname);
   const isLoginRoute = isLoginPathname(currentPathname);
 
-  const navigatePath = (targetPathname: string, hash = '', replace = false) => {
+  const buildSearchForTab = (tab: string) => {
+    if (typeof window === 'undefined' || !window.location.search) return '';
+    if (tab === 'conversations') return window.location.search;
+    const params = new URLSearchParams(window.location.search);
+    params.delete('chat');
+    const serialized = params.toString();
+    return serialized ? `?${serialized}` : '';
+  };
+
+  const navigatePath = (targetPathname: string, hash = '', replace = false, search = '') => {
     if (typeof window === 'undefined') return;
-    const nextUrl = `${targetPathname}${hash}`;
+    const nextUrl = `${targetPathname}${search}${hash}`;
     const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     if (currentUrl !== nextUrl) {
       if (replace) {
@@ -214,9 +224,10 @@ function AppShell() {
       searchParams.get('guide') === '1' ||
       isGuidePathname(window.location.pathname)
     ) {
+      const sectionFromPath = parseGuideSectionFromPathname(window.location.pathname, window.location.hash);
       setShowGuidePage(true);
       setShowLandingPage(false);
-      navigatePath(getGuidePath(window.location.pathname), '', true);
+      navigatePath(getGuidePath(window.location.pathname, sectionFromPath), '', true);
     }
 
     const onPopState = () => {
@@ -260,11 +271,14 @@ function AppShell() {
     }
     const slugToUse = companySlugOverride !== undefined ? companySlugOverride : activeCompanySlug;
     const targetPath = buildTabPath(window.location.pathname, tab, section, slugToUse);
-    if (window.location.pathname !== targetPath || window.location.hash) {
+    const nextSearch = buildSearchForTab(tab);
+    const nextUrl = `${targetPath}${nextSearch}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (currentUrl !== nextUrl) {
       if (replace) {
-        window.history.replaceState(null, '', targetPath);
+        window.history.replaceState(null, '', nextUrl);
       } else {
-        window.history.pushState(null, '', targetPath);
+        window.history.pushState(null, '', nextUrl);
       }
       setCurrentPathname(targetPath);
     }
@@ -394,14 +408,24 @@ function AppShell() {
     const companySlug = toCompanySlug(authStatus.user.companySlug, authStatus.user.companyName);
     if (isLoginRoute) {
       setShowLandingPage(false);
-      navigatePath(buildTabPath(currentPathname, currentTab, settingsSection, companySlug), '', true);
+      navigatePath(
+        buildTabPath(currentPathname, currentTab, settingsSection, companySlug),
+        '',
+        true,
+        buildSearchForTab(currentTab)
+      );
       return;
     }
     // Jika berada di workspace (bukan landing dan bukan guide), pastikan URL selalu memuat /:companySlug/:tab
     if (!showLandingPage && !showGuidePage && !isGuidePathname(currentPathname)) {
       const parsed = parseCompanyAndTabFromPathname(currentPathname);
       if (!parsed.companySlug || parsed.companySlug !== companySlug) {
-        navigatePath(buildTabPath(currentPathname, currentTab, settingsSection, companySlug), '', true);
+        navigatePath(
+          buildTabPath(currentPathname, currentTab, settingsSection, companySlug),
+          '',
+          true,
+          buildSearchForTab(currentTab)
+        );
       }
     }
   }, [authStatus?.authenticated, authStatus?.user?.companyId, authStatus?.user?.companySlug, isLoginRoute, showLandingPage, showGuidePage]);
@@ -636,7 +660,7 @@ function AppShell() {
     } catch {
       hasAuthHint = false;
     }
-    if (!hasAuthHint && !isLoginRoute) {
+    if (showLandingPage && !hasAuthHint && !isLoginRoute && !showGuidePage && !isGuidePathname(currentPathname)) {
       return (
         <LandingPage
           initialized={true}
@@ -654,8 +678,26 @@ function AppShell() {
       );
     }
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F5F6FA] text-gray-600 text-sm">
-        Memeriksa sesi CRM...
+      <div
+        role="status"
+        aria-live="polite"
+        className="min-h-screen flex flex-col items-center justify-center gap-3.5 bg-[#F8FAFC] text-[#0F172A] px-4"
+      >
+        <div className="flex items-center gap-3">
+          <ReneoCrmLogo className="w-10 h-10 rounded-[10px] shrink-0" />
+          <div className="flex flex-col">
+            <span className="text-[17px] font-bold tracking-tight text-[#0F172A] leading-tight">
+              Reneo CRM
+            </span>
+            <span className="text-xs font-medium text-[#64748B]">
+              {showGuidePage || isGuidePathname(currentPathname) ? 'Memuat panduan...' : 'Memeriksa sesi CRM...'}
+            </span>
+          </div>
+        </div>
+        <span
+          aria-hidden="true"
+          className="w-6 h-6 rounded-full border-2 border-[#E2E8F0] border-t-[#0B2A57] animate-spin"
+        />
       </div>
     );
   }

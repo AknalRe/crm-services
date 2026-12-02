@@ -994,6 +994,27 @@ export const Conversations: React.FC<ConversationsProps> = ({
     licenseInfo && !licenseInfo.isExpired && licenseInfo.features?.liveChatCrm
   );
 
+  const convStorageKey = useMemo(
+    () => `crm_active_conv_${currentUser?.companyId || 'default'}`,
+    [currentUser?.companyId]
+  );
+  const readInitialConvId = (): string | null => {
+    if (targetConversation?.conversationId) return targetConversation.conversationId;
+    if (typeof window !== 'undefined') {
+      const fromUrl = new URLSearchParams(window.location.search).get('chat')?.trim();
+      if (fromUrl) return fromUrl;
+      try {
+        const fromStorage = sessionStorage.getItem(convStorageKey)?.trim();
+        if (fromStorage) return fromStorage;
+      } catch {
+        // Ignore storage error
+      }
+    }
+    return null;
+  };
+  const pendingRestoreConvIdRef = useRef<string | null>(readInitialConvId());
+  const restoreSettledRef = useRef(false);
+  const [restoreSettled, setRestoreSettled] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedConversation, setSelectedConversation] = useState<Conversation | null>(null);
   const isCurrentConversationGroup = Boolean(
@@ -1572,16 +1593,28 @@ export const Conversations: React.FC<ConversationsProps> = ({
         setPendingNewConvIds((prev) => (prev.length > 0 ? [] : prev));
       }
 
+      const pendingId = pendingRestoreConvIdRef.current;
+      const targetId = targetConvIdRef.current;
       setConversations(data);
       setListError(null);
       setSelectedConversation((prev) => {
-        if (targetConvIdRef.current) {
-          const targeted = data.find((c) => c.id === targetConvIdRef.current);
+        if (targetId) {
+          const targeted = data.find((c) => c.id === targetId);
           if (targeted) return targeted;
         }
-        if (!prev) return null;
-        return data.find((c) => c.id === prev.id) || null;
+        if (prev) {
+          return data.find((c) => c.id === prev.id) || null;
+        }
+        if (pendingId) {
+          return data.find((c) => c.id === pendingId) || null;
+        }
+        return null;
       });
+      if (!restoreSettledRef.current) {
+        restoreSettledRef.current = true;
+        pendingRestoreConvIdRef.current = null;
+        setRestoreSettled(true);
+      }
     } catch (err: any) {
       setListError(err.response?.data?.error || err.message || 'Gagal memuat daftar percakapan');
     } finally {
@@ -2010,6 +2043,39 @@ export const Conversations: React.FC<ConversationsProps> = ({
     }
     onTargetHandled?.();
   }, [targetConversation, conversations, onTargetHandled]);
+
+  useEffect(() => {
+    if (!restoreSettled || typeof window === 'undefined') return;
+    const selectedId = selectedConversation?.id?.trim() || '';
+    try {
+      if (selectedId) {
+        sessionStorage.setItem(convStorageKey, selectedId);
+      } else {
+        sessionStorage.removeItem(convStorageKey);
+      }
+    } catch {
+      // Ignore storage error
+    }
+    const params = new URLSearchParams(window.location.search);
+    const currentChat = params.get('chat') || '';
+    if (selectedId && currentChat !== selectedId) {
+      params.set('chat', selectedId);
+      const nextSearch = params.toString();
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`
+      );
+    } else if (!selectedId && params.has('chat')) {
+      params.delete('chat');
+      const nextSearch = params.toString();
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`
+      );
+    }
+  }, [restoreSettled, selectedConversation?.id, convStorageKey]);
 
   useEffect(() => {
     const convId = selectedConversation?.id || '';

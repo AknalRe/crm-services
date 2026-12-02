@@ -56,33 +56,80 @@
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
     />
+    <style>
+      #crm-boot-splash {
+        min-height: 100vh;
+        min-height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background-color: #f8fafc;
+        color: #0f172a;
+        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        text-align: center;
+      }
+      .crm-boot-card {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        max-width: 320px;
+      }
+      .crm-boot-brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .crm-boot-title {
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: #0b2a57;
+      }
+      .crm-boot-spinner {
+        width: 22px;
+        height: 22px;
+        border-radius: 9999px;
+        border: 2.5px solid #e2e8f0;
+        border-top-color: #2563eb;
+        animation: crm-boot-spin 0.75s linear infinite;
+      }
+      .crm-boot-caption {
+        margin: 0;
+        font-size: 12.5px;
+        color: #64748b;
+        line-height: 1.5;
+      }
+      @keyframes crm-boot-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .crm-boot-spinner {
+          animation: none;
+          border-top-color: #2563eb;
+        }
+      }
+    </style>
   </head>
   <body class="bg-slate-50 text-slate-900 antialiased font-sans">
     <div id="root">
-      <main class="max-w-5xl mx-auto px-4 py-10 space-y-6">
-        <h1>Reneo CRM — Layanan Pelanggan Terpadu untuk Instagram, WhatsApp &amp; Media Sosial</h1>
-        <p>
-          Satukan pesan pelanggan dari Instagram, WhatsApp, Facebook, Threads, dan Telegram dalam satu kotak masuk bersama tim CS Anda.
-        </p>
-        <section>
-          <h2>Kenapa Kami Membuat Reneo CRM</h2>
-          <p>
-            Reneo CRM tidak dibuat karena sekadar ingin meluncurkan software baru, melainkan lahir dari pengalaman nyata tim kami sendiri saat melayani pelanggan setiap hari: chat tersebar di banyak HP, riwayat terputus saat staf berganti shift, dan chat non-pelanggan mengacaukan laporan kecepatan tim.
-          </p>
+      <main id="crm-boot-splash" role="status" aria-live="polite" aria-label="Memuat Reneo CRM">
+        <section class="crm-boot-card">
+          <span class="crm-boot-brand">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="36" height="36" aria-hidden="true">
+              <rect x="40" y="40" width="432" height="432" rx="92" fill="#0B2A57" />
+              <path d="M270 106H354C383.8 106 408 130.2 408 160V212C408 228.5 400.6 243.3 389 253.2L404 286L364.5 266H270C240.2 266 216 241.8 216 212V160C216 130.2 240.2 106 270 106Z" fill="#10B981" />
+              <path d="M168 154H292C327.3 154 356 182.7 356 218V304C356 339.3 327.3 368 292 368H186L114 408L136 359.5C116.7 348.7 104 328 104 304V218C104 182.7 132.7 154 168 154Z" fill="#FFFFFF" stroke="#0B2A57" stroke-width="18" stroke-linejoin="round" />
+            </svg>
+            <span class="crm-boot-title">Reneo CRM</span>
+          </span>
+          <span class="crm-boot-spinner" aria-hidden="true"></span>
+          <p class="crm-boot-caption">Menyiapkan ruang kerja &amp; saluran komunikasi...</p>
         </section>
-        <section>
-          <h2>Kemampuan Utama</h2>
-          <ul>
-            <li>Satu Kotak Masuk untuk Instagram, WhatsApp, Facebook, Threads, dan Telegram.</li>
-            <li>Pembagian Tugas &amp; Kontrol Akses Tim CS agar data pelanggan tetap aman.</li>
-            <li>Laporan Kecepatan Respon &amp; Survei Kepuasan yang akurat dengan filter Non-Penilaian.</li>
-            <li>Siaran Promo Terjadwal, Katalog Produk Siap Kirim, dan Asisten Balasan Otomatis 24 Jam.</li>
-          </ul>
-        </section>
-        <p>
-          <a href="./llms.txt">Panduan Ringkas (llms.txt)</a> ·
-          <a href="https://panel.reneo.my.id/order?addon=reneo-crm">Order Hosting + CRM</a>
-        </p>
       </main>
     </div>
     <script type="module" src="/src/main.tsx"></script>

@@ -39,6 +39,7 @@ import {
   UserCheck,
   Share2,
   Link2,
+  Zap,
 } from 'lucide-react';
 import { ReneoCrmLogo } from '../components/ReneoCrmLogo';
 import { Button } from '../components/ui/Button';
@@ -170,14 +171,24 @@ export const GuidePage: React.FC<GuidePageProps> = ({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') {
+      if (e.key === 'Escape' && mobileMenuOpen) {
+        setMobileMenuOpen(false);
+        return;
+      }
+      if (e.key === '/' && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA') {
         e.preventDefault();
-        document.getElementById('guide-search-input')?.focus();
+        const mobileInput = document.getElementById('guide-search-input-mobile');
+        const desktopInput = document.getElementById('guide-search-input');
+        if (desktopInput && desktopInput.offsetParent !== null) {
+          desktopInput.focus();
+        } else {
+          mobileInput?.focus();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [mobileMenuOpen]);
 
   const sections: GuideSection[] = useMemo(
     () => [
@@ -188,7 +199,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
         title: 'Memulai Cepat & Alur Kerja',
         shortTitle: 'Alur Kerja Operator (SOP)',
         badge: 'Dasar',
-        icon: RocketIcon,
+        icon: Zap,
         summary:
           'Gambaran umum sistem Reneo CRM, konsep pemisahan data per bisnis, dan alur operasional harian operator.',
         keywords: [
@@ -544,8 +555,34 @@ export const GuidePage: React.FC<GuidePageProps> = ({
               <p className="text-xs text-gray-600">
                 Gunakan baris pertama file Excel (.xlsx / .csv) sebagai judul kolom. Sistem mendukung pemetaan nama kolom berikut:
               </p>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left text-gray-700 border-collapse">
+              <div className="sm:hidden divide-y divide-gray-200 border border-gray-200 rounded-md overflow-hidden">
+                {[
+                  { col: 'nama_lengkap', req: true, ex: 'Budi Santoso', note: 'Nama lengkap pelanggan' },
+                  { col: 'nama_panggilan', req: false, ex: 'Budi', note: 'Untuk variabel {nama_panggilan}' },
+                  { col: 'whatsapp / no_hp', req: true, ex: '08123456789 / 628123456789', note: 'Otomatis dinormalisasi ke 628xxx' },
+                  { col: 'kelompok', req: false, ex: 'Retail, Grosir, Reseller', note: 'Pengelompokan utama' },
+                  { col: 'tag / segmen', req: false, ex: 'VIP, Promo-Lebaran', note: 'Pisahkan dengan koma untuk banyak tag' },
+                  { col: 'tgl_lahir', req: false, ex: '1995-08-17 / 17/08/1995', note: 'Pemicu ucapan ulang tahun otomatis' },
+                  { col: 'alamat', req: false, ex: 'Jl. Ahmad Yani No. 12, Surabaya', note: 'Untuk variabel {alamat}' },
+                ].map((item) => (
+                  <div key={item.col} className="p-3 bg-gray-50/40 space-y-1 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <code className="font-mono text-blue-700 font-semibold">{item.col}</code>
+                      <span
+                        className={`text-[11px] font-medium px-1.5 py-0.5 rounded ${
+                          item.req ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-gray-100 text-gray-600'
+                        }`}
+                      >
+                        {item.req ? 'Wajib' : 'Opsional'}
+                      </span>
+                    </div>
+                    <div className="text-gray-700">{item.note}</div>
+                    <div className="text-[11px] font-mono text-gray-500 break-words">Contoh: {item.ex}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="hidden sm:block overflow-x-auto">
+                <table className="w-full min-w-[540px] text-xs text-left text-gray-700 border-collapse">
                   <thead>
                     <tr className="bg-gray-50 border-b border-gray-200 text-gray-900 font-semibold text-[11px] uppercase tracking-wider">
                       <th className="py-2.5 px-3">Nama Kolom File</th>
@@ -1006,20 +1043,20 @@ export const GuidePage: React.FC<GuidePageProps> = ({
                 Peran &amp; Pembatasan Wewenang (RBAC):
               </div>
               <div className="divide-y divide-gray-100 text-xs">
-                <div className="p-3 flex items-start justify-between gap-4">
-                  <div className="w-28 font-semibold text-gray-900 shrink-0">Administrator</div>
+                <div className="p-3.5 flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-4">
+                  <div className="sm:w-28 font-semibold text-gray-900 shrink-0">Administrator</div>
                   <div className="text-gray-600 flex-1 leading-relaxed">
                     Akses menyeluruh: mengelola pembayaran lisensi, integrasi WhatsApp, tambah/hapus bisnis, tambah staf tim, serta ekspor dan bersihkan data.
                   </div>
                 </div>
-                <div className="p-3 flex items-start justify-between gap-4">
-                  <div className="w-28 font-semibold text-gray-900 shrink-0">Supervisor</div>
+                <div className="p-3.5 flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-4">
+                  <div className="sm:w-28 font-semibold text-gray-900 shrink-0">Supervisor</div>
                   <div className="text-gray-600 flex-1 leading-relaxed">
                     Memantau seluruh obrolan tim, melihat laporan analitik SLA/CSAT, mengatur jadwal siaran, dan membuat template balasan cepat.
                   </div>
                 </div>
-                <div className="p-3 flex items-start justify-between gap-4">
-                  <div className="w-28 font-semibold text-gray-900 shrink-0">Agen CS</div>
+                <div className="p-3.5 flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-4">
+                  <div className="sm:w-28 font-semibold text-gray-900 shrink-0">Agen CS</div>
                   <div className="text-gray-600 flex-1 leading-relaxed">
                     Fokus membalas obrolan yang ditugaskan ke dirinya, memperbarui profil pelanggan, dan menggunakan balasan cepat.
                     <strong> Dibatasi dari mengekspor seluruh database atau menghapus data sensitif.</strong>
@@ -1066,8 +1103,45 @@ export const GuidePage: React.FC<GuidePageProps> = ({
           <div className="space-y-6">
             <div className="rounded-lg border border-gray-200 bg-white overflow-hidden shadow-2xs space-y-3 p-4">
               <h4 className="text-xs sm:text-sm font-bold text-gray-900">Perbandingan Paket Lisensi Reneo CRM:</h4>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left text-gray-700 border-collapse">
+              <div className="sm:hidden space-y-2.5">
+                {[
+                  {
+                    tier: 'Starter',
+                    items: [
+                      'Batas Kuota: 1.000 kontak',
+                      'WhatsApp WAHA & Siaran Langsung',
+                      'Live Chat CRM: 1 staf',
+                    ],
+                  },
+                  {
+                    tier: 'Growth Pro',
+                    items: [
+                      'Kuota Kontak: Tanpa Batas',
+                      'Siaran Langsung & Terjadwal',
+                      'Live Chat CRM & Tim CS + SLA, CSAT, Jadwal Post',
+                    ],
+                  },
+                  {
+                    tier: 'Enterprise Suite',
+                    items: [
+                      'Kuota Kontak: Tanpa Batas',
+                      'Siaran Prioritas Antrean + RBAC Lanjut',
+                      'Lengkap (Agent AI, Omnichannel, SLA/CSAT, Story WA)',
+                    ],
+                  },
+                ].map((planCard) => (
+                  <div key={planCard.tier} className="p-3 rounded-md bg-gray-50 border border-gray-200 space-y-1.5 text-xs">
+                    <div className="font-bold text-gray-900">{planCard.tier}</div>
+                    <ul className="list-disc pl-4 space-y-1 text-gray-600">
+                      {planCard.items.map((it) => (
+                        <li key={it}>{it}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+              <div className="hidden sm:block overflow-x-auto">
+                <table className="w-full min-w-[540px] text-xs text-left text-gray-700 border-collapse">
                   <thead>
                     <tr className="bg-gray-50 border-b border-gray-200 text-gray-900 font-semibold text-[11px] uppercase tracking-wider">
                       <th className="py-2.5 px-3">Fitur Utama</th>
@@ -1154,9 +1228,9 @@ export const GuidePage: React.FC<GuidePageProps> = ({
             <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-2xs">
               <h4 className="text-xs sm:text-sm font-bold text-gray-900 flex items-center gap-1.5">
                 <HelpCircle className="w-4 h-4 text-blue-600 shrink-0" />
-                Kenapa status WhatsApp sering kembali ke STOPPED atau FAILED?
+                <span>Kenapa status WhatsApp sering kembali ke STOPPED atau FAILED?</span>
               </h4>
-              <p className="text-xs text-gray-600 leading-relaxed pl-5">
+              <p className="text-xs text-gray-600 leading-relaxed sm:pl-5">
                 Periksa koneksi internet pada ponsel utama WhatsApp. Jika ponsel mati atau kehabisan baterai,
                 server WAHA tidak dapat menerima webhook masuk. Nyalakan ponsel Anda, lalu klik tombol <strong>Restart Sesi WAHA</strong> di pengaturan WhatsApp.
               </p>
@@ -1165,9 +1239,9 @@ export const GuidePage: React.FC<GuidePageProps> = ({
             <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-2xs">
               <h4 className="text-xs sm:text-sm font-bold text-gray-900 flex items-center gap-1.5">
                 <HelpCircle className="w-4 h-4 text-blue-600 shrink-0" />
-                Kenapa pengiriman siaran berjalan berurutan dan tidak langsung terkirim serentak?
+                <span>Kenapa pengiriman siaran berjalan berurutan dan tidak langsung terkirim serentak?</span>
               </h4>
-              <p className="text-xs text-gray-600 leading-relaxed pl-5">
+              <p className="text-xs text-gray-600 leading-relaxed sm:pl-5">
                 Hal ini adalah <strong>fitur keamanan anti-banned yang disengaja</strong>. Mengirim ratusan pesan serentak dalam satu detik
                 akan memicu proteksi spam WhatsApp yang berujung pada pemblokiran nomor. Jeda dinamis memastikan pesan dikirim secara wajar menyerupai aktivitas manusia.
               </p>
@@ -1176,9 +1250,9 @@ export const GuidePage: React.FC<GuidePageProps> = ({
             <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-2xs">
               <h4 className="text-xs sm:text-sm font-bold text-gray-900 flex items-center gap-1.5">
                 <HelpCircle className="w-4 h-4 text-blue-600 shrink-0" />
-                Kontak baru tidak bertambah saat ada pesan masuk?
+                <span>Kontak baru tidak bertambah saat ada pesan masuk?</span>
               </h4>
-              <p className="text-xs text-gray-600 leading-relaxed pl-5">
+              <p className="text-xs text-gray-600 leading-relaxed sm:pl-5">
                 Periksa jumlah kontak aktif Anda di halaman Kontak. Pada paket Starter, terdapat batas 1.000 kontak.
                 Jika sudah mencapai batas tersebut, bersihkan kontak lama yang tidak aktif menggunakan fitur bulk delete,
                 atau upgrade paket lisensi ke Growth Pro untuk kuota tanpa batas.
@@ -1188,9 +1262,9 @@ export const GuidePage: React.FC<GuidePageProps> = ({
             <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-2xs">
               <h4 className="text-xs sm:text-sm font-bold text-gray-900 flex items-center gap-1.5">
                 <HelpCircle className="w-4 h-4 text-blue-600 shrink-0" />
-                Apakah pesan yang dikirim lewat Reneo CRM tetap muncul di aplikasi WhatsApp HP?
+                <span>Apakah pesan yang dikirim lewat Reneo CRM tetap muncul di aplikasi WhatsApp HP?</span>
               </h4>
-              <p className="text-xs text-gray-600 leading-relaxed pl-5">
+              <p className="text-xs text-gray-600 leading-relaxed sm:pl-5">
                 Ya! Karena sistem terhubung sebagai <em>Linked Device</em> resmi WhatsApp, seluruh riwayat percakapan yang dikirim
                 atau diterima lewat web Reneo CRM otomatis tersinkronisasi 100% dua arah dengan aplikasi WhatsApp di ponsel Anda.
               </p>
@@ -1217,22 +1291,92 @@ export const GuidePage: React.FC<GuidePageProps> = ({
     return sections.find((s) => s.id === activeSectionId) || sections[0];
   }, [sections, activeSectionId]);
 
+  const renderSidebarNav = () => (
+    <>
+      <div className="px-3.5 py-2.5 border-b border-gray-100 bg-gray-50/70 flex items-center justify-between">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+          Daftar Bab &amp; Modul
+        </span>
+        <span className="font-mono text-[11px] text-gray-500">
+          {filteredSections.length} topik
+        </span>
+      </div>
+
+      <nav aria-label="Daftar bab panduan" className="p-2.5 space-y-3.5">
+        {CATEGORIES.map((cat) => {
+          const itemsInCat = filteredSections.filter((s) => s.category === cat);
+          if (itemsInCat.length === 0) return null;
+
+          return (
+            <div key={cat} className="space-y-1">
+              <div className="px-2.5 pt-1 pb-0.5 text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                {cat}
+              </div>
+              {itemsInCat.map((sec) => {
+                const Icon = sec.icon;
+                const isActive = activeSectionId === sec.id;
+
+                return (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    onClick={() => selectSection(sec.id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`w-full min-h-[40px] md:min-h-[34px] flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-blue-50 text-blue-800 font-semibold border border-blue-200 border-l-2 border-l-blue-600'
+                        : 'text-gray-700 font-medium hover:bg-gray-100 hover:text-gray-900'
+                    }`}
+                  >
+                    <Icon
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        isActive ? 'text-blue-600' : 'text-gray-400'
+                      }`}
+                    />
+                    <span className="font-mono text-[11px] text-gray-400 shrink-0">
+                      {sec.order}.
+                    </span>
+                    <span className="truncate flex-1 text-left">
+                      {sec.shortTitle || sec.title}
+                    </span>
+                    {sec.badge && (
+                      <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 font-normal shrink-0">
+                        {sec.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })}
+
+        {filteredSections.length === 0 && (
+          <div className="p-4 text-center text-xs text-gray-500 space-y-2">
+            <p>Topik "{searchQuery}" tidak ditemukan.</p>
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="text-blue-600 font-medium hover:underline"
+            >
+              Reset pencarian
+            </button>
+          </div>
+        )}
+      </nav>
+    </>
+  );
+
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-gray-900 flex flex-col font-sans">
+    <div className="min-h-screen bg-[#F8FAFC] text-gray-900 flex flex-col font-sans overflow-x-clip">
       {/* Top Header Bar */}
-      <header className="h-14 bg-white border-b border-gray-200 px-4 sm:px-6 flex items-center justify-between gap-3 sticky top-0 z-30 shrink-0 shadow-2xs">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="h-14 bg-white border-b border-gray-200 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3 sticky top-0 z-30 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="md:hidden p-1.5 -ml-1 rounded-md text-gray-600 hover:bg-gray-100 hover:text-gray-900 shrink-0"
-            aria-label="Toggle Menu Panduan"
-          >
-            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
-          <div
-            className="flex items-center gap-2.5 min-w-0 cursor-pointer"
             onClick={onBackToApp || onBackToLanding}
+            className="flex items-center gap-2 min-w-0 rounded-md py-1 pr-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 cursor-pointer"
+            aria-label={onBackToApp ? 'Kembali ke Workspace CRM' : 'Kembali ke Halaman Utama'}
           >
             <ReneoCrmLogo className="w-6 h-6 shrink-0" />
             <div className="flex items-center gap-2 min-w-0">
@@ -1242,12 +1386,15 @@ export const GuidePage: React.FC<GuidePageProps> = ({
                 Panduan Penggunaan
               </span>
             </div>
-          </div>
+          </button>
         </div>
 
-        {/* Search Bar (Desktop) */}
-        <div className="hidden sm:flex items-center flex-1 max-w-sm mx-4">
+        {/* Search Bar (Desktop & Tablet) */}
+        <div className="hidden md:flex items-center flex-1 max-w-sm mx-4">
           <div className="relative w-full">
+            <label htmlFor="guide-search-input" className="sr-only">
+              Cari panduan penggunaan
+            </label>
             <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               id="guide-search-input"
@@ -1255,18 +1402,19 @@ export const GuidePage: React.FC<GuidePageProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari panduan (mis. WAHA, impor, anti-banned, CSAT)..."
-              className="w-full h-8 pl-8 pr-12 text-xs bg-gray-50 border border-gray-200 rounded-md text-gray-800 placeholder-gray-400 focus:outline-none focus:bg-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+              className="w-full h-9 pl-8 pr-10 text-xs bg-gray-50 border border-gray-200 rounded-md text-gray-800 placeholder-gray-500 focus:outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition-colors"
             />
             {searchQuery ? (
               <button
                 type="button"
+                aria-label="Hapus pencarian"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded inline-flex items-center justify-center text-gray-500 hover:text-gray-800 hover:bg-gray-200/70"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             ) : (
-              <kbd className="absolute right-2 top-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded text-[10px] font-mono bg-gray-200 text-gray-500 pointer-events-none">
+              <kbd className="absolute right-2 top-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded text-[10px] font-mono bg-gray-200 text-gray-600 pointer-events-none">
                 /
               </kbd>
             )}
@@ -1274,16 +1422,18 @@ export const GuidePage: React.FC<GuidePageProps> = ({
         </div>
 
         {/* Navigation Actions */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {authenticated && onBackToApp && (
             <Button
               variant="primary"
               size="sm"
               onClick={onBackToApp}
               title="Kembali ke Ruang Kerja CRM"
+              className="min-h-[38px] sm:min-h-[32px]"
             >
               <ArrowLeft className="w-3.5 h-3.5 shrink-0 mr-1" />
-              <span>Ke Workspace CRM</span>
+              <span className="sm:hidden">Workspace</span>
+              <span className="hidden sm:inline">Ke Workspace CRM</span>
             </Button>
           )}
 
@@ -1293,8 +1443,10 @@ export const GuidePage: React.FC<GuidePageProps> = ({
               size="sm"
               onClick={onBackToLanding}
               title="Kembali ke Halaman Utama"
+              aria-label="Kembali ke Halaman Utama"
+              className="min-h-[38px] sm:min-h-[32px]"
             >
-              <Home className="w-3.5 h-3.5 text-gray-500 shrink-0 mr-1" />
+              <Home className="w-3.5 h-3.5 text-gray-500 shrink-0 sm:mr-1" />
               <span className="hidden sm:inline">Halaman Utama</span>
             </Button>
           )}
@@ -1306,6 +1458,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
               onClick={() => {
                 window.location.href = '/login';
               }}
+              className="min-h-[38px] sm:min-h-[32px]"
             >
               <span>Buka CRM</span>
               <ArrowRight className="w-3.5 h-3.5 ml-1" />
@@ -1314,109 +1467,107 @@ export const GuidePage: React.FC<GuidePageProps> = ({
         </div>
       </header>
 
-      {/* Main Two-Column Container */}
-      <div className="flex-1 max-w-7xl w-full mx-auto flex min-h-0 relative">
-        {/* Mobile Search Bar */}
-        <div className="sm:hidden px-3 pt-3 bg-white border-b border-gray-200 w-full absolute top-0 left-0 z-20">
-          <div className="relative w-full pb-3">
-            <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-2.5 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari topik panduan..."
-              className="w-full h-8 pl-8 pr-7 text-xs bg-gray-50 border border-gray-200 rounded-md text-gray-800 placeholder-gray-400 focus:outline-none focus:bg-white focus:border-blue-500"
-            />
-          </div>
-        </div>
-
-        {/* Left Table of Contents Sidebar */}
-        <aside
-          className={`${
-            mobileMenuOpen ? 'block' : 'hidden'
-          } md:block w-full md:w-64 lg:w-72 bg-white border-r border-gray-200 shrink-0 absolute md:relative z-20 md:z-auto top-12 md:top-0 bottom-0 md:bottom-auto md:min-h-[calc(100vh-3.5rem)] overflow-y-auto`}
+      {/* Mobile Sticky Sub-Bar (in document flow, never overlaps article) */}
+      <div className="md:hidden sticky top-14 z-20 bg-white border-b border-gray-200 px-3 py-2 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(true)}
+          aria-expanded={mobileMenuOpen}
+          aria-controls="guide-mobile-drawer"
+          className="h-10 px-3 rounded-md border border-gray-200 bg-gray-50 hover:bg-gray-100 text-xs font-semibold text-gray-800 inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
         >
-          <div className="p-3 border-b border-gray-100 bg-gray-50/60 flex items-center justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
-              Daftar Bab &amp; Modul
-            </span>
-            <span className="font-mono text-[10px] text-gray-400">
-              {filteredSections.length} topik
-            </span>
-          </div>
+          <Menu className="w-4 h-4 text-gray-600 shrink-0" />
+          <span>Bab ({activeSection?.order || '01'})</span>
+        </button>
 
-          <nav className="p-2 space-y-3">
-            {CATEGORIES.map((cat) => {
-              const itemsInCat = filteredSections.filter((s) => s.category === cat);
-              if (itemsInCat.length === 0) return null;
+        <div className="relative flex-1 min-w-0">
+          <label htmlFor="guide-search-input-mobile" className="sr-only">
+            Cari topik panduan
+          </label>
+          <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            id="guide-search-input-mobile"
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Cari topik panduan..."
+            className="w-full h-10 pl-8 pr-9 text-xs bg-gray-50 border border-gray-200 rounded-md text-gray-800 placeholder-gray-500 focus:outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              aria-label="Hapus pencarian"
+              onClick={() => setSearchQuery('')}
+              className="absolute right-1 top-1/2 -translate-y-1/2 w-8 h-8 rounded inline-flex items-center justify-center text-gray-500 hover:text-gray-800"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
 
-              return (
-                <div key={cat} className="space-y-0.5">
-                  <div className="px-2.5 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                    {cat}
-                  </div>
-                  {itemsInCat.map((sec) => {
-                    const Icon = sec.icon;
-                    const isActive = activeSectionId === sec.id;
+      {/* Mobile Drawer Overlay */}
+      {mobileMenuOpen && (
+        <div
+          id="guide-mobile-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Daftar Bab Panduan"
+          className="fixed inset-0 z-40 md:hidden flex"
+        >
+          <div
+            className="fixed inset-0 bg-slate-900/45"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative w-80 max-w-[85vw] h-full bg-white border-r border-gray-200 flex flex-col shadow-xl overflow-y-auto z-10">
+            <div className="h-14 px-3.5 border-b border-gray-200 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <BookOpen className="w-4 h-4 text-blue-600 shrink-0" />
+                <span className="text-xs font-bold text-gray-900 truncate">Navigasi Panduan</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Tutup daftar bab"
+                className="w-10 h-10 -mr-1.5 rounded-md inline-flex items-center justify-center text-gray-500 hover:text-gray-900 hover:bg-gray-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto">{renderSidebarNav()}</div>
+          </aside>
+        </div>
+      )}
 
-                    return (
-                      <button
-                        key={sec.id}
-                        type="button"
-                        onClick={() => selectSection(sec.id)}
-                        className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                          isActive
-                            ? 'bg-blue-50 text-blue-700 font-semibold border border-blue-200/80 shadow-2xs'
-                            : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
-                        }`}
-                      >
-                        <Icon
-                          className={`w-3.5 h-3.5 shrink-0 ${
-                            isActive ? 'text-blue-600' : 'text-gray-400'
-                          }`}
-                        />
-                        <span className="font-mono text-[10px] text-gray-400 shrink-0">
-                          {sec.order}.
-                        </span>
-                        <span className="truncate flex-1 text-left">
-                          {sec.shortTitle || sec.title}
-                        </span>
-                        {sec.badge && (
-                          <span className="text-[9.5px] px-1 py-0.2 rounded bg-gray-100 text-gray-500 font-normal shrink-0">
-                            {sec.badge}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              );
-            })}
-          </nav>
+      {/* Main Two-Column Container */}
+      <div className="flex-1 max-w-7xl w-full mx-auto flex items-start min-w-0">
+        {/* Desktop Left Table of Contents Sidebar */}
+        <aside className="hidden md:block w-64 lg:w-72 bg-white border-r border-gray-200 shrink-0 sticky top-14 max-h-[calc(100vh-3.5rem)] overflow-y-auto">
+          {renderSidebarNav()}
         </aside>
 
         {/* Right Content Area */}
-        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 overflow-y-auto">
+        <main className="flex-1 min-w-0 p-3.5 sm:p-6 lg:p-8">
           {activeSection ? (
             <article className="max-w-4xl space-y-6">
               {/* Header of Section */}
-              <div className="pb-4 border-b border-gray-200 space-y-2">
+              <div className="pb-4 border-b border-gray-200 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-blue-600 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
                       {activeSection.category}
                     </span>
-                    <span className="text-xs text-gray-400">· Bab {activeSection.order}</span>
-                    <span className="font-mono text-[10.5px] text-gray-400 bg-gray-100 border border-gray-200 px-1.5 py-0.5 rounded hidden sm:inline">
+                    <span className="text-xs text-gray-500 font-mono">Bab {activeSection.order}</span>
+                    <span className="font-mono text-[11px] text-gray-500 bg-gray-100 border border-gray-200 px-1.5 py-0.5 rounded hidden sm:inline">
                       /panduan/{activeSection.id}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                     <button
                       type="button"
                       onClick={() => handleCopyShareLink(activeSection.id)}
-                      className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium border transition-colors shadow-2xs ${
+                      className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] sm:min-h-[32px] px-3 sm:px-2.5 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
                         copiedShareUrl === activeSection.id
                           ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
                           : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50 hover:text-gray-900'
@@ -1447,6 +1598,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
                           )
                         }
                         title={activeSection.tabTarget.label}
+                        className="min-h-[38px] sm:min-h-[32px]"
                       >
                         <ExternalLink className="w-3.5 h-3.5 text-blue-600 shrink-0 mr-1" />
                         <span>{activeSection.tabTarget.label}</span>
@@ -1467,7 +1619,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
               <div className="text-gray-800 space-y-4">{activeSection.content}</div>
 
               {/* Section Footer Navigation */}
-              <div className="pt-6 border-t border-gray-200 flex items-center justify-between gap-3 text-xs">
+              <div className="pt-6 border-t border-gray-200 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
                 {(() => {
                   const currentIdx = sections.findIndex((s) => s.id === activeSection.id);
                   const prevSection = currentIdx > 0 ? sections[currentIdx - 1] : null;
@@ -1481,13 +1633,13 @@ export const GuidePage: React.FC<GuidePageProps> = ({
                           variant="secondary"
                           size="md"
                           onClick={() => selectSection(prevSection.id)}
-                          className="max-w-xs"
+                          className="w-full sm:w-auto sm:max-w-xs min-h-[44px] justify-start"
                         >
-                          <ArrowLeft className="w-3.5 h-3.5 mr-1 text-gray-500" />
+                          <ArrowLeft className="w-3.5 h-3.5 mr-1.5 text-gray-500 shrink-0" />
                           <span className="truncate">{prevSection.title}</span>
                         </Button>
                       ) : (
-                        <div />
+                        <div className="hidden sm:block" />
                       )}
 
                       {nextSection && (
@@ -1495,10 +1647,10 @@ export const GuidePage: React.FC<GuidePageProps> = ({
                           variant="primary"
                           size="md"
                           onClick={() => selectSection(nextSection.id)}
-                          className="ml-auto max-w-xs"
+                          className="w-full sm:w-auto sm:ml-auto sm:max-w-xs min-h-[44px] justify-between sm:justify-center"
                         >
                           <span className="truncate">{nextSection.title}</span>
-                          <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                          <ArrowRight className="w-3.5 h-3.5 ml-1.5 shrink-0" />
                         </Button>
                       )}
                     </>
@@ -1516,13 +1668,5 @@ export const GuidePage: React.FC<GuidePageProps> = ({
     </div>
   );
 };
-
-function RocketIcon({ className }: { className?: string }) {
-  return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
-    </svg>
-  );
-}
 
 export default GuidePage;

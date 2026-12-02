@@ -450,7 +450,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-label="Toggle navigasi"
               aria-expanded={mobileMenuOpen}
-              className="lg:hidden h-9 w-9 rounded-lg border border-white/15 text-slate-200 inline-flex items-center justify-center hover:bg-white/10"
+              className="lg:hidden h-10 w-10 rounded-lg border border-white/15 text-slate-200 inline-flex items-center justify-center hover:bg-white/10"
             >
               {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
@@ -458,7 +458,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
 
         {mobileMenuOpen && (
-          <nav className="lg:hidden border-t border-white/10 bg-[#0D111C] px-4 py-3 flex flex-col gap-1 text-sm">
+          <nav aria-label="Menu navigasi seluler" className="lg:hidden border-t border-white/10 bg-[#0D111C] px-4 py-3 flex flex-col gap-1 text-sm">
             {NAV_LINKS.map((link) => (
               <a
                 key={link.href}
@@ -470,7 +470,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     onOpenGuide();
                   }
                 }}
-                className="px-3 py-2 rounded-lg text-slate-200 hover:bg-white/10 font-medium"
+                className="min-h-[44px] flex items-center px-3 py-2 rounded-lg text-slate-200 hover:bg-white/10 font-medium"
               >
                 {link.label}
               </a>
@@ -483,7 +483,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     setMobileMenuOpen(false);
                     onEnterLogin();
                   }}
-                  className="h-10 px-4 rounded-lg border border-white/15 text-slate-100 text-sm font-medium"
+                  className="h-11 px-4 rounded-lg border border-white/15 text-slate-100 text-sm font-medium"
                 >
                   Masuk ke Workspace
                 </button>
@@ -491,7 +491,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <a
                 href="#paket"
                 onClick={() => setMobileMenuOpen(false)}
-                className="h-10 px-4 rounded-lg bg-white/10 text-white text-sm font-medium inline-flex items-center justify-center gap-1.5"
+                className="h-11 px-4 rounded-lg bg-white/10 text-white text-sm font-medium inline-flex items-center justify-center gap-1.5"
               >
                 <span>Lihat Paket &amp; Harga CRM</span>
               </a>
@@ -505,11 +505,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <section className="bg-[#0D111C] crm-hero-grid text-white border-b border-slate-800">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-12 pb-14 sm:pt-16 sm:pb-20 space-y-10 sm:space-y-12">
             <div className="max-w-3xl space-y-5">
-              <div className="inline-flex items-center gap-2 text-xs font-mono text-slate-400">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                <span>Reneo CRM · Multi-Usaha &amp; Omnichannel</span>
-              </div>
-
               <h1 className="text-3xl sm:text-5xl lg:text-[3.25rem] font-extrabold text-white tracking-[-0.03em] leading-[1.08]">
                 Satu ruang kerja untuk seluruh pesan pelanggan dan tim CS.
               </h1>
@@ -572,7 +567,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         role="tab"
                         aria-selected={active}
                         onClick={() => setActiveHeroChannelId(ch.id)}
-                        className={`h-7 px-2.5 rounded-md text-[11px] font-medium inline-flex items-center gap-1.5 shrink-0 transition-colors ${active
+                        className={`h-9 sm:h-7 px-3 sm:px-2.5 rounded-md text-xs sm:text-[11px] font-medium inline-flex items-center gap-1.5 shrink-0 transition-colors ${active
                             ? 'bg-[#1E2438] text-white'
                             : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
                           }`}
@@ -1094,7 +1089,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             ) : null}
 
             <p className="text-xs text-slate-500">
-              Langganan aktif langsung di cloud Reneo CRM — tidak perlu membeli hosting terpisah. Jika usaha Anda memiliki lebih dari satu cabang atau merek, setiap bisnis dapat berlangganan paketnya sendiri dalam satu akun.
+              Langganan aktif langsung di cloud Reneo CRM tanpa perlu membeli hosting terpisah. Jika usaha Anda memiliki lebih dari satu cabang atau merek, setiap bisnis dapat berlangganan paketnya sendiri dalam satu akun.
             </p>
           </div>
         </section>
@@ -1151,7 +1146,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   Kebutuhan khusus atau beli aset program
                 </h2>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Kirim detail kebutuhan Anda — tim kami membalas langsung melalui WhatsApp.
+                  Kirim detail kebutuhan Anda, dan tim kami akan membalas langsung melalui WhatsApp.
                 </p>
               </div>
 

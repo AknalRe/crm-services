@@ -410,8 +410,8 @@ function renderLandingHtmlDocument(req: FastifyRequest): string {
     html = html.replace('</head>', `${extraHead}\n  </head>`);
     if (/<div id="root"><\/div>/i.test(html)) {
       html = html.replace(/<div id="root"><\/div>/i, `<div id="root">${semanticBody}</div>`);
-    } else if (/<div id="root">[\s\S]*?<\/div>/i.test(html)) {
-      html = html.replace(/<div id="root">[\s\S]*?<\/div>/i, `<div id="root">${semanticBody}</div>`);
+    } else if (/<div id="root">[\s\S]*?<\/div>\s*(?=<script|\s*<\/body>)/i.test(html)) {
+      html = html.replace(/<div id="root">[\s\S]*?<\/div>\s*(?=<script|\s*<\/body>)/i, `<div id="root">${semanticBody}</div>\n    `);
     }
     return html;
   }
