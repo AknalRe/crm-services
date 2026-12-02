@@ -45,5 +45,11 @@ export const config = {
     webhookVerifyToken: process.env.META_WEBHOOK_VERIFY_TOKEN || '',
     publicBaseUrl: process.env.PUBLIC_BASE_URL || '',
   },
+  calls: {
+    iceServersJson: process.env.CALL_ICE_SERVERS_JSON || '',
+    turnUrl: process.env.CALL_TURN_URL || process.env.TURN_URL || '',
+    turnUsername: process.env.CALL_TURN_USERNAME || process.env.TURN_USERNAME || '',
+    turnCredential: process.env.CALL_TURN_CREDENTIAL || process.env.TURN_CREDENTIAL || '',
+  },
 };
 

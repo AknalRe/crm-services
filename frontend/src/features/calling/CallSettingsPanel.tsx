@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { PhoneCall, Plus, Save, Trash2, Video } from 'lucide-react';
+import { PhoneCall, Plus, RefreshCw, Save, Trash2, Video } from 'lucide-react';
 import api from '../../services/api';
 import type { CallConfig, CallIceServer } from '../../types';
 import { useToast } from '../../components/ui/ToastProvider';
@@ -12,6 +12,13 @@ export const CallSettingsPanel: React.FC<CallSettingsPanelProps> = ({ canEdit })
   const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [testingIce, setTestingIce] = useState(false);
+  const [iceTestResult, setIceTestResult] = useState<{
+    host: number;
+    srflx: number;
+    relay: number;
+    summary: string;
+  } | null>(null);
   const [form, setForm] = useState<CallConfig | null>(null);
 
   useEffect(() => {
@@ -60,6 +67,74 @@ export const CallSettingsPanel: React.FC<CallSettingsPanelProps> = ({ canEdit })
       ...form,
       iceServers: form.iceServers.filter((_, idx) => idx !== index),
     });
+  };
+
+  const handleTestIceServers = async () => {
+    if (!form || testingIce) return;
+    if (typeof RTCPeerConnection === 'undefined') {
+      toast.error('Browser tidak mendukung WebRTC RTCPeerConnection.');
+      return;
+    }
+    const validServers = form.iceServers
+      .map((s) => {
+        const urls = Array.isArray(s.urls)
+          ? s.urls.map((u) => u.trim()).filter(Boolean)
+          : String(s.urls || '').trim();
+        if (!urls || (Array.isArray(urls) && urls.length === 0)) return null;
+        const entry: RTCIceServer = { urls };
+        if (s.username?.trim()) entry.username = s.username.trim();
+        if (s.credential?.trim()) entry.credential = s.credential.trim();
+        return entry;
+      })
+      .filter(Boolean) as RTCIceServer[];
+
+    setTestingIce(true);
+    setIceTestResult(null);
+    let pc: RTCPeerConnection | null = null;
+    try {
+      pc = new RTCPeerConnection({ iceServers: validServers });
+      pc.createDataChannel('ice-test');
+
+      const counts = { host: 0, srflx: 0, relay: 0 };
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(done, 4500);
+        pc!.onicecandidate = (ev) => {
+          if (!ev.candidate) {
+            done();
+            return;
+          }
+          const cand = ev.candidate.candidate || '';
+          if (cand.includes(' typ relay')) counts.relay += 1;
+          else if (cand.includes(' typ srflx')) counts.srflx += 1;
+          else if (cand.includes(' typ host')) counts.host += 1;
+        };
+        void pc!
+          .createOffer()
+          .then((offer) => pc!.setLocalDescription(offer))
+          .catch(() => done());
+      });
+
+      const summary =
+        counts.relay > 0
+          ? 'STUN & TURN Relay aktif. Siap dipakai di jaringan seluler (4G/5G) maupun WiFi ketat.'
+          : counts.srflx > 0
+          ? 'STUN terhubung, namun tidak ada kandidat TURN Relay. Jika panggilan seluler (4G/5G) sering gagal nyambung, tambahkan server TURN.'
+          : 'Tidak ada kandidat STUN/TURN yang berhasil dikumpulkan. Periksa alamat server atau firewall.';
+      setIceTestResult({ ...counts, summary });
+    } catch (err: any) {
+      toast.error(err?.message || 'Gagal menguji server STUN/TURN.');
+    } finally {
+      try {
+        pc?.close();
+      } catch {
+        // Ignore close error
+      }
+      setTestingIce(false);
+    }
   };
 
   if (loading || !form) {
@@ -281,24 +356,52 @@ export const CallSettingsPanel: React.FC<CallSettingsPanelProps> = ({ canEdit })
         </div>
 
         <div className="border-t border-gray-200 pt-4 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h4 className="font-semibold text-gray-900">Server STUN / TURN (Koneksi Audio &amp; Video)</h4>
               <p className="text-[11px] text-gray-500">
                 Tambahkan server TURN jika pelanggan sering terhubung melalui jaringan seluler (4G/5G) atau firewall kantor ketat.
               </p>
             </div>
-            {canEdit && (
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={addIceServer}
-                className="h-8 px-2.5 rounded-md border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-xs font-medium inline-flex items-center gap-1"
+                disabled={testingIce}
+                onClick={() => void handleTestIceServers()}
+                className="h-8 px-2.5 rounded-md border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-xs font-medium inline-flex items-center gap-1 disabled:opacity-60"
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Tambah Server</span>
+                <RefreshCw className={`w-3.5 h-3.5 ${testingIce ? 'animate-spin' : ''}`} />
+                <span>{testingIce ? 'Menguji...' : 'Uji STUN / TURN'}</span>
               </button>
-            )}
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={addIceServer}
+                  className="h-8 px-2.5 rounded-md border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-xs font-medium inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah Server</span>
+                </button>
+              )}
+            </div>
           </div>
+
+          {iceTestResult && (
+            <div
+              className={`p-2.5 rounded-lg border text-[11px] leading-relaxed ${
+                iceTestResult.relay > 0
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : iceTestResult.srflx > 0
+                  ? 'bg-amber-50 border-amber-200 text-amber-800'
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              <div className="font-mono font-semibold mb-0.5">
+                Host: {iceTestResult.host} · STUN (srflx): {iceTestResult.srflx} · TURN (relay): {iceTestResult.relay}
+              </div>
+              <div>{iceTestResult.summary}</div>
+            </div>
+          )}
 
           <div className="space-y-2">
             {form.iceServers.map((srv, idx) => (

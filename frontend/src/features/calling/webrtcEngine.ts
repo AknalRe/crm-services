@@ -13,12 +13,20 @@ export interface WebRtcEngineCallbacks {
   onRemoteStream?: (stream: MediaStream | null) => void;
   onConnectionStateChange?: (state: WebRtcConnectionState) => void;
   onScreenShareChange?: (sharing: boolean) => void;
+  onIceWarning?: (warning: string | null) => void;
   onSignalOut?: (signal: {
     kind: 'offer' | 'answer' | 'ice' | 'renegotiate';
     sdp?: string;
     candidate?: Record<string, unknown>;
     mediaType?: CallMediaType;
   }) => void | Promise<void>;
+}
+
+export function hasTurnServerConfigured(iceServers: CallIceServer[]): boolean {
+  return iceServers.some((srv) => {
+    const list = Array.isArray(srv.urls) ? srv.urls : [srv.urls];
+    return list.some((u) => /^turns?:/i.test(String(u || '').trim()));
+  });
 }
 
 export function shouldMirrorLocalPreview(
@@ -111,18 +119,114 @@ export class WebRtcCallEngine {
   private isVideoOn = false;
   private isScreenSharing = false;
   private trickleEnabled = true;
+  private polite = true;
+  private makingOffer = false;
+  private signalQueue: Promise<void> = Promise.resolve();
+  private iceRestartCount = 0;
+  private iceStallTimer: ReturnType<typeof setTimeout> | null = null;
+  private disconnectRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private iceServers: CallIceServer[],
     private callbacks: WebRtcEngineCallbacks
   ) {}
 
+  private enqueueSignal<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.signalQueue.then(fn, fn);
+    this.signalQueue = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
+
+  private clearIceTimers() {
+    if (this.iceStallTimer) {
+      clearTimeout(this.iceStallTimer);
+      this.iceStallTimer = null;
+    }
+    if (this.disconnectRecoveryTimer) {
+      clearTimeout(this.disconnectRecoveryTimer);
+      this.disconnectRecoveryTimer = null;
+    }
+  }
+
+  private findVideoTransceiver(): RTCRtpTransceiver | null {
+    if (!this.pc) return null;
+    return (
+      this.pc
+        .getTransceivers()
+        .find(
+          (t) =>
+            t.sender.track?.kind === 'video' ||
+            t.receiver.track?.kind === 'video' ||
+            t.mid === 'video'
+        ) || null
+    );
+  }
+
+  private async applyVideoSenderLimits(sender: RTCRtpSender | null, maxBitrate = 950_000): Promise<void> {
+    if (!sender || typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') {
+      return;
+    }
+    try {
+      const params = sender.getParameters();
+      if (!params.encodings || params.encodings.length === 0) {
+        params.encodings = [{}];
+      }
+      params.encodings[0].maxBitrate = maxBitrate;
+      await sender.setParameters(params);
+    } catch {
+      // Some browsers restrict setParameters before negotiation completes
+    }
+  }
+
+  private sendRenegotiateOffer(iceRestart = false): Promise<void> {
+    return this.enqueueSignal(async () => {
+      if (!this.pc || !this.trickleEnabled) return;
+      if (this.pc.signalingState !== 'stable') return;
+      this.makingOffer = true;
+      try {
+        if (iceRestart && typeof this.pc.restartIce === 'function') {
+          this.pc.restartIce();
+        }
+        const offer = await this.pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
+        if (this.pc.signalingState !== 'stable') return;
+        await this.pc.setLocalDescription(offer);
+        await this.callbacks.onSignalOut?.({
+          kind: 'renegotiate',
+          sdp: offer.sdp,
+          mediaType: 'VIDEO',
+        });
+      } finally {
+        this.makingOffer = false;
+      }
+    });
+  }
+
+  private triggerIceRestartIfAllowed() {
+    if (!this.pc || !this.trickleEnabled) return;
+    if (this.iceRestartCount >= 2) {
+      if (!hasTurnServerConfigured(this.iceServers)) {
+        this.callbacks.onIceWarning?.(
+          'Koneksi video langsung terhambat jaringan seluler/firewall. Tambahkan server TURN di Pengaturan → Panggilan.'
+        );
+      }
+      return;
+    }
+    this.iceRestartCount += 1;
+    void this.sendRenegotiateOffer(true).catch(() => {});
+  }
+
   private createPeerConnection(trickle: boolean): RTCPeerConnection {
     this.trickleEnabled = trickle;
+    this.clearIceTimers();
     const pc = new RTCPeerConnection({
       iceServers: this.iceServers.length > 0
         ? (this.iceServers as RTCIceServer[])
         : [{ urls: 'stun:stun.l.google.com:19302' }],
+      iceCandidatePoolSize: 2,
+      bundlePolicy: 'max-bundle',
     });
 
     this.remoteStream = new MediaStream();
@@ -141,6 +245,7 @@ export class WebRtcCallEngine {
           this.remoteStream.addTrack(ev.track);
         }
         ev.track.onunmute = () => emitRemoteSnapshot();
+        ev.track.onmute = () => emitRemoteSnapshot();
         ev.track.onended = () => {
           this.remoteStream.removeTrack(ev.track);
           emitRemoteSnapshot();
@@ -165,10 +270,48 @@ export class WebRtcCallEngine {
       }
     };
 
+    pc.oniceconnectionstatechange = () => {
+      const iceState = pc.iceConnectionState;
+      if (iceState === 'connected' || iceState === 'completed') {
+        this.clearIceTimers();
+        this.iceRestartCount = 0;
+        this.callbacks.onIceWarning?.(null);
+      } else if (iceState === 'checking' && this.trickleEnabled && !this.iceStallTimer) {
+        this.iceStallTimer = setTimeout(() => {
+          this.iceStallTimer = null;
+          if (!this.pc) return;
+          if (this.pc.iceConnectionState === 'checking' || this.pc.iceConnectionState === 'disconnected') {
+            if (!hasTurnServerConfigured(this.iceServers)) {
+              this.callbacks.onIceWarning?.(
+                'Koneksi media langsung sedang terhambat jaringan/NAT. Menambahkan server TURN di Pengaturan → Panggilan disarankan untuk jaringan seluler.'
+              );
+            }
+            if (!this.polite) {
+              this.triggerIceRestartIfAllowed();
+            }
+          }
+        }, 8500);
+      } else if (iceState === 'disconnected' && this.trickleEnabled && !this.disconnectRecoveryTimer) {
+        this.disconnectRecoveryTimer = setTimeout(() => {
+          this.disconnectRecoveryTimer = null;
+          if (this.pc && this.pc.iceConnectionState === 'disconnected' && !this.polite) {
+            this.triggerIceRestartIfAllowed();
+          }
+        }, 2500);
+      } else if (iceState === 'failed' && this.trickleEnabled) {
+        if (!this.polite) {
+          this.triggerIceRestartIfAllowed();
+        }
+      }
+    };
+
     pc.onconnectionstatechange = () => {
       const st = pc.connectionState;
-      if (st === 'connected') this.callbacks.onConnectionStateChange?.('connected');
-      else if (st === 'connecting') this.callbacks.onConnectionStateChange?.('connecting');
+      if (st === 'connected') {
+        this.clearIceTimers();
+        this.callbacks.onIceWarning?.(null);
+        this.callbacks.onConnectionStateChange?.('connected');
+      } else if (st === 'connecting') this.callbacks.onConnectionStateChange?.('connecting');
       else if (st === 'disconnected') this.callbacks.onConnectionStateChange?.('reconnecting');
       else if (st === 'failed') this.callbacks.onConnectionStateChange?.('failed');
       else if (st === 'closed') this.callbacks.onConnectionStateChange?.('disconnected');
@@ -262,28 +405,41 @@ export class WebRtcCallEngine {
 
   // WebRTC Room: Prepare peer connection as initiator (creates offer and sends via signaling callback)
   public async startRoomAsInitiator(mediaType: CallMediaType): Promise<void> {
+    this.polite = false;
     this.callbacks.onConnectionStateChange?.('connecting');
     await this.acquireLocalMedia({ video: mediaType === 'VIDEO' });
     const pc = this.createPeerConnection(true);
     this.attachLocalTracks(pc);
-    const offer = await pc.createOffer({
-      offerToReceiveAudio: true,
-      offerToReceiveVideo: mediaType === 'VIDEO',
-    });
-    await pc.setLocalDescription(offer);
-    await this.callbacks.onSignalOut?.({
-      kind: 'offer',
-      sdp: offer.sdp,
-      mediaType,
+    const videoSender = this.findVideoTransceiver()?.sender || null;
+    void this.applyVideoSenderLimits(videoSender, 900_000);
+    await this.enqueueSignal(async () => {
+      this.makingOffer = true;
+      try {
+        const offer = await pc.createOffer({
+          offerToReceiveAudio: true,
+          offerToReceiveVideo: true,
+        });
+        await pc.setLocalDescription(offer);
+        await this.callbacks.onSignalOut?.({
+          kind: 'offer',
+          sdp: offer.sdp,
+          mediaType,
+        });
+      } finally {
+        this.makingOffer = false;
+      }
     });
   }
 
   // WebRTC Room: Prepare peer connection as responder (waits for offer signal from remote peer)
   public async prepareRoomAsResponder(mediaType: CallMediaType): Promise<void> {
+    this.polite = true;
     this.callbacks.onConnectionStateChange?.('connecting');
     await this.acquireLocalMedia({ video: mediaType === 'VIDEO' });
     const pc = this.createPeerConnection(true);
     this.attachLocalTracks(pc);
+    const videoSender = this.findVideoTransceiver()?.sender || null;
+    void this.applyVideoSenderLimits(videoSender, 900_000);
   }
 
   // WebRTC Room: Rebuild RTCPeerConnection keeping existing localStream/screenStream (used when remote peer refreshes)
@@ -293,10 +449,14 @@ export class WebRtcCallEngine {
       return;
     }
 
+    this.polite = false;
+    this.clearIceTimers();
+    this.iceRestartCount = 0;
     this.callbacks.onConnectionStateChange?.('connecting');
     if (this.pc) {
       this.pc.onicecandidate = null;
       this.pc.ontrack = null;
+      this.pc.oniceconnectionstatechange = null;
       this.pc.onconnectionstatechange = null;
       try {
         this.pc.close();
@@ -317,59 +477,81 @@ export class WebRtcCallEngine {
       ? this.screenStream?.getVideoTracks()[0]
       : this.localStream.getVideoTracks()[0];
     if (activeVideoTrack) {
-      pc.addTrack(activeVideoTrack, this.localStream);
+      const sender = pc.addTrack(activeVideoTrack, this.localStream);
+      void this.applyVideoSenderLimits(sender, this.isScreenSharing ? 1_500_000 : 900_000);
     }
 
-    const offer = await pc.createOffer({
-      offerToReceiveAudio: true,
-      offerToReceiveVideo: true,
-    });
-    await pc.setLocalDescription(offer);
-    await this.callbacks.onSignalOut?.({
-      kind: 'offer',
-      sdp: offer.sdp,
-      mediaType,
+    await this.enqueueSignal(async () => {
+      this.makingOffer = true;
+      try {
+        const offer = await pc.createOffer({
+          offerToReceiveAudio: true,
+          offerToReceiveVideo: true,
+        });
+        await pc.setLocalDescription(offer);
+        await this.callbacks.onSignalOut?.({
+          kind: 'offer',
+          sdp: offer.sdp,
+          mediaType,
+        });
+      } finally {
+        this.makingOffer = false;
+      }
     });
   }
 
   public async handleIncomingSignal(signal: CallSignalPayload): Promise<void> {
-    if (!this.pc) return;
-    const pc = this.pc;
+    return this.enqueueSignal(async () => {
+      const pc = this.pc;
+      if (!pc) return;
 
-    if (signal.kind === 'offer' || signal.kind === 'renegotiate') {
-      if (!signal.sdp) return;
-      await pc.setRemoteDescription({ type: 'offer', sdp: signal.sdp });
-      await this.flushPendingIce();
-      const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
-      await this.callbacks.onSignalOut?.({
-        kind: 'answer',
-        sdp: answer.sdp,
-      });
-      return;
-    }
-
-    if (signal.kind === 'answer') {
-      if (!signal.sdp) return;
-      if (pc.signalingState === 'have-local-offer') {
-        await pc.setRemoteDescription({ type: 'answer', sdp: signal.sdp });
-        await this.flushPendingIce();
-      }
-      return;
-    }
-
-    if (signal.kind === 'ice' && signal.candidate) {
-      const candidate = signal.candidate as RTCIceCandidateInit;
-      if (pc.remoteDescription && pc.remoteDescription.type) {
-        try {
-          await pc.addIceCandidate(candidate);
-        } catch {
-          // Ignore stale/incompatible ICE candidate
+      if (signal.kind === 'offer' || signal.kind === 'renegotiate') {
+        if (!signal.sdp) return;
+        const offerCollision = this.makingOffer || pc.signalingState !== 'stable';
+        if (offerCollision && !this.polite) {
+          // Impolite peer drops colliding offer cleanly
+          return;
         }
-      } else {
-        this.pendingIceCandidates.push(candidate);
+        if (offerCollision && this.polite) {
+          try {
+            await pc.setLocalDescription({ type: 'rollback' });
+          } catch {
+            // Continue if rollback unnecessary
+          }
+        }
+        await pc.setRemoteDescription({ type: 'offer', sdp: signal.sdp });
+        await this.flushPendingIce();
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await this.callbacks.onSignalOut?.({
+          kind: 'answer',
+          sdp: answer.sdp,
+        });
+        return;
       }
-    }
+
+      if (signal.kind === 'answer') {
+        if (!signal.sdp) return;
+        if (pc.signalingState === 'have-local-offer') {
+          await pc.setRemoteDescription({ type: 'answer', sdp: signal.sdp });
+          await this.flushPendingIce();
+        }
+        return;
+      }
+
+      if (signal.kind === 'ice' && signal.candidate) {
+        const candidate = signal.candidate as RTCIceCandidateInit;
+        if (pc.remoteDescription && pc.remoteDescription.type) {
+          try {
+            await pc.addIceCandidate(candidate);
+          } catch {
+            // Ignore stale/incompatible ICE candidate
+          }
+        } else {
+          this.pendingIceCandidates.push(candidate);
+        }
+      }
+    });
   }
 
   private async flushPendingIce() {
@@ -413,16 +595,25 @@ export class WebRtcCallEngine {
         if (track) {
           await ensurePortraitTrackIfNeeded(track);
           this.localStream.addTrack(track);
-          this.pc.addTrack(track, this.localStream);
           this.isVideoOn = true;
           this.callbacks.onLocalStream?.(new MediaStream(this.localStream.getTracks()));
-          const offer = await this.pc.createOffer();
-          await this.pc.setLocalDescription(offer);
-          await this.callbacks.onSignalOut?.({
-            kind: 'renegotiate',
-            sdp: offer.sdp,
-            mediaType: 'VIDEO',
-          });
+
+          const transceiver = this.findVideoTransceiver();
+          if (transceiver) {
+            const needsRenegotiate =
+              !transceiver.sender.track ||
+              (transceiver.direction !== 'sendrecv' && transceiver.direction !== 'sendonly');
+            transceiver.direction = 'sendrecv';
+            await transceiver.sender.replaceTrack(track);
+            void this.applyVideoSenderLimits(transceiver.sender, 900_000);
+            if (needsRenegotiate) {
+              await this.sendRenegotiateOffer(false);
+            }
+          } else {
+            const sender = this.pc.addTrack(track, this.localStream);
+            void this.applyVideoSenderLimits(sender, 900_000);
+            await this.sendRenegotiateOffer(false);
+          }
           return true;
         }
       } catch {
@@ -538,10 +729,16 @@ export class WebRtcCallEngine {
       this.screenStream = null;
       this.isScreenSharing = false;
       this.callbacks.onScreenShareChange?.(false);
-      const camTrack = this.localStream?.getVideoTracks()[0] || null;
-      const videoSender = this.pc.getSenders().find((s) => s.track?.kind === 'video');
-      if (videoSender) {
-        await videoSender.replaceTrack(camTrack);
+      const camTrack = this.isVideoOn ? this.localStream?.getVideoTracks()[0] || null : null;
+      const transceiver = this.findVideoTransceiver();
+      if (transceiver) {
+        await transceiver.sender.replaceTrack(camTrack);
+        if (!camTrack) {
+          transceiver.direction = transceiver.currentDirection === 'sendrecv' ? 'recvonly' : 'inactive';
+          await this.sendRenegotiateOffer(false).catch(() => {});
+        } else {
+          void this.applyVideoSenderLimits(transceiver.sender, 900_000);
+        }
       }
       this.callbacks.onLocalStream?.(this.localStream ? new MediaStream(this.localStream.getTracks()) : null);
       return false;
@@ -562,24 +759,21 @@ export class WebRtcCallEngine {
       void this.setScreenShare(false);
     };
 
-    const videoSender =
-      this.pc.getSenders().find((s) => s.track?.kind === 'video') ||
-      this.pc
-        .getTransceivers()
-        .find((t) => t.receiver.track?.kind === 'video' || t.sender.track?.kind === 'video')
-        ?.sender ||
-      null;
-    if (videoSender) {
-      await videoSender.replaceTrack(screenTrack);
+    const transceiver = this.findVideoTransceiver();
+    if (transceiver) {
+      const needsRenegotiate =
+        !transceiver.sender.track ||
+        (transceiver.direction !== 'sendrecv' && transceiver.direction !== 'sendonly');
+      transceiver.direction = 'sendrecv';
+      await transceiver.sender.replaceTrack(screenTrack);
+      void this.applyVideoSenderLimits(transceiver.sender, 1_500_000);
+      if (needsRenegotiate) {
+        await this.sendRenegotiateOffer(false);
+      }
     } else if (this.localStream) {
-      this.pc.addTrack(screenTrack, this.localStream);
-      const offer = await this.pc.createOffer();
-      await this.pc.setLocalDescription(offer);
-      await this.callbacks.onSignalOut?.({
-        kind: 'renegotiate',
-        sdp: offer.sdp,
-        mediaType: 'VIDEO',
-      });
+      const sender = this.pc.addTrack(screenTrack, this.localStream);
+      void this.applyVideoSenderLimits(sender, 1_500_000);
+      await this.sendRenegotiateOffer(false);
     }
     this.callbacks.onLocalStream?.(screen);
     return true;
@@ -594,6 +788,7 @@ export class WebRtcCallEngine {
   }
 
   public destroy() {
+    this.clearIceTimers();
     this.pendingIceCandidates = [];
     this.screenStream?.getTracks().forEach((t) => t.stop());
     this.screenStream = null;
@@ -602,10 +797,12 @@ export class WebRtcCallEngine {
     if (this.pc) {
       this.pc.ontrack = null;
       this.pc.onicecandidate = null;
+      this.pc.oniceconnectionstatechange = null;
       this.pc.onconnectionstatechange = null;
       this.pc.close();
       this.pc = null;
     }
+    this.callbacks.onIceWarning?.(null);
     this.callbacks.onLocalStream?.(null);
     this.callbacks.onRemoteStream?.(null);
     this.callbacks.onConnectionStateChange?.('disconnected');

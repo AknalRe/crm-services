@@ -157,7 +157,7 @@ export const PublicCallPage: React.FC = () => {
 
   useEffect(() => {
     if (!actionNotice) return;
-    const t = setTimeout(() => setActionNotice(null), 3500);
+    const t = setTimeout(() => setActionNotice(null), 5000);
     return () => clearTimeout(t);
   }, [actionNotice]);
 
@@ -172,11 +172,18 @@ export const PublicCallPage: React.FC = () => {
       const engine = new WebRtcCallEngine(joined.iceServers || info.iceServers || [], {
         onLocalStream: (s) => {
           setLocalStream(s);
-          setIsVideoOn(Boolean(s && s.getVideoTracks().some((t) => t.enabled)));
+          setIsVideoOn(
+            engineRef.current
+              ? engineRef.current.getState().isVideoOn
+              : Boolean(s && s.getVideoTracks().some((t) => t.enabled))
+          );
         },
         onRemoteStream: (s) => setRemoteStream(s),
         onConnectionStateChange: (st) => setConnectionState(st),
         onScreenShareChange: (sharing) => setIsScreenSharing(sharing),
+        onIceWarning: (msg) => {
+          if (msg) setActionNotice(msg);
+        },
         onSignalOut: async (signal) => {
           try {
             await api.sendGuestCallSignal(token, signal);
@@ -287,7 +294,7 @@ export const PublicCallPage: React.FC = () => {
     if (!engineRef.current) return;
     if (!canShareScreen) {
       setActionNotice(
-        'Browser ponsel ini belum mengizinkan berbagi layar. Gunakan browser laptop/PC (Chrome atau Edge) untuk berbagi layar.'
+        'Browser ponsel belum mendukung rekam layar (batasan Chrome/Safari seluler). Gunakan browser PC/Laptop untuk berbagi layar, atau nyalakan kamera belakang untuk menyorot layar.'
       );
       return;
     }
@@ -315,7 +322,7 @@ export const PublicCallPage: React.FC = () => {
   };
 
   const hasRemoteVideo = Boolean(
-    remoteStream && remoteStream.getVideoTracks().some((t) => t.readyState === 'live')
+    remoteStream && remoteStream.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted)
   );
   const isCallInProgress = phase === 'connecting' || phase === 'active';
   const timerLabel =
@@ -591,6 +598,7 @@ export const PublicCallPage: React.FC = () => {
           <video
             ref={remoteVideoRef}
             autoPlay
+            muted
             playsInline
             onLoadedMetadata={(e) => {
               const v = e.currentTarget;
@@ -735,10 +743,18 @@ export const PublicCallPage: React.FC = () => {
           className={`h-11 w-11 rounded-full inline-flex items-center justify-center transition-colors ${
             isScreenSharing
               ? 'bg-amber-600 text-white'
+              : !canShareScreen
+              ? 'bg-slate-800/60 text-slate-400 border border-slate-700/70'
               : 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700'
           }`}
           aria-label={isScreenSharing ? 'Hentikan berbagi layar' : 'Bagikan layar'}
-          title={isScreenSharing ? 'Hentikan berbagi layar' : 'Bagikan layar'}
+          title={
+            !canShareScreen
+              ? 'Berbagi layar hanya tersedia di browser PC/Laptop'
+              : isScreenSharing
+              ? 'Hentikan berbagi layar'
+              : 'Bagikan layar'
+          }
         >
           <MonitorUp className="w-5 h-5" />
         </button>

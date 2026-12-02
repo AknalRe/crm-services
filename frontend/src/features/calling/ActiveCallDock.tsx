@@ -29,6 +29,7 @@ interface ActiveCallDockProps {
   isVideoOn: boolean;
   isScreenSharing: boolean;
   isExpanded: boolean;
+  iceWarning?: string | null;
   onToggleExpand: () => void;
   onToggleMute: () => void;
   onToggleVideo: () => void;
@@ -62,6 +63,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
   isVideoOn,
   isScreenSharing,
   isExpanded,
+  iceWarning,
   onToggleExpand,
   onToggleMute,
   onToggleVideo,
@@ -84,7 +86,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
 
   const hasRemoteVideo = Boolean(
-    remoteStream && remoteStream.getVideoTracks().some((t) => t.readyState === 'live')
+    remoteStream && remoteStream.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted)
   );
   const hasLocalVideo = Boolean((isVideoOn || isScreenSharing) && localStream);
   const effectiveSwapped = isSwapped && hasLocalVideo;
@@ -320,6 +322,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                 <video
                   ref={remoteVideoRef}
                   autoPlay
+                  muted
                   playsInline
                   onLoadedMetadata={(e) => {
                     const v = e.currentTarget;
@@ -363,16 +366,30 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     <p className="text-base font-semibold text-white">{call.contactName}</p>
                     <p className="text-xs text-slate-400 mt-1">{statusText}</p>
                   </div>
-                  {(connectionState === 'disconnected' || connectionState === 'failed') && onReconnect && !isMetaNative && (
-                    <button
-                      type="button"
-                      onClick={onReconnect}
-                      className="mt-1 h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>Sambung Ulang Audio/Video</span>
-                    </button>
+                  {iceWarning && !isConnected && (
+                    <p className="max-w-xs text-[11px] text-amber-200 bg-amber-950/70 border border-amber-800/70 rounded-lg px-3 py-2 leading-relaxed">
+                      {iceWarning}
+                    </p>
                   )}
+                  {(connectionState === 'disconnected' || connectionState === 'failed' || Boolean(iceWarning)) &&
+                    onReconnect &&
+                    !isMetaNative &&
+                    !isConnected && (
+                      <button
+                        type="button"
+                        onClick={onReconnect}
+                        className="mt-1 h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Sambung Ulang Audio/Video</span>
+                      </button>
+                    )}
+                </div>
+              )}
+
+              {iceWarning && !isConnected && (effectiveSwapped || hasRemoteVideo) && (
+                <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[92%] px-3 py-1.5 rounded-lg bg-slate-900/90 border border-amber-700/70 text-[11px] text-amber-200 text-center">
+                  {iceWarning}
                 </div>
               )}
 
@@ -558,6 +575,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
               <video
                 ref={remoteVideoRef}
                 autoPlay
+                muted
                 playsInline
                 className="w-full h-full object-contain"
               />

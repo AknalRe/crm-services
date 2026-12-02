@@ -119,9 +119,11 @@ export const CallProvider: React.FC<CallProviderProps> = ({
   const [isVideoOn, setIsVideoOn] = useState(false);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
+  const [iceWarning, setIceWarning] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const engineRef = useRef<WebRtcCallEngine | null>(null);
+  const activeEngineCallIdRef = useRef<string | null>(null);
   const activeCallRef = useRef<CallSessionItem | null>(null);
   const incomingCallRef = useRef<CallSessionItem | null>(null);
 
@@ -141,6 +143,7 @@ export const CallProvider: React.FC<CallProviderProps> = ({
 
   const cleanupEngine = useCallback(() => {
     ringtonePlayer.stop();
+    activeEngineCallIdRef.current = null;
     if (engineRef.current) {
       engineRef.current.destroy();
       engineRef.current = null;
@@ -151,19 +154,22 @@ export const CallProvider: React.FC<CallProviderProps> = ({
     setIsMuted(false);
     setIsVideoOn(false);
     setIsScreenSharing(false);
+    setIceWarning(null);
   }, []);
 
   const createEngineForCall = useCallback(
     (callId: string, iceServers: CallIceServer[]) => {
       cleanupEngine();
+      activeEngineCallIdRef.current = callId;
       const engine = new WebRtcCallEngine(iceServers, {
         onLocalStream: (s) => {
           setLocalStream(s);
-          setIsVideoOn(Boolean(s && s.getVideoTracks().some((t) => t.enabled)));
+          setIsVideoOn(engineRef.current ? engineRef.current.getState().isVideoOn : Boolean(s && s.getVideoTracks().some((t) => t.enabled)));
         },
         onRemoteStream: (s) => setRemoteStream(s),
         onConnectionStateChange: (st) => setConnectionState(st),
         onScreenShareChange: (sharing) => setIsScreenSharing(sharing),
+        onIceWarning: (msg) => setIceWarning(msg),
         onSignalOut: async (signal) => {
           try {
             await api.sendAgentCallSignal(callId, signal);
@@ -248,7 +254,7 @@ export const CallProvider: React.FC<CallProviderProps> = ({
       const callId = String(payload.callId || '');
       const signal = payload.signal as CallSignalPayload | undefined;
       if (!callId || !signal) return;
-      if (activeCallRef.current?.id !== callId) return;
+      if (activeCallRef.current?.id !== callId && activeEngineCallIdRef.current !== callId) return;
       if (!engineRef.current) return;
 
       void engineRef.current.handleIncomingSignal(signal).catch((err) => {
@@ -650,6 +656,7 @@ export const CallProvider: React.FC<CallProviderProps> = ({
           isVideoOn={isVideoOn}
           isScreenSharing={isScreenSharing}
           isExpanded={isExpanded}
+          iceWarning={iceWarning}
           onToggleExpand={() => setIsExpanded((v) => !v)}
           onToggleMute={toggleMute}
           onToggleVideo={() => void toggleVideo()}

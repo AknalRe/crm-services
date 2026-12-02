@@ -109,7 +109,44 @@ export interface MetaPermissionReplyEvent {
 export const DEFAULT_ICE_SERVERS: CallIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
 ];
+
+export function getEnvTurnServers(): CallIceServer[] {
+  const out: CallIceServer[] = [];
+  const rawJson = String((config as any).calls?.iceServersJson || '').trim();
+  if (rawJson) {
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (Array.isArray(parsed)) {
+        for (const entry of parsed) {
+          if (entry && typeof entry === 'object' && entry.urls) {
+            out.push(entry as CallIceServer);
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed CALL_ICE_SERVERS_JSON
+    }
+  }
+  const turnUrl = String((config as any).calls?.turnUrl || '').trim();
+  if (turnUrl) {
+    const entry: CallIceServer = { urls: turnUrl.includes(',') ? turnUrl.split(',').map((u) => u.trim()).filter(Boolean) : turnUrl };
+    const username = String((config as any).calls?.turnUsername || '').trim();
+    const credential = String((config as any).calls?.turnCredential || '').trim();
+    if (username) entry.username = username;
+    if (credential) entry.credential = credential;
+    out.push(entry);
+  }
+  return out;
+}
+
+function hasTurnEntry(servers: CallIceServer[]): boolean {
+  return servers.some((s) => {
+    const list = Array.isArray(s.urls) ? s.urls : [s.urls];
+    return list.some((u) => /^turns?:/i.test(String(u || '').trim()));
+  });
+}
 
 export const DEFAULT_CALL_CONFIG: CallConfig = {
   enabled: true,
@@ -858,7 +895,15 @@ export class CallService {
   public async getCallConfig(companyIdOverride?: string): Promise<CallConfig> {
     const companyId = getActiveCompanyId(companyIdOverride);
     const settings = await getCompanySettingMap(companyId);
-    return sanitizeCallConfig(settings.call_config);
+    const cfg = sanitizeCallConfig(settings.call_config);
+    const envTurns = getEnvTurnServers();
+    if (envTurns.length > 0 && !hasTurnEntry(cfg.iceServers)) {
+      return {
+        ...cfg,
+        iceServers: [...cfg.iceServers, ...envTurns],
+      };
+    }
+    return cfg;
   }
 
   public async saveCallConfig(raw: unknown, companyIdOverride?: string): Promise<CallConfig> {
