@@ -556,6 +556,8 @@ export default async function channelsRouter(fastify: FastifyInstance) {
   const DEFAULT_RENEO_META_APP_ID = '2556815898055273';
   const DEFAULT_RENEO_INSTAGRAM_APP_ID = '';
   const DEFAULT_RENEO_INSTAGRAM_CONFIG_ID = '1125506166779553';
+  const DEFAULT_RENEO_FACEBOOK_CONFIG_ID = '998969132941772';
+  const DEFAULT_RENEO_WHATSAPP_CONFIG_ID = '28923665663996389';
   const DEFAULT_RENEO_THREADS_APP_ID = '1175210078400052';
 
   const resolveEffectiveOAuthCredentials = async () => {
@@ -577,10 +579,15 @@ export default async function channelsRouter(fastify: FastifyInstance) {
       process.env.INSTAGRAM_CONFIG_ID ||
       DEFAULT_RENEO_INSTAGRAM_CONFIG_ID
     ).trim();
+    const facebookConfigId = (
+      sysMap.facebook_config_id ||
+      process.env.FACEBOOK_CONFIG_ID ||
+      DEFAULT_RENEO_FACEBOOK_CONFIG_ID
+    ).trim();
     const whatsappConfigId = (
       sysMap.whatsapp_config_id ||
       process.env.WHATSAPP_CONFIG_ID ||
-      ''
+      DEFAULT_RENEO_WHATSAPP_CONFIG_ID
     ).trim();
     const threadsAppId = (sysMap.threads_app_id || config.meta.threadsAppId || DEFAULT_RENEO_THREADS_APP_ID).trim();
     const threadsAppSecret = (sysMap.threads_app_secret || config.meta.threadsAppSecret || '').trim();
@@ -595,6 +602,7 @@ export default async function channelsRouter(fastify: FastifyInstance) {
       instagramAppId,
       instagramAppSecret,
       instagramConfigId,
+      facebookConfigId,
       whatsappConfigId,
       threadsAppId,
       threadsAppSecret,
@@ -907,7 +915,7 @@ export default async function channelsRouter(fastify: FastifyInstance) {
       }
 
       if (channel === 'THREADS' && oauthCreds.threadsAppId) {
-        const target = `https://threads.net/oauth/authorize?client_id=${encodeURIComponent(oauthCreds.threadsAppId)}&redirect_uri=${encodeURIComponent(callbackUrl)}&scope=${encodeURIComponent('threads_basic,threads_content_publish,threads_manage_replies,threads_read_replies,threads_keyword_search')}&response_type=code&state=${encodeURIComponent(state)}`;
+        const target = `https://www.threads.com/oauth/authorize?client_id=${encodeURIComponent(oauthCreds.threadsAppId)}&redirect_uri=${encodeURIComponent(callbackUrl)}&scope=${encodeURIComponent('threads_basic,threads_content_publish,threads_manage_replies,threads_read_replies,threads_manage_mentions')}&response_type=code&state=${encodeURIComponent(state)}`;
         return reply.redirect(target);
       }
 
@@ -939,11 +947,16 @@ export default async function channelsRouter(fastify: FastifyInstance) {
         return reply.redirect(target);
       }
 
+      if ((channel === 'FACEBOOK' || channel === 'META') && oauthCreds.metaAppId && oauthCreds.facebookConfigId && oauthCreds.metaAppSecret) {
+        const target = `https://www.facebook.com/dialog/oauth?client_id=${encodeURIComponent(oauthCreds.metaAppId)}&config_id=${encodeURIComponent(oauthCreds.facebookConfigId)}&override_default_response_type=true&redirect_uri=${encodeURIComponent(callbackUrl)}&response_type=code&state=${encodeURIComponent(state)}`;
+        return reply.redirect(target);
+      }
+
       if ((channel === 'INSTAGRAM' || channel === 'FACEBOOK' || channel === 'META' || channel === 'WHATSAPP_CLOUD') && oauthCreds.metaAppId) {
         const scope =
           channel === 'WHATSAPP_CLOUD'
             ? 'whatsapp_business_management,whatsapp_business_messaging,business_management'
-            : 'pages_show_list,pages_messaging,pages_manage_posts,pages_read_engagement,business_management,instagram_basic,instagram_manage_messages,instagram_manage_comments,instagram_content_publish';
+            : 'pages_show_list,pages_messaging,pages_manage_posts,pages_read_engagement,pages_manage_metadata,pages_manage_engagement,pages_read_user_content,business_management,instagram_basic,instagram_manage_messages,instagram_manage_comments,instagram_content_publish';
         // When metaAppSecret is configured, use code flow; otherwise use zero-secret Client OAuth token flow (response_type=token)
         const responseType = oauthCreds.metaAppSecret ? 'code' : 'token';
         const target = `https://www.facebook.com/v20.0/dialog/oauth?client_id=${encodeURIComponent(oauthCreds.metaAppId)}&redirect_uri=${encodeURIComponent(callbackUrl)}&scope=${encodeURIComponent(scope)}&response_type=${responseType}&auth_type=rerequest&state=${encodeURIComponent(state)}`;
