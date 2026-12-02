@@ -6965,13 +6965,15 @@ export const Conversations: React.FC<ConversationsProps> = ({
                                 </div>
                               </div>
                               {recMediaKind === 'video' ? (
-                                <video
-                                  src={recUrl}
-                                  controls
-                                  playsInline
-                                  preload="metadata"
-                                  className="w-full max-h-56 rounded border border-slate-200 bg-black"
-                                />
+                                <div className="rounded border border-slate-200 bg-slate-950 flex justify-center overflow-hidden">
+                                  <video
+                                    src={recUrl}
+                                    controls
+                                    playsInline
+                                    preload="metadata"
+                                    className="w-auto max-w-full max-h-72 object-contain"
+                                  />
+                                </div>
                               ) : (
                                 <audio
                                   src={recUrl}

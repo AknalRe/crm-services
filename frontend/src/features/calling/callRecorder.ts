@@ -56,65 +56,12 @@ function pickSupportedRecorderMime(mode: 'audio' | 'video'): string {
   return '';
 }
 
-function getStreamVideoSize(stream: MediaStream | null): { w: number; h: number } {
-  const track = stream?.getVideoTracks()?.find((t) => t.readyState === 'live');
-  const s = track?.getSettings?.();
-  return {
-    w: typeof s?.width === 'number' ? s.width : 0,
-    h: typeof s?.height === 'number' ? s.height : 0,
-  };
-}
+const PORTRAIT_CANVAS_WIDTH = 720;
+const PORTRAIT_CANVAS_HEIGHT = 1280;
 
-function detectCanvasDimensions(opts: RecorderStartOptions): { width: number; height: number } {
-  const candidates: Array<{ w: number; h: number }> = [];
-  if (opts.remoteStream) {
-    candidates.push(getStreamVideoSize(opts.remoteStream));
-  }
-  for (const p of opts.remotePeers) {
-    candidates.push(getStreamVideoSize(p.stream));
-  }
-  if (opts.localStream) {
-    candidates.push(getStreamVideoSize(opts.localStream));
-  }
-
-  // Also check any rendered <video> elements in the DOM whose srcObject matches these streams
-  if (typeof document !== 'undefined') {
-    const videos = Array.from(document.querySelectorAll('video'));
-    for (const v of videos) {
-      if (v.videoWidth > 0 && v.videoHeight > 0 && !v.muted) {
-        candidates.unshift({ w: v.videoWidth, h: v.videoHeight });
-      } else if (v.videoWidth > 0 && v.videoHeight > 0 && v.srcObject) {
-        const s = v.srcObject as MediaStream;
-        const matchesRemote =
-          (opts.remoteStream && s === opts.remoteStream) ||
-          opts.remotePeers.some((p) => p.stream === s) ||
-          (opts.remoteStream &&
-            s.getVideoTracks()[0]?.id &&
-            opts.remoteStream.getVideoTracks().some((t) => t.id === s.getVideoTracks()[0]?.id));
-        if (matchesRemote) {
-          candidates.unshift({ w: v.videoWidth, h: v.videoHeight });
-        } else if (opts.localStream && s === opts.localStream) {
-          candidates.push({ w: v.videoWidth, h: v.videoHeight });
-        }
-      }
-    }
-  }
-
-  const valid = candidates.find((c) => c.w > 0 && c.h > 0);
-  if (valid) {
-    if (valid.h >= valid.w) {
-      // Portrait video stream -> record in native portrait dimensions
-      return valid.h / valid.w > 1.55
-        ? { width: 720, height: 1280 }
-        : { width: 720, height: 960 };
-    }
-    // Landscape video stream -> record in 16:9 landscape
-    return { width: 1280, height: 720 };
-  }
-
-  const viewportPortrait =
-    typeof window !== 'undefined' && window.innerHeight > window.innerWidth;
-  return viewportPortrait ? { width: 720, height: 960 } : { width: 1280, height: 720 };
+function detectCanvasDimensions(_opts: RecorderStartOptions): { width: number; height: number } {
+  // Always record call videos in native portrait 9:16 orientation (matching the CRM call & pop-out UI)
+  return { width: PORTRAIT_CANVAS_WIDTH, height: PORTRAIT_CANVAS_HEIGHT };
 }
 
 function drawContainOrCover(

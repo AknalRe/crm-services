@@ -316,13 +316,13 @@ export const ConversationMediaAssetsPanel: React.FC<ConversationMediaAssetsPanel
                 )}
 
                 {isVideoAsset && (
-                  <div className="relative rounded overflow-hidden border border-gray-200 bg-black">
+                  <div className="relative rounded overflow-hidden border border-gray-200 bg-slate-950 flex justify-center">
                     <video
                       src={url}
                       controls
                       playsInline
                       preload="metadata"
-                      className="w-full max-h-44 object-contain"
+                      className="w-auto max-w-full max-h-60 object-contain"
                     />
                     <button
                       type="button"
