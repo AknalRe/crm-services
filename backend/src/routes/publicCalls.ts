@@ -62,75 +62,95 @@ export default async function publicCallsRouter(fastify: FastifyInstance) {
     }
   });
 
-  // Public SSE stream so guest browser receives WebRTC SDP/ICE and status from CS in real time
-  fastify.get<{ Params: { token: string } }>('/:token/events', async (req, reply) => {
-    const found = await callService.findCallIdByGuestToken(req.params.token);
-    if (!found) {
-      return reply.status(404).send({ success: false, error: 'Ruang panggilan tidak ditemukan.' });
-    }
-
-    reply.hijack();
-    const raw = reply.raw;
-    raw.writeHead(200, {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-cache, no-transform',
-      Connection: 'keep-alive',
-      'X-Accel-Buffering': 'no',
-    });
-
-    const send = (eventName: string, data: unknown) => {
-      if (raw.writableEnded) return;
-      raw.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
-    };
-
-    send('connected', { callId: found.id, timestamp: new Date().toISOString() });
-
-    const unsubscribe = callSignalHub.subscribeGuest(
-      found.id,
-      (signal) => {
-        send('signal', signal);
-      },
-      true
-    );
-
-    const heartbeat = setInterval(() => {
-      if (!raw.writableEnded) {
-        raw.write(': ping\n\n');
+  // Public SSE stream so guest browser receives WebRTC SDP/ICE and status from CS/other peers in real time
+  fastify.get<{ Params: { token: string }; Querystring: { participantId?: string } }>(
+    '/:token/events',
+    async (req, reply) => {
+      const found = await callService.findCallIdByGuestToken(req.params.token);
+      if (!found) {
+        return reply.status(404).send({ success: false, error: 'Ruang panggilan tidak ditemukan.' });
       }
-    }, 20_000);
 
-    const cleanup = () => {
-      clearInterval(heartbeat);
-      unsubscribe();
-    };
+      const participantId = String(req.query?.participantId || '').trim() || undefined;
 
-    req.raw.on('close', cleanup);
-    req.raw.on('error', cleanup);
-  });
+      reply.hijack();
+      const raw = reply.raw;
+      raw.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+
+      const send = (eventName: string, data: unknown) => {
+        if (raw.writableEnded) return;
+        raw.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+      };
+
+      send('connected', { callId: found.id, participantId, timestamp: new Date().toISOString() });
+
+      const unsubscribe = callSignalHub.subscribeGuest(
+        found.id,
+        (signal) => {
+          send('signal', signal);
+        },
+        true,
+        participantId
+      );
+
+      const heartbeat = setInterval(() => {
+        if (!raw.writableEnded) {
+          raw.write(': ping\n\n');
+        }
+      }, 20_000);
+
+      const cleanup = () => {
+        clearInterval(heartbeat);
+        unsubscribe();
+      };
+
+      req.raw.on('close', cleanup);
+      req.raw.on('error', cleanup);
+    }
+  );
 
   // Customer clicked "Gabung Panggilan" on mobile/desktop browser
-  fastify.post<{ Params: { token: string } }>('/:token/join', async (req, reply) => {
+  fastify.post<{
+    Params: { token: string };
+    Body: { participantId?: string; displayName?: string };
+  }>('/:token/join', async (req, reply) => {
     try {
-      const data = await callService.guestJoinCall(req.params.token);
+      const data = await callService.guestJoinCall(req.params.token, {
+        participantId: req.body?.participantId,
+        displayName: req.body?.displayName,
+      });
       return reply.send({ success: true, data });
     } catch (err: any) {
       return reply.status(err?.statusCode || 500).send({ success: false, error: err.message });
     }
   });
 
-  // Customer relays WebRTC offer/answer/ICE to CS browser
+  // Customer relays WebRTC offer/answer/ICE or media state to CS/other peers
   fastify.post<{
     Params: { token: string };
     Body: {
-      kind: 'offer' | 'answer' | 'ice' | 'renegotiate';
+      kind: 'offer' | 'answer' | 'ice' | 'renegotiate' | 'participant_state';
       sdp?: string;
       candidate?: Record<string, unknown>;
       mediaType?: CallMediaType;
+      fromParticipantId?: string;
+      toParticipantId?: string;
+      muted?: boolean;
+      videoEnabled?: boolean;
+      screenSharing?: boolean;
     };
   }>('/:token/signal', async (req, reply) => {
     try {
       const kind = req.body?.kind;
-      if (!kind || !['offer', 'answer', 'ice', 'renegotiate'].includes(kind)) {
+      if (
+        !kind ||
+        !['offer', 'answer', 'ice', 'renegotiate', 'participant_state'].includes(kind)
+      ) {
         return reply.status(400).send({ success: false, error: 'Tipe sinyal panggilan tidak valid' });
       }
       const data = await callService.relayGuestSignal({
@@ -140,6 +160,11 @@ export default async function publicCallsRouter(fastify: FastifyInstance) {
           sdp: req.body?.sdp,
           candidate: req.body?.candidate,
           mediaType: req.body?.mediaType,
+          fromParticipantId: req.body?.fromParticipantId,
+          toParticipantId: req.body?.toParticipantId,
+          muted: req.body?.muted,
+          videoEnabled: req.body?.videoEnabled,
+          screenSharing: req.body?.screenSharing,
         },
       });
       return reply.send({ success: true, data });
@@ -148,10 +173,27 @@ export default async function publicCallsRouter(fastify: FastifyInstance) {
     }
   });
 
-  // Customer hangs up
-  fastify.post<{ Params: { token: string } }>('/:token/leave', async (req, reply) => {
+  // Customer hangs up / leaves room (note: sendBeacon may send text/plain JSON)
+  fastify.post<{
+    Params: { token: string };
+    Body?: { participantId?: string } | string;
+    Querystring?: { participantId?: string };
+  }>('/:token/leave', async (req, reply) => {
     try {
-      const data = await callService.guestLeaveCall(req.params.token);
+      let participantId = req.query?.participantId;
+      if (!participantId && req.body) {
+        if (typeof req.body === 'string') {
+          try {
+            const parsed = JSON.parse(req.body);
+            participantId = parsed?.participantId;
+          } catch {
+            // ignore
+          }
+        } else if (typeof req.body === 'object') {
+          participantId = req.body.participantId;
+        }
+      }
+      const data = await callService.guestLeaveCall(req.params.token, participantId);
       return reply.send({ success: true, data });
     } catch (err: any) {
       return reply.status(err?.statusCode || 500).send({ success: false, error: err.message });

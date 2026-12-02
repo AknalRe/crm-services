@@ -2059,23 +2059,30 @@ export const api = {
     return res.data.data;
   },
   rejoinCall: async (
-    callId: string
+    callId: string,
+    participantId?: string
   ): Promise<{
     expired: boolean;
     call: import('../types').CallSessionItem;
     iceServers: import('../types').CallIceServer[];
     bufferedSignals: import('../types').CallSignalPayload[];
+    participants?: import('../types').CallParticipantInfo[];
   }> => {
-    const res = await client.post(`/calls/${callId}/rejoin`);
+    const res = await client.post(`/calls/${callId}/rejoin`, participantId ? { participantId } : {});
     return res.data.data;
   },
   sendAgentCallSignal: async (
     callId: string,
     signal: {
-      kind: 'offer' | 'answer' | 'ice' | 'renegotiate';
+      kind: 'offer' | 'answer' | 'ice' | 'renegotiate' | 'participant_state';
       sdp?: string;
       candidate?: Record<string, unknown>;
       mediaType?: import('../types').CallMediaType;
+      fromParticipantId?: string;
+      toParticipantId?: string;
+      muted?: boolean;
+      videoEnabled?: boolean;
+      screenSharing?: boolean;
     }
   ): Promise<void> => {
     await client.post(`/calls/${callId}/signal`, signal);
@@ -2087,31 +2094,45 @@ export const api = {
     return res.data.data;
   },
   joinPublicCall: async (
-    token: string
+    token: string,
+    payload?: { participantId?: string; displayName?: string }
   ): Promise<{
     callId: string;
     status: import('../types').CallStatus;
     mediaType: import('../types').CallMediaType;
     direction: import('../types').CallDirection;
+    isGroup?: boolean;
+    participantId: string;
+    displayName: string;
+    participants?: import('../types').CallParticipantInfo[];
+    allParticipants?: import('../types').CallParticipantInfo[];
     iceServers: import('../types').CallIceServer[];
     bufferedSignals: import('../types').CallSignalPayload[];
   }> => {
-    const res = await client.post(`/public/calls/${encodeURIComponent(token)}/join`);
+    const res = await client.post(`/public/calls/${encodeURIComponent(token)}/join`, payload || {});
     return res.data.data;
   },
   sendGuestCallSignal: async (
     token: string,
     signal: {
-      kind: 'offer' | 'answer' | 'ice' | 'renegotiate';
+      kind: 'offer' | 'answer' | 'ice' | 'renegotiate' | 'participant_state';
       sdp?: string;
       candidate?: Record<string, unknown>;
       mediaType?: import('../types').CallMediaType;
+      fromParticipantId?: string;
+      toParticipantId?: string;
+      muted?: boolean;
+      videoEnabled?: boolean;
+      screenSharing?: boolean;
     }
   ): Promise<void> => {
     await client.post(`/public/calls/${encodeURIComponent(token)}/signal`, signal);
   },
-  leavePublicCall: async (token: string): Promise<void> => {
-    await client.post(`/public/calls/${encodeURIComponent(token)}/leave`);
+  leavePublicCall: async (token: string, participantId?: string): Promise<void> => {
+    await client.post(
+      `/public/calls/${encodeURIComponent(token)}/leave`,
+      participantId ? { participantId } : {}
+    );
   },
   rejectPublicCall: async (token: string): Promise<void> => {
     await client.post(`/public/calls/${encodeURIComponent(token)}/reject`);

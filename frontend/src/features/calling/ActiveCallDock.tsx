@@ -11,20 +11,24 @@ import {
   PhoneOff,
   PictureInPicture2,
   RefreshCw,
+  Users,
   Video,
   VideoOff,
 } from 'lucide-react';
 import type { CallSessionItem } from '../../types';
 import type { WebRtcConnectionState } from './webrtcEngine';
+import type { RemotePeerState } from './multiPeerEngine';
 import { shouldMirrorLocalPreview } from './webrtcEngine';
 import { useCallBackgroundSupport } from './pipManager';
 import { useToast } from '../../components/ui/ToastProvider';
+import { GroupAudioStreams, GroupPeerStage } from './GroupPeerStage';
 
 interface ActiveCallDockProps {
   call: CallSessionItem;
   connectionState: WebRtcConnectionState;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
+  remotePeers?: RemotePeerState[];
   isMuted: boolean;
   isVideoOn: boolean;
   isScreenSharing: boolean;
@@ -59,6 +63,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
   connectionState,
   localStream,
   remoteStream,
+  remotePeers = [],
   isMuted,
   isVideoOn,
   isScreenSharing,
@@ -85,13 +90,23 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
   const [dockOffset, setDockOffset] = useState({ x: 0, y: 0 });
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
 
+  const isGroup = Boolean(call.isGroup);
+  const activeGroupVideoStream = isGroup
+    ? remotePeers.find((p) =>
+        p.stream.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted)
+      )?.stream || null
+    : null;
+  const effectiveRemoteStream = isGroup ? activeGroupVideoStream : remoteStream;
+
   const hasRemoteVideo = Boolean(
-    remoteStream && remoteStream.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted)
+    effectiveRemoteStream &&
+      effectiveRemoteStream.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted)
   );
   const hasLocalVideo = Boolean((isVideoOn || isScreenSharing) && localStream);
   const effectiveSwapped = isSwapped && hasLocalVideo;
   const isMetaNative = call.provider === 'META_CLOUD';
   const channelText = isMetaNative ? 'WhatsApp Official' : call.channelLabel;
+  const totalParticipants = isGroup ? remotePeers.length + 1 : 2;
 
   useEffect(() => {
     if (!hasLocalVideo && isSwapped) {
@@ -100,20 +115,20 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
   }, [hasLocalVideo, isSwapped]);
 
   useEffect(() => {
-    setRemoteVideoSize(getTrackDimensions(remoteStream));
-    if (remoteAudioRef.current) {
+    setRemoteVideoSize(getTrackDimensions(effectiveRemoteStream));
+    if (!isGroup && remoteAudioRef.current) {
       remoteAudioRef.current.srcObject = remoteStream || null;
       if (remoteStream) {
         void remoteAudioRef.current.play().catch(() => {});
       }
     }
     if (remoteVideoRef.current) {
-      remoteVideoRef.current.srcObject = remoteStream || null;
-      if (remoteStream) {
+      remoteVideoRef.current.srcObject = effectiveRemoteStream || null;
+      if (effectiveRemoteStream) {
         void remoteVideoRef.current.play().catch(() => {});
       }
     }
-  }, [remoteStream, isExpanded, hasRemoteVideo, effectiveSwapped]);
+  }, [isGroup, effectiveRemoteStream, remoteStream, isExpanded, hasRemoteVideo, effectiveSwapped]);
 
   useEffect(() => {
     setLocalVideoSize(getTrackDimensions(localStream));
@@ -229,7 +244,11 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
 
   return (
     <>
-      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+      {isGroup ? (
+        <GroupAudioStreams peers={remotePeers} />
+      ) : (
+        <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+      )}
 
       {isExpanded ? (
         <div className="fixed inset-0 z-[95] bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-0 sm:p-5">
@@ -238,7 +257,11 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
             <div className="px-4 py-3 bg-white border-b border-gray-200 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-9 h-9 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 font-semibold text-xs flex items-center justify-center shrink-0">
-                  {(call.contactName || 'P').slice(0, 2).toUpperCase()}
+                  {isGroup ? (
+                    <Users className="w-4 h-4" />
+                  ) : (
+                    (call.contactName || 'P').slice(0, 2).toUpperCase()
+                  )}
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
@@ -248,6 +271,12 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-gray-100 text-gray-700 border border-gray-200 shrink-0">
                       {channelText}
                     </span>
+                    {isGroup && (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0 inline-flex items-center gap-1">
+                        <Users className="w-3 h-3" />
+                        <span>{totalParticipants} Peserta</span>
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-1.5 mt-0.5">
                     <span
@@ -305,88 +334,102 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
 
             {/* Video Stage (click small PiP preview to swap main/PiP positions) */}
             <div className="relative flex-1 min-h-0 bg-slate-900 sm:min-h-[430px] flex items-center justify-center overflow-hidden p-0 sm:p-3">
-              {/* Remote Video: Main stage by default, or clickable corner PiP when swapped */}
-              <div
-                onClick={effectiveSwapped ? () => setIsSwapped(false) : undefined}
-                title={effectiveSwapped ? 'Klik untuk menukar tampilan video' : undefined}
-                className={
-                  effectiveSwapped
-                    ? `absolute bottom-3 right-3 z-20 ${
-                        remoteIsWide
-                          ? 'w-36 sm:w-44 aspect-video'
-                          : 'w-24 sm:w-28 aspect-[3/4]'
-                      } rounded-xl sm:rounded-lg overflow-hidden border border-white/25 bg-slate-950 shadow-lg cursor-pointer hover:border-indigo-400 transition-colors flex items-center justify-center`
-                    : hasRemoteVideo
-                    ? 'w-full h-full flex items-center justify-center'
-                    : 'hidden'
-                }
-              >
-                <video
-                  ref={remoteVideoRef}
-                  autoPlay
-                  muted
-                  playsInline
-                  onLoadedMetadata={(e) => {
-                    const v = e.currentTarget;
-                    if (v.videoWidth > 0 && v.videoHeight > 0) {
-                      setRemoteVideoSize({ w: v.videoWidth, h: v.videoHeight });
-                    }
-                  }}
-                  onResize={(e) => {
-                    const v = e.currentTarget;
-                    if (v.videoWidth > 0 && v.videoHeight > 0) {
-                      setRemoteVideoSize({ w: v.videoWidth, h: v.videoHeight });
-                    }
-                  }}
-                  className={
-                    effectiveSwapped
-                      ? `w-full h-full object-cover ${hasRemoteVideo ? 'block' : 'hidden'}`
-                      : `w-full h-full sm:w-auto sm:h-auto sm:max-w-full sm:max-h-[62vh] sm:rounded-lg ${
-                          remoteVideoSize.w > remoteVideoSize.h * 1.45 ? 'object-contain' : 'object-cover sm:object-contain'
-                        } bg-black sm:shadow-md ${hasRemoteVideo ? 'block' : 'hidden'}`
-                  }
+              {isGroup && !effectiveSwapped ? (
+                <GroupPeerStage
+                  peers={remotePeers}
+                  groupName={call.contactName}
+                  statusText={statusText}
+                  connectionState={connectionState}
+                  iceWarning={iceWarning}
+                  onReconnect={onReconnect}
+                  waitingHint="Tautan panggilan grup telah terkirim. Menunggu anggota grup bergabung..."
                 />
-                {effectiveSwapped && !hasRemoteVideo && (
-                  <div className="flex flex-col items-center justify-center text-white text-xs font-semibold">
-                    {(call.contactName || 'P').slice(0, 2).toUpperCase()}
-                  </div>
-                )}
-                {effectiveSwapped && (
-                  <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/65 text-[10px] font-medium text-white truncate max-w-[85%]">
-                    {call.contactName}
-                  </span>
-                )}
-              </div>
-
-              {/* Audio-only placeholder on main stage when not swapped and no remote video */}
-              {!effectiveSwapped && !hasRemoteVideo && (
-                <div className="flex flex-col items-center justify-center gap-3 text-center px-6 py-10">
-                  <div className="w-20 h-20 rounded-full bg-slate-800 border border-slate-700 text-white flex items-center justify-center text-2xl font-bold">
-                    {(call.contactName || 'P').slice(0, 2).toUpperCase()}
-                  </div>
-                  <div>
-                    <p className="text-base font-semibold text-white">{call.contactName}</p>
-                    <p className="text-xs text-slate-400 mt-1">{statusText}</p>
-                  </div>
-                  {iceWarning && !isConnected && (
-                    <p className="max-w-xs text-[11px] text-amber-200 bg-amber-950/70 border border-amber-800/70 rounded-lg px-3 py-2 leading-relaxed">
-                      {iceWarning}
-                    </p>
-                  )}
-                  {(connectionState === 'disconnected' || connectionState === 'failed' || Boolean(iceWarning)) &&
-                    onReconnect &&
-                    !isMetaNative &&
-                    !isConnected && (
-                      <button
-                        type="button"
-                        onClick={onReconnect}
-                        className="mt-1 h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        <span>Sambung Ulang Audio/Video</span>
-                      </button>
+              ) : (
+                <>
+                  {/* Remote Video: Main stage by default, or clickable corner PiP when swapped */}
+                  <div
+                    onClick={effectiveSwapped ? () => setIsSwapped(false) : undefined}
+                    title={effectiveSwapped ? 'Klik untuk menukar tampilan video' : undefined}
+                    className={
+                      effectiveSwapped
+                        ? `absolute bottom-3 right-3 z-20 ${
+                            remoteIsWide
+                              ? 'w-36 sm:w-44 aspect-video'
+                              : 'w-24 sm:w-28 aspect-[3/4]'
+                          } rounded-xl sm:rounded-lg overflow-hidden border border-white/25 bg-slate-950 shadow-lg cursor-pointer hover:border-indigo-400 transition-colors flex items-center justify-center`
+                        : hasRemoteVideo
+                        ? 'w-full h-full flex items-center justify-center'
+                        : 'hidden'
+                    }
+                  >
+                    <video
+                      ref={remoteVideoRef}
+                      autoPlay
+                      muted
+                      playsInline
+                      onLoadedMetadata={(e) => {
+                        const v = e.currentTarget;
+                        if (v.videoWidth > 0 && v.videoHeight > 0) {
+                          setRemoteVideoSize({ w: v.videoWidth, h: v.videoHeight });
+                        }
+                      }}
+                      onResize={(e) => {
+                        const v = e.currentTarget;
+                        if (v.videoWidth > 0 && v.videoHeight > 0) {
+                          setRemoteVideoSize({ w: v.videoWidth, h: v.videoHeight });
+                        }
+                      }}
+                      className={
+                        effectiveSwapped
+                          ? `w-full h-full object-cover ${hasRemoteVideo ? 'block' : 'hidden'}`
+                          : `w-full h-full sm:w-auto sm:h-auto sm:max-w-full sm:max-h-[62vh] sm:rounded-lg ${
+                              remoteVideoSize.w > remoteVideoSize.h * 1.45 ? 'object-contain' : 'object-cover sm:object-contain'
+                            } bg-black sm:shadow-md ${hasRemoteVideo ? 'block' : 'hidden'}`
+                      }
+                    />
+                    {effectiveSwapped && !hasRemoteVideo && (
+                      <div className="flex flex-col items-center justify-center text-white text-xs font-semibold">
+                        {(call.contactName || 'P').slice(0, 2).toUpperCase()}
+                      </div>
                     )}
-                </div>
+                    {effectiveSwapped && (
+                      <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/65 text-[10px] font-medium text-white truncate max-w-[85%]">
+                        {isGroup ? `${remotePeers.length} Peserta` : call.contactName}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Audio-only placeholder on main stage when not swapped and no remote video */}
+                  {!effectiveSwapped && !hasRemoteVideo && (
+                    <div className="flex flex-col items-center justify-center gap-3 text-center px-6 py-10">
+                      <div className="w-20 h-20 rounded-full bg-slate-800 border border-slate-700 text-white flex items-center justify-center text-2xl font-bold">
+                        {(call.contactName || 'P').slice(0, 2).toUpperCase()}
+                      </div>
+                      <div>
+                        <p className="text-base font-semibold text-white">{call.contactName}</p>
+                        <p className="text-xs text-slate-400 mt-1">{statusText}</p>
+                      </div>
+                      {iceWarning && !isConnected && (
+                        <p className="max-w-xs text-[11px] text-amber-200 bg-amber-950/70 border border-amber-800/70 rounded-lg px-3 py-2 leading-relaxed">
+                          {iceWarning}
+                        </p>
+                      )}
+                      {(connectionState === 'disconnected' || connectionState === 'failed' || Boolean(iceWarning)) &&
+                        onReconnect &&
+                        !isMetaNative &&
+                        !isConnected && (
+                          <button
+                            type="button"
+                            onClick={onReconnect}
+                            className="mt-1 h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            <span>Sambung Ulang Audio/Video</span>
+                          </button>
+                        )}
+                    </div>
+                  )}
+                </>
               )}
 
               {iceWarning && !isConnected && (effectiveSwapped || hasRemoteVideo) && (
@@ -543,6 +586,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
               />
               <span className="text-xs font-semibold text-gray-900 truncate">
                 {call.contactName}
+                {isGroup ? ` (${totalParticipants})` : ''}
               </span>
             </div>
 

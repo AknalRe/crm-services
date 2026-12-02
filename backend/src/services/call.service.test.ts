@@ -63,15 +63,27 @@ test('resolveChannelCallCapabilities adapts accurately per channel, permission, 
   assert.equal(igCaps.voiceInbound.supported, false);
   assert.equal(igCaps.videoOutbound.supported, true);
 
-  // 5. Group chats disable direct calling cleanly
+  // 5. Group chats allow multi-participant WebRTC room voice & video calls
   const groupCaps = resolveChannelCallCapabilities({
     channel: 'WHATSAPP',
     isGroup: true,
     callConfig: DEFAULT_CALL_CONFIG,
   });
-  assert.equal(groupCaps.enabled, false);
+  assert.equal(groupCaps.enabled, true);
   assert.equal(groupCaps.isGroup, true);
-  assert.ok(groupCaps.disabledReason);
+  assert.equal(groupCaps.voiceOutbound.supported, true);
+  assert.equal(groupCaps.voiceOutbound.mode, 'WEBRTC_ROOM');
+  assert.equal(groupCaps.videoOutbound.supported, true);
+  assert.equal(groupCaps.videoOutbound.mode, 'WEBRTC_ROOM');
+  assert.equal(groupCaps.voiceInbound.supported, false);
+
+  const metaGroupCaps = resolveChannelCallCapabilities({
+    channel: 'WHATSAPP_CLOUD',
+    isGroup: true,
+    callConfig: DEFAULT_CALL_CONFIG,
+  });
+  assert.equal(metaGroupCaps.enabled, true);
+  assert.equal(metaGroupCaps.voiceOutbound.mode, 'WEBRTC_ROOM');
 });
 
 test('sanitizeCallConfig clamps timeouts, preserves TURN credentials, and falls back safely', () => {
@@ -361,5 +373,90 @@ test('callSignalHub clearRoomForRejoin wipes stale offers/ICE and emitToGuestOnl
   assert.equal(callSignalHub.getBufferedForGuest(callId).length, 0);
 
   unsub();
+  callSignalHub.clear(callId);
+});
+
+test('callSignalHub supports multi-participant group roster, targeted peer routing, and partial leave', () => {
+  const callId = 'test-group-room-1';
+  callSignalHub.clear(callId);
+
+  const now = new Date().toISOString();
+  callSignalHub.upsertParticipant(callId, {
+    participantId: 'agent',
+    role: 'agent',
+    displayName: 'CS Budi',
+    joinedAt: now,
+    videoEnabled: true,
+  });
+  callSignalHub.upsertParticipant(callId, {
+    participantId: 'guest_a',
+    role: 'guest',
+    displayName: 'Ani',
+    joinedAt: now,
+    videoEnabled: true,
+  });
+  const roster = callSignalHub.upsertParticipant(callId, {
+    participantId: 'guest_b',
+    role: 'guest',
+    displayName: 'Candra',
+    joinedAt: now,
+    videoEnabled: false,
+  });
+
+  assert.equal(roster.length, 3);
+
+  const receivedByA: string[] = [];
+  const receivedByB: string[] = [];
+  const unsubA = callSignalHub.subscribeGuest(
+    callId,
+    (sig) => receivedByA.push(`${sig.kind}:${sig.fromParticipantId || ''}:${sig.toParticipantId || ''}`),
+    true,
+    'guest_a'
+  );
+  const unsubB = callSignalHub.subscribeGuest(
+    callId,
+    (sig) => receivedByB.push(`${sig.kind}:${sig.fromParticipantId || ''}:${sig.toParticipantId || ''}`),
+    true,
+    'guest_b'
+  );
+
+  // Targeted signal from guest_b to guest_a should ONLY reach guest_a
+  callSignalHub.pushToParticipant(callId, 'guest_a', {
+    kind: 'offer',
+    sdp: 'v=0 offer-to-a',
+    from: 'guest',
+    fromParticipantId: 'guest_b',
+    toParticipantId: 'guest_a',
+    sentAt: now,
+  });
+
+  // Agent sends targeted signal to guest_b -> should ONLY reach guest_b
+  callSignalHub.pushToGuest(callId, {
+    kind: 'answer',
+    sdp: 'v=0 answer-to-b',
+    from: 'agent',
+    fromParticipantId: 'agent',
+    toParticipantId: 'guest_b',
+    sentAt: now,
+  });
+
+  assert.deepEqual(receivedByA, ['offer:guest_b:guest_a']);
+  assert.deepEqual(receivedByB, ['answer:agent:guest_b']);
+
+  // State toggle updates roster cleanly
+  const updated = callSignalHub.updateParticipantState(callId, 'guest_a', {
+    muted: true,
+    screenSharing: true,
+  });
+  assert.equal(updated?.muted, true);
+  assert.equal(updated?.screenSharing, true);
+
+  // One guest leaves -> others remain active in roster
+  const afterLeave = callSignalHub.removeParticipant(callId, 'guest_a');
+  assert.equal(afterLeave.removed?.displayName, 'Ani');
+  assert.equal(afterLeave.participants.map((p) => p.participantId).join(','), 'agent,guest_b');
+
+  unsubA();
+  unsubB();
   callSignalHub.clear(callId);
 });

@@ -1509,6 +1509,16 @@ export interface ChannelCallCapabilities {
   };
 }
 
+export interface CallParticipantInfo {
+  participantId: string;
+  role: 'agent' | 'guest';
+  displayName: string;
+  joinedAt: string;
+  muted?: boolean;
+  videoEnabled?: boolean;
+  screenSharing?: boolean;
+}
+
 export interface CallSessionItem {
   id: string;
   companyId: string;
@@ -1521,6 +1531,8 @@ export interface CallSessionItem {
   channelLabel: string;
   channelAccountId?: string | null;
   wahaSession?: string | null;
+  isGroup?: boolean;
+  participants?: CallParticipantInfo[];
   provider: CallProvider;
   mediaType: CallMediaType;
   direction: CallDirection;
@@ -1540,12 +1552,30 @@ export interface CallSessionItem {
 }
 
 export interface CallSignalPayload {
-  kind: 'offer' | 'answer' | 'ice' | 'renegotiate' | 'status' | 'rejoin';
+  kind:
+    | 'offer'
+    | 'answer'
+    | 'ice'
+    | 'renegotiate'
+    | 'status'
+    | 'rejoin'
+    | 'participant_joined'
+    | 'participant_left'
+    | 'participant_state'
+    | 'roster';
   sdp?: string;
   candidate?: Record<string, unknown>;
   status?: CallStatus;
   mediaType?: CallMediaType;
   from: 'agent' | 'guest' | 'meta' | 'system';
+  fromParticipantId?: string;
+  fromDisplayName?: string;
+  toParticipantId?: string;
+  participant?: CallParticipantInfo;
+  participants?: CallParticipantInfo[];
+  muted?: boolean;
+  videoEnabled?: boolean;
+  screenSharing?: boolean;
   sentAt: string;
 }
 
@@ -1554,6 +1584,9 @@ export interface PublicCallInfo {
   brandName: string;
   agentName: string;
   contactName: string;
+  isGroup?: boolean;
+  participantCount?: number;
+  participants?: CallParticipantInfo[];
   mediaType: CallMediaType;
   direction: CallDirection;
   status: CallStatus;

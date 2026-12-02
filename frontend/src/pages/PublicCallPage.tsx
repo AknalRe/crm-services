@@ -9,6 +9,7 @@ import {
   PictureInPicture2,
   RefreshCw,
   Star,
+  Users,
   Video,
   VideoOff,
 } from 'lucide-react';
@@ -20,7 +21,24 @@ import {
   WebRtcCallEngine,
   WebRtcConnectionState,
 } from '../features/calling/webrtcEngine';
+import { MultiPeerWebRtcEngine, RemotePeerState } from '../features/calling/multiPeerEngine';
+import { GroupAudioStreams, GroupPeerStage } from '../features/calling/GroupPeerStage';
 import { useCallBackgroundSupport } from '../features/calling/pipManager';
+
+const GUEST_NAME_STORAGE_KEY = 'reneo_call_guest_name';
+
+function getOrCreateGuestParticipantId(token: string): string {
+  const key = `reneo_call_pid_${token}`;
+  try {
+    const existing = window.sessionStorage.getItem(key);
+    if (existing) return existing;
+    const generated = `guest_${Math.random().toString(36).slice(2, 10)}`;
+    window.sessionStorage.setItem(key, generated);
+    return generated;
+  } catch {
+    return `guest_${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
 
 function formatTimer(seconds: number): string {
   const m = Math.floor(seconds / 60);
@@ -51,6 +69,17 @@ export const PublicCallPage: React.FC = () => {
   const [connectionState, setConnectionState] = useState<WebRtcConnectionState>('idle');
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [remotePeers, setRemotePeers] = useState<RemotePeerState[]>([]);
+  const [guestName, setGuestName] = useState(() => {
+    try {
+      return typeof window !== 'undefined'
+        ? window.localStorage.getItem(GUEST_NAME_STORAGE_KEY) || ''
+        : '';
+    } catch {
+      return '';
+    }
+  });
+  const [participantId, setParticipantId] = useState<string>('');
   const [isMuted, setIsMuted] = useState(false);
   const [isVideoOn, setIsVideoOn] = useState(false);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
@@ -70,6 +99,8 @@ export const PublicCallPage: React.FC = () => {
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
 
   const engineRef = useRef<WebRtcCallEngine | null>(null);
+  const groupEngineRef = useRef<MultiPeerWebRtcEngine | null>(null);
+  const participantIdRef = useRef<string>('');
   const eventSourceRef = useRef<EventSource | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -88,8 +119,13 @@ export const PublicCallPage: React.FC = () => {
       engineRef.current.destroy();
       engineRef.current = null;
     }
+    if (groupEngineRef.current) {
+      groupEngineRef.current.destroy();
+      groupEngineRef.current = null;
+    }
     setLocalStream(null);
     setRemoteStream(null);
+    setRemotePeers([]);
     setIsScreenSharing(false);
   }, []);
 
@@ -124,17 +160,25 @@ export const PublicCallPage: React.FC = () => {
     };
   }, [token, cleanup]);
 
+  const isGroup = Boolean(info?.isGroup);
+  const activeGroupVideoStream = isGroup
+    ? remotePeers.find((p) =>
+        p.stream.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted)
+      )?.stream || null
+    : null;
+  const effectiveRemoteStream = isGroup ? activeGroupVideoStream : remoteStream;
+
   useEffect(() => {
-    setRemoteVideoSize(getTrackDimensions(remoteStream));
-    if (remoteAudioRef.current) {
+    setRemoteVideoSize(getTrackDimensions(effectiveRemoteStream));
+    if (!isGroup && remoteAudioRef.current) {
       remoteAudioRef.current.srcObject = remoteStream || null;
       if (remoteStream) void remoteAudioRef.current.play().catch(() => {});
     }
     if (remoteVideoRef.current) {
-      remoteVideoRef.current.srcObject = remoteStream || null;
-      if (remoteStream) void remoteVideoRef.current.play().catch(() => {});
+      remoteVideoRef.current.srcObject = effectiveRemoteStream || null;
+      if (effectiveRemoteStream) void remoteVideoRef.current.play().catch(() => {});
     }
-  }, [remoteStream, phase, isSwapped]);
+  }, [isGroup, effectiveRemoteStream, remoteStream, phase, isSwapped]);
 
   useEffect(() => {
     setLocalVideoSize(getTrackDimensions(localStream));
@@ -166,8 +210,95 @@ export const PublicCallPage: React.FC = () => {
     setJoining(true);
     setError(null);
     try {
-      const joined = await api.joinPublicCall(token);
+      const cleanName = guestName.trim();
+      if (cleanName) {
+        try {
+          window.localStorage.setItem(GUEST_NAME_STORAGE_KEY, cleanName);
+        } catch {
+          // Ignore storage error
+        }
+      }
+
+      const pid = info.isGroup ? getOrCreateGuestParticipantId(token) : 'guest';
+      setParticipantId(pid);
+      participantIdRef.current = pid;
+
+      const joined = await api.joinPublicCall(
+        token,
+        info.isGroup
+          ? { participantId: pid, displayName: cleanName || undefined }
+          : undefined
+      );
       setPhase('connecting');
+
+      const apiBase = getApiBaseUrl(window.location.pathname);
+
+      if (info.isGroup || joined.isGroup) {
+        const groupEngine = new MultiPeerWebRtcEngine(
+          joined.iceServers || info.iceServers || [],
+          joined.participantId || pid,
+          {
+            onLocalStream: (s) => {
+              setLocalStream(s);
+              setIsVideoOn(
+                groupEngineRef.current
+                  ? groupEngineRef.current.getState().isVideoOn
+                  : Boolean(s && s.getVideoTracks().some((t) => t.enabled))
+              );
+            },
+            onRemotePeersChange: (peers) => setRemotePeers(peers),
+            onConnectionStateChange: (st) => setConnectionState(st),
+            onScreenShareChange: (sharing) => setIsScreenSharing(sharing),
+            onIceWarning: (msg) => {
+              if (msg) setActionNotice(msg);
+            },
+            onSignalOut: async (signal) => {
+              try {
+                await api.sendGuestCallSignal(token, signal);
+              } catch {
+                // Ignore transient signal error
+              }
+            },
+          }
+        );
+        groupEngineRef.current = groupEngine;
+
+        const es = new EventSource(
+          `${apiBase}/public/calls/${encodeURIComponent(token)}/events?participantId=${encodeURIComponent(
+            joined.participantId || pid
+          )}`
+        );
+        eventSourceRef.current = es;
+
+        es.addEventListener('signal', (evt: MessageEvent) => {
+          try {
+            const sig = JSON.parse(evt.data || '{}') as CallSignalPayload;
+            if (sig.kind === 'status') {
+              if (sig.status === 'ENDED' || sig.status === 'REJECTED' || sig.status === 'MISSED') {
+                cleanup();
+                setPhase('ended');
+              }
+              return;
+            }
+            void groupEngine.handleIncomingSignal(sig);
+          } catch {
+            // Ignore malformed event
+          }
+        });
+
+        await groupEngine.acquireLocalMedia({
+          video: joined.mediaType === 'VIDEO',
+          mediaType: joined.mediaType,
+        });
+        await groupEngine.connectToExistingPeers(joined.participants || [], joined.mediaType);
+
+        for (const sig of joined.bufferedSignals || []) {
+          if (sig.kind !== 'status') {
+            await groupEngine.handleIncomingSignal(sig);
+          }
+        }
+        return;
+      }
 
       const engine = new WebRtcCallEngine(joined.iceServers || info.iceServers || [], {
         onLocalStream: (s) => {
@@ -194,7 +325,6 @@ export const PublicCallPage: React.FC = () => {
       });
       engineRef.current = engine;
 
-      const apiBase = getApiBaseUrl(window.location.pathname);
       const es = new EventSource(`${apiBase}/public/calls/${encodeURIComponent(token)}/events`);
       eventSourceRef.current = es;
 
@@ -238,13 +368,29 @@ export const PublicCallPage: React.FC = () => {
     }
   };
 
+  useEffect(() => {
+    if (!token || !info?.isGroup || (phase !== 'connecting' && phase !== 'active')) return;
+    const onPageHide = () => {
+      const pid = participantIdRef.current || participantId;
+      if (!pid || typeof navigator.sendBeacon !== 'function') return;
+      const apiBase = getApiBaseUrl(window.location.pathname);
+      navigator.sendBeacon(
+        `${apiBase}/public/calls/${encodeURIComponent(token)}/leave`,
+        JSON.stringify({ participantId: pid })
+      );
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => window.removeEventListener('pagehide', onPageHide);
+  }, [token, info?.isGroup, phase, participantId]);
+
   const handleLeave = useCallback(async () => {
+    const pid = participantIdRef.current || participantId;
     cleanup();
     setPhase('ended');
     if (token) {
-      await api.leavePublicCall(token).catch(() => {});
+      await api.leavePublicCall(token, info?.isGroup ? pid : undefined).catch(() => {});
     }
-  }, [cleanup, token]);
+  }, [cleanup, token, info?.isGroup, participantId]);
 
   const handleDecline = useCallback(async () => {
     if (!token || declining) return;
@@ -279,19 +425,22 @@ export const PublicCallPage: React.FC = () => {
   const toggleMute = useCallback(() => {
     setIsMuted((prev) => {
       const next = !prev;
-      engineRef.current?.setMuted(next);
+      const targetEngine = groupEngineRef.current || engineRef.current;
+      targetEngine?.setMuted(next);
       return next;
     });
   }, []);
 
   const toggleVideo = useCallback(async () => {
-    if (!engineRef.current) return;
-    const next = await engineRef.current.setVideoEnabled(!isVideoOn);
+    const targetEngine = groupEngineRef.current || engineRef.current;
+    if (!targetEngine) return;
+    const next = await targetEngine.setVideoEnabled(!isVideoOn);
     setIsVideoOn(next);
   }, [isVideoOn]);
 
   const toggleScreenShare = useCallback(async () => {
-    if (!engineRef.current) return;
+    const targetEngine = groupEngineRef.current || engineRef.current;
+    if (!targetEngine) return;
     if (!canShareScreen) {
       setActionNotice(
         'Browser ponsel belum mendukung rekam layar (batasan Chrome/Safari seluler). Gunakan browser PC/Laptop untuk berbagi layar, atau nyalakan kamera belakang untuk menyorot layar.'
@@ -299,7 +448,7 @@ export const PublicCallPage: React.FC = () => {
       return;
     }
     try {
-      const next = await engineRef.current.setScreenShare(!isScreenSharing);
+      const next = await targetEngine.setScreenShare(!isScreenSharing);
       setIsScreenSharing(next);
     } catch (err: any) {
       if (err?.name === 'NotAllowedError') {
@@ -313,16 +462,18 @@ export const PublicCallPage: React.FC = () => {
   }, [canShareScreen, isScreenSharing]);
 
   const switchCamera = async () => {
-    if (!engineRef.current) return;
+    const targetEngine = groupEngineRef.current || engineRef.current;
+    if (!targetEngine) return;
     try {
-      await engineRef.current.switchCamera();
+      await targetEngine.switchCamera();
     } catch (err: any) {
       setActionNotice(err?.message || 'Tidak dapat mengganti kamera pada perangkat ini.');
     }
   };
 
   const hasRemoteVideo = Boolean(
-    remoteStream && remoteStream.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted)
+    effectiveRemoteStream &&
+      effectiveRemoteStream.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted)
   );
   const isCallInProgress = phase === 'connecting' || phase === 'active';
   const timerLabel =
@@ -471,23 +622,67 @@ export const PublicCallPage: React.FC = () => {
   if (phase === 'prejoin' && info) {
     const isVideo = info.mediaType === 'VIDEO';
     return (
-      <div className="fixed inset-0 h-[100dvh] w-full bg-slate-950 text-white flex items-center justify-center p-4 font-sans overflow-hidden">
-        <div className="max-w-sm w-full bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-5">
+      <div className="fixed inset-0 h-[100dvh] w-full bg-slate-950 text-white flex items-center justify-center p-4 font-sans overflow-y-auto">
+        <div className="max-w-sm w-full bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-5 my-auto">
           <div className="text-center space-y-2">
             <div className="w-14 h-14 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 mx-auto flex items-center justify-center">
-              {isVideo ? <Video className="w-7 h-7" /> : <Phone className="w-7 h-7" />}
+              {info.isGroup ? (
+                <Users className="w-7 h-7" />
+              ) : isVideo ? (
+                <Video className="w-7 h-7" />
+              ) : (
+                <Phone className="w-7 h-7" />
+              )}
             </div>
             <p className="text-xs font-medium text-emerald-400 uppercase tracking-wide">
               {info.brandName}
             </p>
             <h1 className="text-lg font-semibold text-white">
-              {isVideo ? 'Video Call dengan Tim Layanan' : 'Panggilan Suara dengan Tim Layanan'}
+              {info.isGroup
+                ? isVideo
+                  ? `Video Call Grup: ${info.contactName}`
+                  : `Panggilan Grup: ${info.contactName}`
+                : isVideo
+                ? 'Video Call dengan Tim Layanan'
+                : 'Panggilan Suara dengan Tim Layanan'}
             </h1>
             <p className="text-sm text-slate-400">
-              Halo {info.contactName}, tekan tombol di bawah untuk langsung terhubung dengan{' '}
-              <span className="text-slate-200 font-medium">{info.agentName}</span>.
+              {info.isGroup ? (
+                <>
+                  Anda diundang untuk bergabung bersama{' '}
+                  <span className="text-slate-200 font-medium">{info.agentName}</span>
+                  {info.participantCount && info.participantCount > 1
+                    ? ` dan ${info.participantCount - 1} peserta lainnya.`
+                    : ' dan anggota grup lainnya.'}
+                </>
+              ) : (
+                <>
+                  Halo {info.contactName}, tekan tombol di bawah untuk langsung terhubung dengan{' '}
+                  <span className="text-slate-200 font-medium">{info.agentName}</span>.
+                </>
+              )}
             </p>
           </div>
+
+          {info.isGroup && (
+            <div className="space-y-1.5 text-left">
+              <label
+                htmlFor="guest-display-name"
+                className="block text-xs font-medium text-slate-300"
+              >
+                Nama Anda di Panggilan
+              </label>
+              <input
+                id="guest-display-name"
+                type="text"
+                maxLength={60}
+                value={guestName}
+                onChange={(e) => setGuestName(e.target.value)}
+                placeholder="Contoh: Budi Santoso"
+                className="w-full h-11 rounded-xl bg-slate-950 border border-slate-700 px-3.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+          )}
 
           {error && (
             <div className="rounded-lg bg-rose-950/60 border border-rose-800 px-3 py-2.5 text-xs text-rose-200">
@@ -506,15 +701,17 @@ export const PublicCallPage: React.FC = () => {
               <span>{joining ? 'Menghubungkan...' : 'Gabung Panggilan'}</span>
             </button>
 
-            <button
-              type="button"
-              disabled={joining || declining}
-              onClick={() => void handleDecline()}
-              className="w-full h-11 rounded-xl bg-slate-800 hover:bg-rose-600/20 border border-slate-700 hover:border-rose-500/50 text-rose-300 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
-            >
-              <PhoneOff className="w-4 h-4" />
-              <span>{declining ? 'Menolak...' : 'Tolak Panggilan'}</span>
-            </button>
+            {!info.isGroup && (
+              <button
+                type="button"
+                disabled={joining || declining}
+                onClick={() => void handleDecline()}
+                className="w-full h-11 rounded-xl bg-slate-800 hover:bg-rose-600/20 border border-slate-700 hover:border-rose-500/50 text-rose-300 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+              >
+                <PhoneOff className="w-4 h-4" />
+                <span>{declining ? 'Menolak...' : 'Tolak Panggilan'}</span>
+              </button>
+            )}
           </div>
 
           <p className="text-xs text-center text-slate-400 leading-relaxed">
@@ -540,17 +737,33 @@ export const PublicCallPage: React.FC = () => {
 
   return (
     <div className="fixed inset-0 bg-slate-950 text-white flex flex-col font-sans overflow-hidden overscroll-none select-none">
-      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+      {isGroup ? (
+        <GroupAudioStreams peers={remotePeers} />
+      ) : (
+        <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+      )}
 
       {/* Compact Top Header */}
       <div className="px-4 py-2.5 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
         <div className="min-w-0">
-          <p className="text-sm font-semibold text-white truncate">
-            {info?.brandName || 'Layanan Pelanggan'}
-          </p>
+          <div className="flex items-center gap-2">
+            <p className="text-sm font-semibold text-white truncate">
+              {isGroup ? info?.contactName || info?.brandName || 'Panggilan Grup' : info?.brandName || 'Layanan Pelanggan'}
+            </p>
+            {isGroup && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-medium text-indigo-300 shrink-0">
+                <Users className="w-3 h-3" />
+                <span>{remotePeers.length + 1}</span>
+              </span>
+            )}
+          </div>
           <p className="text-xs text-slate-400 truncate">
             {connectionState === 'connected'
-              ? `${info?.agentName || 'CS'} • ${formatTimer(elapsedSec)}`
+              ? isGroup
+                ? `${info?.brandName || 'Layanan'} • ${formatTimer(elapsedSec)}`
+                : `${info?.agentName || 'CS'} • ${formatTimer(elapsedSec)}`
+              : isGroup
+              ? 'Menghubungkan ke peserta grup...'
               : 'Menunggu petugas terhubung...'}
           </p>
         </div>
@@ -582,70 +795,82 @@ export const PublicCallPage: React.FC = () => {
 
       {/* Zero-Scroll Main Stage (tap small PiP preview to swap main/PiP positions) */}
       <div className="relative flex-1 min-h-0 bg-slate-950 flex items-center justify-center overflow-hidden">
-        {/* Remote Video: Main stage by default, or tappable corner PiP when swapped */}
-        <div
-          onClick={effectiveSwapped ? () => setIsSwapped(false) : undefined}
-          className={
-            effectiveSwapped
-              ? `absolute bottom-3 right-3 z-20 ${
-                  remoteIsWide ? 'w-36 sm:w-44 aspect-video' : 'w-24 sm:w-28 aspect-[3/4]'
-                } rounded-xl overflow-hidden border border-white/25 bg-slate-900 shadow-lg cursor-pointer flex items-center justify-center`
-              : hasRemoteVideo
-              ? 'w-full h-full flex items-center justify-center'
-              : 'hidden'
-          }
-        >
-          <video
-            ref={remoteVideoRef}
-            autoPlay
-            muted
-            playsInline
-            onLoadedMetadata={(e) => {
-              const v = e.currentTarget;
-              if (v.videoWidth > 0 && v.videoHeight > 0) {
-                setRemoteVideoSize({ w: v.videoWidth, h: v.videoHeight });
-              }
-            }}
-            onResize={(e) => {
-              const v = e.currentTarget;
-              if (v.videoWidth > 0 && v.videoHeight > 0) {
-                setRemoteVideoSize({ w: v.videoWidth, h: v.videoHeight });
-              }
-            }}
-            className={
-              effectiveSwapped
-                ? `w-full h-full object-cover ${hasRemoteVideo ? 'block' : 'hidden'}`
-                : `w-full h-full sm:w-auto sm:h-auto sm:max-w-full sm:max-h-full ${
-                    remoteVideoSize.w > remoteVideoSize.h * 1.45 ? 'object-contain' : 'object-cover sm:object-contain'
-                  } ${hasRemoteVideo ? 'block' : 'hidden'}`
-            }
+        {isGroup && !effectiveSwapped ? (
+          <GroupPeerStage
+            peers={remotePeers}
+            groupName={info?.contactName || 'Panggilan Grup'}
+            statusText={connectionState === 'connected' ? formatTimer(elapsedSec) : 'Menunggu peserta lain...'}
+            connectionState={connectionState}
+            waitingHint="Anda sudah terhubung. Menunggu peserta grup lain bergabung..."
           />
-          {effectiveSwapped && !hasRemoteVideo && (
-            <span className="text-xs font-semibold text-white">
-              {(info?.agentName || 'CS').slice(0, 2).toUpperCase()}
-            </span>
-          )}
-          {effectiveSwapped && (
-            <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/65 text-[10px] font-medium text-white truncate max-w-[88%]">
-              {info?.agentName || 'CS'}
-            </span>
-          )}
-        </div>
+        ) : (
+          <>
+            {/* Remote Video: Main stage by default, or tappable corner PiP when swapped */}
+            <div
+              onClick={effectiveSwapped ? () => setIsSwapped(false) : undefined}
+              className={
+                effectiveSwapped
+                  ? `absolute bottom-3 right-3 z-20 ${
+                      remoteIsWide ? 'w-36 sm:w-44 aspect-video' : 'w-24 sm:w-28 aspect-[3/4]'
+                    } rounded-xl overflow-hidden border border-white/25 bg-slate-900 shadow-lg cursor-pointer flex items-center justify-center`
+                  : hasRemoteVideo
+                  ? 'w-full h-full flex items-center justify-center'
+                  : 'hidden'
+              }
+            >
+              <video
+                ref={remoteVideoRef}
+                autoPlay
+                muted
+                playsInline
+                onLoadedMetadata={(e) => {
+                  const v = e.currentTarget;
+                  if (v.videoWidth > 0 && v.videoHeight > 0) {
+                    setRemoteVideoSize({ w: v.videoWidth, h: v.videoHeight });
+                  }
+                }}
+                onResize={(e) => {
+                  const v = e.currentTarget;
+                  if (v.videoWidth > 0 && v.videoHeight > 0) {
+                    setRemoteVideoSize({ w: v.videoWidth, h: v.videoHeight });
+                  }
+                }}
+                className={
+                  effectiveSwapped
+                    ? `w-full h-full object-cover ${hasRemoteVideo ? 'block' : 'hidden'}`
+                    : `w-full h-full sm:w-auto sm:h-auto sm:max-w-full sm:max-h-full ${
+                        remoteVideoSize.w > remoteVideoSize.h * 1.45 ? 'object-contain' : 'object-cover sm:object-contain'
+                      } ${hasRemoteVideo ? 'block' : 'hidden'}`
+                }
+              />
+              {effectiveSwapped && !hasRemoteVideo && (
+                <span className="text-xs font-semibold text-white">
+                  {(info?.agentName || 'CS').slice(0, 2).toUpperCase()}
+                </span>
+              )}
+              {effectiveSwapped && (
+                <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/65 text-[10px] font-medium text-white truncate max-w-[88%]">
+                  {isGroup ? `${remotePeers.length} Peserta` : info?.agentName || 'CS'}
+                </span>
+              )}
+            </div>
 
-        {!effectiveSwapped && !hasRemoteVideo && (
-          <div className="flex flex-col items-center gap-3 text-center px-6">
-            <div className="w-20 h-20 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-2xl font-bold text-slate-200">
-              {(info?.agentName || 'CS').slice(0, 2).toUpperCase()}
-            </div>
-            <div>
-              <p className="text-base font-semibold text-white">{info?.agentName || 'Tim Layanan'}</p>
-              <p className="text-sm text-slate-400 mt-1">
-                {connectionState === 'connected'
-                  ? formatTimer(elapsedSec)
-                  : 'Menghubungkan ke petugas kami...'}
-              </p>
-            </div>
-          </div>
+            {!effectiveSwapped && !hasRemoteVideo && (
+              <div className="flex flex-col items-center gap-3 text-center px-6">
+                <div className="w-20 h-20 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-2xl font-bold text-slate-200">
+                  {(info?.agentName || 'CS').slice(0, 2).toUpperCase()}
+                </div>
+                <div>
+                  <p className="text-base font-semibold text-white">{info?.agentName || 'Tim Layanan'}</p>
+                  <p className="text-sm text-slate-400 mt-1">
+                    {connectionState === 'connected'
+                      ? formatTimer(elapsedSec)
+                      : 'Menghubungkan ke petugas kami...'}
+                  </p>
+                </div>
+              </div>
+            )}
+          </>
         )}
 
         {actionNotice && (

@@ -66,7 +66,10 @@ function isPortraitViewport(): boolean {
   return typeof window !== 'undefined' && window.innerHeight > window.innerWidth;
 }
 
-function getPreferredCameraDimensions(): Pick<MediaTrackConstraints, 'width' | 'height' | 'aspectRatio'> {
+export function getPreferredCameraDimensions(): Pick<
+  MediaTrackConstraints,
+  'width' | 'height' | 'aspectRatio'
+> {
   return isPortraitViewport()
     ? {
         aspectRatio: { ideal: 3 / 4 },
@@ -80,7 +83,9 @@ function getPreferredCameraDimensions(): Pick<MediaTrackConstraints, 'width' | '
       };
 }
 
-async function ensurePortraitTrackIfNeeded(track: MediaStreamTrack | undefined | null): Promise<void> {
+export async function ensurePortraitTrackIfNeeded(
+  track: MediaStreamTrack | undefined | null
+): Promise<void> {
   if (!track || !isPortraitViewport() || typeof track.applyConstraints !== 'function') return;
   try {
     const settings = track.getSettings?.() || {};

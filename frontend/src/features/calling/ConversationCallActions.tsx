@@ -26,7 +26,7 @@ export const ConversationCallActions: React.FC<ConversationCallActionsProps> = (
   const channel = String(conversation.channel || 'WHATSAPP').toUpperCase();
 
   const fetchCaps = useCallback(async () => {
-    if (!conversation.id || isGroup) {
+    if (!conversation.id) {
       setCapabilities(null);
       return;
     }
@@ -37,7 +37,7 @@ export const ConversationCallActions: React.FC<ConversationCallActionsProps> = (
       // Fallback to conservative default if endpoint unavailable
       setCapabilities(null);
     }
-  }, [conversation.id, isGroup]);
+  }, [conversation.id]);
 
   useEffect(() => {
     setShowMetaMenu(false);
@@ -53,21 +53,25 @@ export const ConversationCallActions: React.FC<ConversationCallActionsProps> = (
     });
   }, [fetchCaps]);
 
-  if (isGroup || !canCall) return null;
+  if (!canCall) return null;
   if (capabilities && !capabilities.enabled) return null;
 
-  const isMetaCloud = channel === 'WHATSAPP_CLOUD';
+  const isMetaCloud = !isGroup && channel === 'WHATSAPP_CLOUD';
   const permStatus = capabilities?.voiceOutbound.permissionStatus || 'NONE';
   const videoSupported = capabilities ? capabilities.videoOutbound.supported : true;
   const inAnotherCall = Boolean(activeCall);
 
-  const voiceTitle = isMetaCloud
+  const voiceTitle = isGroup
+    ? 'Mulai Panggilan Suara Grup (Kirim Tautan Ruang Panggilan ke Grup)'
+    : isMetaCloud
     ? permStatus === 'GRANTED'
       ? 'Telepon Suara WhatsApp Official (Native)'
       : 'Telepon Suara (WhatsApp Official / Tautan Web)'
     : 'Mulai Panggilan Suara (Kirim Tautan Ruang Panggilan)';
 
-  const videoTitle = isMetaCloud
+  const videoTitle = isGroup
+    ? 'Mulai Video Call Grup (Multi-Peserta via Tautan Grup)'
+    : isMetaCloud
     ? 'Mulai Video Call (Kirim Tautan Video via WhatsApp Official)'
     : 'Mulai Video Call (Kirim Tautan Ruang Video)';
 
@@ -120,7 +124,11 @@ export const ConversationCallActions: React.FC<ConversationCallActionsProps> = (
         <Phone className="w-3.5 h-3.5" />
         {!compact && (
           <span>
-            {isMetaCloud && permStatus === 'GRANTED' ? 'Telepon WA' : 'Telepon'}
+            {isGroup
+              ? 'Telepon Grup'
+              : isMetaCloud && permStatus === 'GRANTED'
+              ? 'Telepon WA'
+              : 'Telepon'}
           </span>
         )}
       </button>
@@ -139,7 +147,7 @@ export const ConversationCallActions: React.FC<ConversationCallActionsProps> = (
           }
         >
           <Video className="w-3.5 h-3.5" />
-          {!compact && <span>Video</span>}
+          {!compact && <span>{isGroup ? 'Video Grup' : 'Video'}</span>}
         </button>
       )}
 

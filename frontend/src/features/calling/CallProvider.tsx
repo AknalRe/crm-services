@@ -12,6 +12,7 @@ import type {
 import { useToast } from '../../components/ui/ToastProvider';
 import { ringtonePlayer } from './ringtone';
 import { WebRtcCallEngine, WebRtcConnectionState } from './webrtcEngine';
+import { MultiPeerWebRtcEngine, RemotePeerState } from './multiPeerEngine';
 import { IncomingCallModal } from './IncomingCallModal';
 import { ActiveCallDock } from './ActiveCallDock';
 
@@ -27,6 +28,7 @@ interface CallContextValue {
   connectionState: WebRtcConnectionState;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
+  remotePeers: RemotePeerState[];
   isMuted: boolean;
   isVideoOn: boolean;
   isScreenSharing: boolean;
@@ -115,6 +117,7 @@ export const CallProvider: React.FC<CallProviderProps> = ({
   const [connectionState, setConnectionState] = useState<WebRtcConnectionState>('idle');
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [remotePeers, setRemotePeers] = useState<RemotePeerState[]>([]);
   const [isMuted, setIsMuted] = useState(false);
   const [isVideoOn, setIsVideoOn] = useState(false);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
@@ -123,6 +126,7 @@ export const CallProvider: React.FC<CallProviderProps> = ({
   const [busy, setBusy] = useState(false);
 
   const engineRef = useRef<WebRtcCallEngine | null>(null);
+  const groupEngineRef = useRef<MultiPeerWebRtcEngine | null>(null);
   const activeEngineCallIdRef = useRef<string | null>(null);
   const activeCallRef = useRef<CallSessionItem | null>(null);
   const incomingCallRef = useRef<CallSessionItem | null>(null);
@@ -148,8 +152,13 @@ export const CallProvider: React.FC<CallProviderProps> = ({
       engineRef.current.destroy();
       engineRef.current = null;
     }
+    if (groupEngineRef.current) {
+      groupEngineRef.current.destroy();
+      groupEngineRef.current = null;
+    }
     setLocalStream(null);
     setRemoteStream(null);
+    setRemotePeers([]);
     setConnectionState('idle');
     setIsMuted(false);
     setIsVideoOn(false);
@@ -179,6 +188,37 @@ export const CallProvider: React.FC<CallProviderProps> = ({
         },
       });
       engineRef.current = engine;
+      return engine;
+    },
+    [cleanupEngine]
+  );
+
+  const createGroupEngineForCall = useCallback(
+    (callId: string, iceServers: CallIceServer[]) => {
+      cleanupEngine();
+      activeEngineCallIdRef.current = callId;
+      const engine = new MultiPeerWebRtcEngine(iceServers, 'agent', {
+        onLocalStream: (s) => {
+          setLocalStream(s);
+          setIsVideoOn(
+            groupEngineRef.current
+              ? groupEngineRef.current.getState().isVideoOn
+              : Boolean(s && s.getVideoTracks().some((t) => t.enabled))
+          );
+        },
+        onRemotePeersChange: (peers) => setRemotePeers(peers),
+        onConnectionStateChange: (st) => setConnectionState(st),
+        onScreenShareChange: (sharing) => setIsScreenSharing(sharing),
+        onIceWarning: (msg) => setIceWarning(msg),
+        onSignalOut: async (signal) => {
+          try {
+            await api.sendAgentCallSignal(callId, signal);
+          } catch (err: any) {
+            console.warn('[CallProvider] Gagal mengirim sinyal panggilan grup:', err?.message);
+          }
+        },
+      });
+      groupEngineRef.current = engine;
       return engine;
     },
     [cleanupEngine]
@@ -255,9 +295,11 @@ export const CallProvider: React.FC<CallProviderProps> = ({
       const signal = payload.signal as CallSignalPayload | undefined;
       if (!callId || !signal) return;
       if (activeCallRef.current?.id !== callId && activeEngineCallIdRef.current !== callId) return;
-      if (!engineRef.current) return;
 
-      void engineRef.current.handleIncomingSignal(signal).catch((err) => {
+      const targetEngine = groupEngineRef.current || engineRef.current;
+      if (!targetEngine) return;
+
+      void targetEngine.handleIncomingSignal(signal).catch((err) => {
         console.warn('[CallProvider] Signal handling error:', err?.message);
       });
     });
@@ -280,6 +322,7 @@ export const CallProvider: React.FC<CallProviderProps> = ({
       }
 
       const wantVideo = opts?.wantVideo ?? target.mediaType === 'VIDEO';
+      const mediaType: CallMediaType = wantVideo ? 'VIDEO' : 'VOICE';
       try {
         const iceServers = await api
           .getCallConfig()
@@ -287,9 +330,56 @@ export const CallProvider: React.FC<CallProviderProps> = ({
           .catch(() => [] as CallIceServer[]);
         if (opts?.isCancelled?.()) return;
 
+        if (target.isGroup) {
+          const groupEngine = createGroupEngineForCall(target.id, iceServers);
+          try {
+            await groupEngine.acquireLocalMedia({ video: wantVideo, mediaType });
+            if (opts?.isCancelled?.()) {
+              groupEngine.destroy();
+              return;
+            }
+            if (opts?.wantMuted) {
+              groupEngine.setMuted(true);
+              setIsMuted(true);
+            }
+          } catch (mediaErr: any) {
+            if (opts?.isCancelled?.()) {
+              groupEngine.destroy();
+              return;
+            }
+            setConnectionState('disconnected');
+            toast.error(
+              mediaErr?.message ||
+                'Klik "Sambung Ulang Audio/Video" untuk mengaktifkan mikrofon/kamera setelah memuat ulang halaman.'
+            );
+          }
+
+          const rejoined = await api.rejoinCall(target.id, 'agent');
+          if (opts?.isCancelled?.()) return;
+          if (rejoined.expired) {
+            cleanupEngine();
+            writeStoredCallUi(null);
+            setActiveCall(null);
+            setIsExpanded(false);
+            return;
+          }
+
+          setActiveCall(rejoined.call);
+          const guests = (rejoined.participants || rejoined.call.participants || []).filter(
+            (p) => p.participantId !== 'agent'
+          );
+          if (guests.length > 0) {
+            await groupEngine.connectToExistingPeers(guests, mediaType);
+          }
+          for (const sig of rejoined.bufferedSignals || []) {
+            await groupEngine.handleIncomingSignal(sig);
+          }
+          return;
+        }
+
         const engine = createEngineForCall(target.id, iceServers);
         try {
-          await engine.prepareRoomAsResponder(wantVideo ? 'VIDEO' : 'VOICE');
+          await engine.prepareRoomAsResponder(mediaType);
           if (opts?.isCancelled?.()) {
             engine.destroy();
             return;
@@ -332,7 +422,7 @@ export const CallProvider: React.FC<CallProviderProps> = ({
         }
       }
     },
-    [createEngineForCall, cleanupEngine, toast]
+    [createEngineForCall, createGroupEngineForCall, cleanupEngine, toast]
   );
 
   // Recover ongoing active/ringing calls after browser refresh so CRM call overlay never vanishes
@@ -473,6 +563,20 @@ export const CallProvider: React.FC<CallProviderProps> = ({
           clientBaseUrl,
         });
 
+        if (res.call.isGroup) {
+          const groupEngine = createGroupEngineForCall(res.call.id, res.iceServers || iceServers);
+          await groupEngine.acquireLocalMedia({
+            video: input.mediaType === 'VIDEO',
+            mediaType: input.mediaType,
+          });
+          setActiveCall(res.call);
+          setIsExpanded(true);
+          toast.success(
+            `Tautan ${input.mediaType === 'VIDEO' ? 'Video Call Grup' : 'Panggilan Suara Grup'} terkirim ke ${res.call.contactName}. Menunggu peserta bergabung.`
+          );
+          return res.call;
+        }
+
         const engine = createEngineForCall(res.call.id, res.iceServers || iceServers);
         await engine.prepareRoomAsResponder(input.mediaType);
 
@@ -490,7 +594,7 @@ export const CallProvider: React.FC<CallProviderProps> = ({
         setBusy(false);
       }
     },
-    [createEngineForCall, cleanupEngine, toast]
+    [createEngineForCall, createGroupEngineForCall, cleanupEngine, toast]
   );
 
   const acceptIncomingCall = useCallback(
@@ -571,29 +675,32 @@ export const CallProvider: React.FC<CallProviderProps> = ({
 
   const toggleMute = useCallback(() => {
     const next = !isMuted;
-    engineRef.current?.setMuted(next);
+    const targetEngine = groupEngineRef.current || engineRef.current;
+    targetEngine?.setMuted(next);
     setIsMuted(next);
   }, [isMuted]);
 
   const toggleVideo = useCallback(async () => {
-    if (!engineRef.current) return;
+    const targetEngine = groupEngineRef.current || engineRef.current;
+    if (!targetEngine) return;
     if (activeCallRef.current?.provider === 'META_CLOUD') {
       toast.info('Panggilan WhatsApp Official saat ini hanya mendukung audio.');
       return;
     }
-    const next = await engineRef.current.setVideoEnabled(!isVideoOn);
+    const next = await targetEngine.setVideoEnabled(!isVideoOn);
     setIsVideoOn(next);
     if (next) setIsExpanded(true);
   }, [isVideoOn, toast]);
 
   const toggleScreenShare = useCallback(async () => {
-    if (!engineRef.current) return;
+    const targetEngine = groupEngineRef.current || engineRef.current;
+    if (!targetEngine) return;
     if (activeCallRef.current?.provider === 'META_CLOUD') {
       toast.info('Berbagi layar hanya tersedia pada ruang panggilan web.');
       return;
     }
     try {
-      const next = await engineRef.current.setScreenShare(!isScreenSharing);
+      const next = await targetEngine.setScreenShare(!isScreenSharing);
       setIsScreenSharing(next);
       if (next) setIsExpanded(true);
     } catch (err: any) {
@@ -602,9 +709,10 @@ export const CallProvider: React.FC<CallProviderProps> = ({
   }, [isScreenSharing, toast]);
 
   const switchCamera = useCallback(async () => {
-    if (!engineRef.current) return;
+    const targetEngine = groupEngineRef.current || engineRef.current;
+    if (!targetEngine) return;
     try {
-      await engineRef.current.switchCamera();
+      await targetEngine.switchCamera();
     } catch (err: any) {
       toast.error(err?.message || 'Gagal mengganti kamera.');
     }
@@ -618,6 +726,7 @@ export const CallProvider: React.FC<CallProviderProps> = ({
         connectionState,
         localStream,
         remoteStream,
+        remotePeers,
         isMuted,
         isVideoOn,
         isScreenSharing,
@@ -652,6 +761,7 @@ export const CallProvider: React.FC<CallProviderProps> = ({
           connectionState={connectionState}
           localStream={localStream}
           remoteStream={remoteStream}
+          remotePeers={remotePeers}
           isMuted={isMuted}
           isVideoOn={isVideoOn}
           isScreenSharing={isScreenSharing}

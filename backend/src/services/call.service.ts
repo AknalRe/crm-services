@@ -78,13 +78,41 @@ export interface ChannelCallCapabilities {
   };
 }
 
+export interface CallParticipantInfo {
+  participantId: string;
+  role: 'agent' | 'guest';
+  displayName: string;
+  joinedAt: string;
+  muted?: boolean;
+  videoEnabled?: boolean;
+  screenSharing?: boolean;
+}
+
 export interface CallSignalPayload {
-  kind: 'offer' | 'answer' | 'ice' | 'renegotiate' | 'status' | 'rejoin';
+  kind:
+    | 'offer'
+    | 'answer'
+    | 'ice'
+    | 'renegotiate'
+    | 'status'
+    | 'rejoin'
+    | 'participant_joined'
+    | 'participant_left'
+    | 'participant_state'
+    | 'roster';
   sdp?: string;
   candidate?: Record<string, unknown>;
   status?: CallStatus;
   mediaType?: CallMediaType;
   from: 'agent' | 'guest' | 'meta' | 'system';
+  fromParticipantId?: string;
+  fromDisplayName?: string;
+  toParticipantId?: string;
+  participant?: CallParticipantInfo;
+  participants?: CallParticipantInfo[];
+  muted?: boolean;
+  videoEnabled?: boolean;
+  screenSharing?: boolean;
   sentAt: string;
 }
 
@@ -454,18 +482,17 @@ export function resolveChannelCallCapabilities(params: {
 
   if (isGroup) {
     return {
-      enabled: false,
+      enabled: true,
       channel,
       isGroup: true,
-      disabledReason: 'Panggilan langsung hanya tersedia untuk percakapan personal.',
       voiceOutbound: {
-        supported: false,
+        supported: true,
         mode: 'WEBRTC_ROOM',
         requiresPermission: false,
         permissionStatus: 'NONE',
       },
       voiceInbound: { supported: false, mode: 'WEBRTC_ROOM' },
-      videoOutbound: { supported: false, mode: 'WEBRTC_ROOM' },
+      videoOutbound: { supported: params.callConfig.allowVideoCall, mode: 'WEBRTC_ROOM' },
     };
   }
 
@@ -608,6 +635,8 @@ export function extractMetaPermissionReplies(val: any): MetaPermissionReplyEvent
 interface BufferedCallRoom {
   forGuest: CallSignalPayload[];
   forAgent: CallSignalPayload[];
+  forParticipant: Map<string, CallSignalPayload[]>;
+  participants: Map<string, CallParticipantInfo>;
   updatedAt: number;
 }
 
@@ -632,15 +661,79 @@ class CallSignalHub {
     this.pruneStale();
     let room = this.buffers.get(callId);
     if (!room) {
-      room = { forGuest: [], forAgent: [], updatedAt: Date.now() };
+      room = {
+        forGuest: [],
+        forAgent: [],
+        forParticipant: new Map(),
+        participants: new Map(),
+        updatedAt: Date.now(),
+      };
       this.buffers.set(callId, room);
     }
     room.updatedAt = Date.now();
     return room;
   }
 
+  public upsertParticipant(callId: string, participant: CallParticipantInfo): CallParticipantInfo[] {
+    const room = this.getOrCreate(callId);
+    const existing = room.participants.get(participant.participantId);
+    const merged: CallParticipantInfo = {
+      ...existing,
+      ...participant,
+      joinedAt: existing?.joinedAt || participant.joinedAt,
+    };
+    room.participants.set(participant.participantId, merged);
+    return this.getParticipants(callId);
+  }
+
+  public updateParticipantState(
+    callId: string,
+    participantId: string,
+    patch: Partial<Pick<CallParticipantInfo, 'muted' | 'videoEnabled' | 'screenSharing' | 'displayName'>>
+  ): CallParticipantInfo | null {
+    const room = this.buffers.get(callId);
+    if (!room) return null;
+    const existing = room.participants.get(participantId);
+    if (!existing) return null;
+    const updated: CallParticipantInfo = {
+      ...existing,
+      ...(patch.displayName !== undefined ? { displayName: patch.displayName } : {}),
+      ...(patch.muted !== undefined ? { muted: patch.muted } : {}),
+      ...(patch.videoEnabled !== undefined ? { videoEnabled: patch.videoEnabled } : {}),
+      ...(patch.screenSharing !== undefined ? { screenSharing: patch.screenSharing } : {}),
+    };
+    room.participants.set(participantId, updated);
+    room.updatedAt = Date.now();
+    return updated;
+  }
+
+  public removeParticipant(
+    callId: string,
+    participantId: string
+  ): { removed: CallParticipantInfo | null; participants: CallParticipantInfo[] } {
+    const room = this.buffers.get(callId);
+    if (!room) {
+      return { removed: null, participants: [] };
+    }
+    const existing = room.participants.get(participantId) || null;
+    room.participants.delete(participantId);
+    room.forParticipant.delete(participantId);
+    room.updatedAt = Date.now();
+    return { removed: existing, participants: this.getParticipants(callId) };
+  }
+
+  public getParticipants(callId: string): CallParticipantInfo[] {
+    const room = this.buffers.get(callId);
+    if (!room) return [];
+    return Array.from(room.participants.values());
+  }
+
   public pushToGuest(callId: string, signal: CallSignalPayload) {
     const room = this.getOrCreate(callId);
+    if (signal.toParticipantId && !signal.toParticipantId.startsWith('agent')) {
+      this.pushToParticipant(callId, signal.toParticipantId, signal);
+      return;
+    }
     room.forGuest.push(signal);
     if (room.forGuest.length > MAX_BUFFERED_SIGNALS) {
       room.forGuest.splice(0, room.forGuest.length - MAX_BUFFERED_SIGNALS);
@@ -648,15 +741,39 @@ class CallSignalHub {
     this.emitter.emit(`guest:${callId}`, signal);
   }
 
+  public pushToParticipant(callId: string, participantId: string, signal: CallSignalPayload) {
+    const room = this.getOrCreate(callId);
+    let list = room.forParticipant.get(participantId);
+    if (!list) {
+      list = [];
+      room.forParticipant.set(participantId, list);
+    }
+    list.push(signal);
+    if (list.length > MAX_BUFFERED_SIGNALS) {
+      list.splice(0, list.length - MAX_BUFFERED_SIGNALS);
+    }
+    this.emitter.emit(`guest:${callId}:${participantId}`, signal);
+  }
+
   public emitToGuestOnly(callId: string, signal: CallSignalPayload) {
     this.emitter.emit(`guest:${callId}`, signal);
   }
 
-  public clearRoomForRejoin(callId: string) {
+  public clearRoomForRejoin(callId: string, agentParticipantId?: string) {
     const room = this.buffers.get(callId);
     if (room) {
       room.forAgent = [];
-      room.forGuest = [];
+      if (agentParticipantId) {
+        for (const list of room.forParticipant.values()) {
+          for (let i = list.length - 1; i >= 0; i -= 1) {
+            if (list[i].fromParticipantId === agentParticipantId) {
+              list.splice(i, 1);
+            }
+          }
+        }
+      } else {
+        room.forGuest = [];
+      }
       room.updatedAt = Date.now();
     }
   }
@@ -676,31 +793,57 @@ class CallSignalHub {
   public subscribeGuest(
     callId: string,
     listener: (signal: CallSignalPayload) => void,
-    replayBuffered = true
+    replayBuffered = true,
+    participantId?: string
   ): () => void {
-    if (replayBuffered) {
-      const room = this.buffers.get(callId);
-      if (room) {
+    const room = this.buffers.get(callId);
+    if (replayBuffered && room) {
+      if (participantId) {
+        const list = room.forParticipant.get(participantId);
+        if (list && list.length > 0) {
+          for (const sig of list) {
+            listener(sig);
+          }
+          room.forParticipant.delete(participantId);
+        }
+      } else {
         for (const sig of room.forGuest) {
           listener(sig);
         }
       }
     }
-    const eventName = `guest:${callId}`;
-    this.emitter.on(eventName, listener);
+    const broadcastEvent = `guest:${callId}`;
+    const directEvent = participantId ? `guest:${callId}:${participantId}` : null;
+    this.emitter.on(broadcastEvent, listener);
+    if (directEvent) {
+      this.emitter.on(directEvent, listener);
+    }
     return () => {
-      this.emitter.off(eventName, listener);
+      this.emitter.off(broadcastEvent, listener);
+      if (directEvent) {
+        this.emitter.off(directEvent, listener);
+      }
     };
   }
 
-  public getBufferedForAgent(callId: string): CallSignalPayload[] {
+  public getBufferedForAgent(callId: string, participantId?: string): CallSignalPayload[] {
     const room = this.buffers.get(callId);
-    return room ? [...room.forAgent] : [];
+    if (!room) return [];
+    if (!participantId) return [...room.forAgent];
+    return room.forAgent.filter(
+      (s) => !s.toParticipantId || s.toParticipantId === participantId || s.toParticipantId === 'agent'
+    );
   }
 
-  public getBufferedForGuest(callId: string): CallSignalPayload[] {
+  public getBufferedForGuest(callId: string, participantId?: string): CallSignalPayload[] {
     const room = this.buffers.get(callId);
-    return room ? [...room.forGuest] : [];
+    if (!room) return [];
+    if (participantId) {
+      const targeted = room.forParticipant.get(participantId) || [];
+      room.forParticipant.delete(participantId);
+      return [...targeted];
+    }
+    return [...room.forGuest];
   }
 
   public clear(callId: string) {
@@ -925,7 +1068,11 @@ export class CallService {
       .where(eq(conversations.id, row.conversationId))
       .limit(1);
     const meta = parseMetaJson(row.metadataJson);
+    const isGroup = Boolean(
+      meta.isGroup || convRow?.isGroup || convRow?.externalThreadId?.toLowerCase().endsWith('@g.us')
+    );
     const contactName =
+      (isGroup ? convRow?.channelDisplayName : null) ||
       contactRow?.namaLengkap ||
       convRow?.channelDisplayName ||
       convRow?.pushName ||
@@ -944,6 +1091,8 @@ export class CallService {
       channelLabel: CHANNEL_LABELS[row.channel] || row.channel,
       channelAccountId: row.channelAccountId,
       wahaSession: row.wahaSession,
+      isGroup,
+      participants: callSignalHub.getParticipants(row.id),
       provider: row.provider as CallProvider,
       mediaType: row.mediaType as CallMediaType,
       direction: row.direction as CallDirection,
@@ -1147,6 +1296,7 @@ export class CallService {
     companyId?: string;
     agentId?: string | null;
     agentName?: string | null;
+    participantId?: string | null;
   }) {
     const companyId = getActiveCompanyId(params.companyId);
     const [row] = await db
@@ -1179,12 +1329,35 @@ export class CallService {
         call: hydrated,
         iceServers: callConfig.iceServers,
         bufferedSignals: [] as CallSignalPayload[],
+        participants: [] as CallParticipantInfo[],
       };
     }
 
+    const agentPid = String(params.participantId || 'agent').trim() || 'agent';
     let bufferedSignals: CallSignalPayload[] = [];
     if (row.provider === 'WEBRTC_ROOM') {
-      if (row.status === 'ACTIVE') {
+      if (hydrated.isGroup) {
+        const nowIso = new Date().toISOString();
+        const agentParticipant: CallParticipantInfo = {
+          participantId: agentPid,
+          role: 'agent',
+          displayName: params.agentName || row.assignedAgentName || 'CS',
+          joinedAt: nowIso,
+          videoEnabled: row.mediaType === 'VIDEO',
+        };
+        const participants = callSignalHub.upsertParticipant(row.id, agentParticipant);
+        callSignalHub.clearRoomForRejoin(row.id, agentPid);
+        callSignalHub.emitToGuestOnly(row.id, {
+          kind: 'rejoin',
+          mediaType: row.mediaType as CallMediaType,
+          from: 'agent',
+          fromParticipantId: agentPid,
+          fromDisplayName: agentParticipant.displayName,
+          participant: agentParticipant,
+          participants,
+          sentAt: nowIso,
+        });
+      } else if (row.status === 'ACTIVE') {
         // Clear dead pre-refresh SDP/ICE signals and ask the connected guest to send a fresh offer
         callSignalHub.clearRoomForRejoin(row.id);
         callSignalHub.emitToGuestOnly(row.id, {
@@ -1198,11 +1371,13 @@ export class CallService {
       }
     }
 
+    const refreshed = await this.hydrateCallSession(row);
     return {
       expired: false,
-      call: hydrated,
+      call: refreshed,
       iceServers: callConfig.iceServers,
       bufferedSignals,
+      participants: callSignalHub.getParticipants(row.id),
     };
   }
 
@@ -1387,6 +1562,7 @@ export class CallService {
     sdpOffer?: string;
     agentId?: string | null;
     agentName?: string | null;
+    agentParticipantId?: string | null;
     publicBaseUrl?: string | null;
     clientBaseUrl?: string | null;
   }) {
@@ -1430,8 +1606,12 @@ export class CallService {
       throw err;
     }
 
+    const isGroupConv = Boolean(
+      conv.isGroup || conv.externalThreadId?.toLowerCase().endsWith('@g.us')
+    );
     const preferredMode = params.mode || 'AUTO';
     const useMetaNative =
+      !isGroupConv &&
       conv.channel === 'WHATSAPP_CLOUD' &&
       mediaType === 'VOICE' &&
       (preferredMode === 'AUTO' || preferredMode === 'META_CLOUD');
@@ -1517,7 +1697,11 @@ export class CallService {
     );
     const guestUrl = buildPublicCallUrl(baseUrl, guestToken);
 
-    const displayName = contact.namaPanggilan || contact.namaLengkap || 'Pelanggan';
+    const displayName =
+      (isGroupConv ? conv.channelDisplayName : contact.namaPanggilan) ||
+      contact.namaLengkap ||
+      conv.channelDisplayName ||
+      'Pelanggan';
     const mediaLabel = mediaType === 'VIDEO' ? 'Video Call' : 'Panggilan Suara';
     const inviteText = renderCallTemplate(callConfig.outboundInviteTemplate, {
       nama: displayName,
@@ -1572,11 +1756,21 @@ export class CallService {
         assignedAgentId: params.agentId || null,
         assignedAgentName: params.agentName || 'CS',
         startedAt: now,
-        metadataJson: JSON.stringify({ guestUrl }),
+        metadataJson: JSON.stringify({ guestUrl, isGroup: isGroupConv }),
         createdAt: now,
         updatedAt: now,
       })
       .returning();
+
+    if (isGroupConv) {
+      callSignalHub.upsertParticipant(callId, {
+        participantId: String(params.agentParticipantId || 'agent').trim() || 'agent',
+        role: 'agent',
+        displayName: params.agentName || 'CS',
+        joinedAt: now.toISOString(),
+        videoEnabled: mediaType === 'VIDEO',
+      });
+    }
 
     await this.upsertCallChatMessage({ sessionRow: inserted, guestUrl });
     const hydrated = await this.hydrateCallSession(inserted);
@@ -2413,6 +2607,7 @@ export class CallService {
     const [convRow] = await db
       .select({
         channel: conversations.channel,
+        channelDisplayName: conversations.channelDisplayName,
         wahaSession: conversations.wahaSession,
         labels: conversations.labels,
         excludeFromMetrics: conversations.excludeFromMetrics,
@@ -2432,6 +2627,12 @@ export class CallService {
       .from(contacts)
       .where(eq(contacts.id, row.contactId))
       .limit(1);
+
+    const meta = parseMetaJson(row.metadataJson);
+    const isGroup = Boolean(
+      meta.isGroup || convRow?.isGroup || convRow?.externalThreadId?.toLowerCase().endsWith('@g.us')
+    );
+    const participants = callSignalHub.getParticipants(row.id);
 
     const settings = await getCompanySettingMap(row.companyId);
     const callConfig = sanitizeCallConfig(settings.call_config);
@@ -2459,7 +2660,14 @@ export class CallService {
       id: row.id,
       brandName: effectiveBrandName,
       agentName: row.assignedAgentName || 'Tim Layanan Pelanggan',
-      contactName: contactRow?.namaPanggilan || contactRow?.namaLengkap || 'Pelanggan',
+      contactName:
+        (isGroup ? convRow?.channelDisplayName : contactRow?.namaPanggilan) ||
+        contactRow?.namaLengkap ||
+        convRow?.channelDisplayName ||
+        'Pelanggan',
+      isGroup,
+      participantCount: participants.length,
+      participants,
       mediaType: row.mediaType as CallMediaType,
       direction: row.direction as CallDirection,
       status: isExpired ? ('MISSED' as CallStatus) : (row.status as CallStatus),
@@ -2653,7 +2861,10 @@ export class CallService {
     return buildCallAnalytics(assessedRows, excludedCount);
   }
 
-  public async guestJoinCall(token: string) {
+  public async guestJoinCall(
+    token: string,
+    opts?: { participantId?: string; displayName?: string }
+  ) {
     const clean = String(token || '').trim();
     const [row] = await db
       .select()
@@ -2680,7 +2891,36 @@ export class CallService {
 
     const callConfig = await this.getCallConfig(row.companyId);
     const hydrated = await this.hydrateCallSession(row);
+    const isGroup = hydrated.isGroup;
 
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const existingParticipants = callSignalHub.getParticipants(row.id);
+    const existingGuestCount = existingParticipants.filter((p) => p.role === 'guest').length;
+    const participantId =
+      String(opts?.participantId || '').trim() ||
+      (isGroup ? `guest_${crypto.randomBytes(4).toString('hex')}` : 'guest');
+    const cleanDisplayName = String(opts?.displayName || '').trim().slice(0, 60);
+    const displayName =
+      cleanDisplayName ||
+      (!isGroup ? hydrated.contactName || 'Pelanggan' : `Peserta ${existingGuestCount + 1}`);
+
+    const participant: CallParticipantInfo = {
+      participantId,
+      role: 'guest',
+      displayName,
+      joinedAt: nowIso,
+      muted: false,
+      videoEnabled: row.mediaType === 'VIDEO',
+      screenSharing: false,
+    };
+
+    const existingBeforeJoin = existingParticipants.filter((p) => p.participantId !== participantId);
+    const updatedParticipants = isGroup
+      ? callSignalHub.upsertParticipant(row.id, participant)
+      : existingParticipants;
+
+    let latestHydrated = hydrated;
     if (row.direction === 'INBOUND' && row.status !== 'ACTIVE') {
       // Customer opened the redirected link -> ring online CS agents in CRM!
       liveEvents.emitForCompany(row.companyId, 'calls:incoming', {
@@ -2688,7 +2928,6 @@ export class CallService {
         iceServers: callConfig.iceServers,
       });
     } else if (row.direction === 'OUTBOUND') {
-      const now = new Date();
       const [updated] = await db
         .update(callSessions)
         .set({
@@ -2699,11 +2938,30 @@ export class CallService {
         .where(eq(callSessions.id, row.id))
         .returning();
       await this.upsertCallChatMessage({ sessionRow: updated });
-      const hydratedActive = await this.hydrateCallSession(updated);
+      latestHydrated = await this.hydrateCallSession(updated);
       liveEvents.emitForCompany(row.companyId, 'calls:update', {
         action: 'guest_joined',
-        call: hydratedActive,
+        call: latestHydrated,
       });
+    } else if (isGroup) {
+      liveEvents.emitForCompany(row.companyId, 'calls:update', {
+        action: 'participant_joined',
+        call: latestHydrated,
+      });
+    }
+
+    if (isGroup) {
+      const joinSignal: CallSignalPayload = {
+        kind: 'participant_joined',
+        from: 'system',
+        fromParticipantId: participantId,
+        fromDisplayName: displayName,
+        participant,
+        participants: updatedParticipants,
+        sentAt: nowIso,
+      };
+      callSignalHub.pushToAgent(row.id, row.companyId, joinSignal);
+      callSignalHub.emitToGuestOnly(row.id, joinSignal);
     }
 
     return {
@@ -2711,26 +2969,59 @@ export class CallService {
       status: row.direction === 'OUTBOUND' ? 'ACTIVE' : row.status,
       mediaType: row.mediaType as CallMediaType,
       direction: row.direction as CallDirection,
+      isGroup,
+      participantId,
+      displayName,
+      participants: isGroup ? existingBeforeJoin : [],
+      allParticipants: isGroup ? updatedParticipants : [],
       iceServers: callConfig.iceServers,
-      bufferedSignals: callSignalHub.getBufferedForGuest(row.id),
+      bufferedSignals: callSignalHub.getBufferedForGuest(
+        row.id,
+        isGroup ? participantId : undefined
+      ),
     };
   }
 
-  public async guestLeaveCall(token: string) {
+  public async guestLeaveCall(token: string, participantId?: string) {
     const clean = String(token || '').trim();
     const [row] = await db
       .select()
       .from(callSessions)
       .where(eq(callSessions.guestToken, clean))
       .limit(1);
-    if (!row) return { ok: true };
+    if (!row) return { ok: true, ended: true };
+
+    const hydrated = await this.hydrateCallSession(row);
+    const cleanPid = String(participantId || '').trim();
+    if (hydrated.isGroup && cleanPid) {
+      const { removed, participants } = callSignalHub.removeParticipant(row.id, cleanPid);
+      const leaveSignal: CallSignalPayload = {
+        kind: 'participant_left',
+        from: 'system',
+        fromParticipantId: cleanPid,
+        fromDisplayName: removed?.displayName,
+        participant: removed || undefined,
+        participants,
+        sentAt: new Date().toISOString(),
+      };
+      callSignalHub.pushToAgent(row.id, row.companyId, leaveSignal);
+      callSignalHub.emitToGuestOnly(row.id, leaveSignal);
+
+      const updatedHydrated = await this.hydrateCallSession(row);
+      liveEvents.emitForCompany(row.companyId, 'calls:update', {
+        action: 'participant_left',
+        call: updatedHydrated,
+      });
+      return { ok: true, ended: false, participants };
+    }
+
     await this.endCall({
       callId: row.id,
       companyId: row.companyId,
       from: 'guest',
       reason: 'caller_hangup',
     });
-    return { ok: true };
+    return { ok: true, ended: true };
   }
 
   public async guestRejectCall(token: string) {
@@ -2744,6 +3035,11 @@ export class CallService {
     if (row.status === 'ENDED' || row.status === 'REJECTED' || row.status === 'MISSED') {
       return { ok: true };
     }
+    const hydrated = await this.hydrateCallSession(row);
+    if (hydrated.isGroup) {
+      // One group member declining does not terminate the shared group call room
+      return { ok: true, isGroup: true };
+    }
     await this.rejectCall({
       callId: row.id,
       companyId: row.companyId,
@@ -2755,6 +3051,7 @@ export class CallService {
   public async relayAgentSignal(params: {
     callId: string;
     companyId?: string;
+    agentName?: string | null;
     signal: Omit<CallSignalPayload, 'from' | 'sentAt'>;
   }) {
     const companyId = getActiveCompanyId(params.companyId);
@@ -2768,11 +3065,32 @@ export class CallService {
       err.statusCode = 404;
       throw err;
     }
-    callSignalHub.pushToGuest(row.id, {
+
+    const fromParticipantId = params.signal.fromParticipantId || 'agent';
+    const payload: CallSignalPayload = {
       ...params.signal,
       from: 'agent',
+      fromParticipantId,
+      fromDisplayName: params.signal.fromDisplayName || params.agentName || 'CS',
       sentAt: new Date().toISOString(),
-    });
+    };
+
+    if (payload.kind === 'participant_state') {
+      callSignalHub.updateParticipantState(row.id, fromParticipantId, {
+        muted: payload.muted,
+        videoEnabled: payload.videoEnabled,
+        screenSharing: payload.screenSharing,
+      });
+      callSignalHub.emitToGuestOnly(row.id, payload);
+      return { ok: true };
+    }
+
+    if (payload.toParticipantId && !payload.toParticipantId.startsWith('agent')) {
+      callSignalHub.pushToParticipant(row.id, payload.toParticipantId, payload);
+      return { ok: true };
+    }
+
+    callSignalHub.pushToGuest(row.id, payload);
     return { ok: true };
   }
 
@@ -2791,11 +3109,38 @@ export class CallService {
       err.statusCode = 404;
       throw err;
     }
-    callSignalHub.pushToAgent(row.id, row.companyId, {
+
+    const fromParticipantId = params.signal.fromParticipantId || 'guest';
+    const senderInfo = callSignalHub
+      .getParticipants(row.id)
+      .find((p) => p.participantId === fromParticipantId);
+    const payload: CallSignalPayload = {
       ...params.signal,
       from: 'guest',
+      fromParticipantId,
+      fromDisplayName: params.signal.fromDisplayName || senderInfo?.displayName || 'Peserta',
       sentAt: new Date().toISOString(),
-    });
+    };
+
+    if (payload.kind === 'participant_state') {
+      callSignalHub.updateParticipantState(row.id, fromParticipantId, {
+        muted: payload.muted,
+        videoEnabled: payload.videoEnabled,
+        screenSharing: payload.screenSharing,
+      });
+      callSignalHub.pushToAgent(row.id, row.companyId, payload);
+      callSignalHub.emitToGuestOnly(row.id, payload);
+      return { ok: true };
+    }
+
+    const targetId = String(payload.toParticipantId || '').trim();
+    if (targetId && !targetId.startsWith('agent')) {
+      // Guest-to-guest signal in a multi-participant group call
+      callSignalHub.pushToParticipant(row.id, targetId, payload);
+      return { ok: true };
+    }
+
+    callSignalHub.pushToAgent(row.id, row.companyId, payload);
     return { ok: true };
   }
 

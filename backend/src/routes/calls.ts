@@ -248,7 +248,7 @@ export default async function callsRouter(fastify: FastifyInstance) {
   );
 
   // Rejoin an ongoing call session after browser reload and request fresh WebRTC handshake
-  fastify.post<{ Params: { id: string } }>(
+  fastify.post<{ Params: { id: string }; Body: { participantId?: string } }>(
     '/:id/rejoin',
     { preHandler: requirePermission('conversations', 'conversations.reply') },
     async (req, reply) => {
@@ -260,6 +260,7 @@ export default async function callsRouter(fastify: FastifyInstance) {
           companyId,
           agentId: user?.id || null,
           agentName: user?.name || 'CS',
+          participantId: req.body?.participantId || null,
         });
         return reply.send({ success: true, data });
       } catch (err: any) {
@@ -268,14 +269,19 @@ export default async function callsRouter(fastify: FastifyInstance) {
     }
   );
 
-  // Relay WebRTC signaling (offer, answer, ice) from CS browser to guest browser
+  // Relay WebRTC signaling (offer, answer, ice, participant_state) from CS browser to guest browser
   fastify.post<{
     Params: { id: string };
     Body: {
-      kind: 'offer' | 'answer' | 'ice' | 'renegotiate';
+      kind: 'offer' | 'answer' | 'ice' | 'renegotiate' | 'participant_state';
       sdp?: string;
       candidate?: Record<string, unknown>;
       mediaType?: CallMediaType;
+      fromParticipantId?: string;
+      toParticipantId?: string;
+      muted?: boolean;
+      videoEnabled?: boolean;
+      screenSharing?: boolean;
     };
   }>(
     '/:id/signal',
@@ -283,18 +289,28 @@ export default async function callsRouter(fastify: FastifyInstance) {
     async (req, reply) => {
       try {
         const companyId = getRequestCompanyId(req);
+        const user = await getCurrentAuthUser(req);
         const kind = req.body?.kind;
-        if (!kind || !['offer', 'answer', 'ice', 'renegotiate'].includes(kind)) {
+        if (
+          !kind ||
+          !['offer', 'answer', 'ice', 'renegotiate', 'participant_state'].includes(kind)
+        ) {
           return reply.status(400).send({ success: false, error: 'Tipe sinyal WebRTC tidak valid' });
         }
         const data = await callService.relayAgentSignal({
           callId: req.params.id,
           companyId,
+          agentName: user?.name || 'CS',
           signal: {
             kind,
             sdp: req.body?.sdp,
             candidate: req.body?.candidate,
             mediaType: req.body?.mediaType,
+            fromParticipantId: req.body?.fromParticipantId,
+            toParticipantId: req.body?.toParticipantId,
+            muted: req.body?.muted,
+            videoEnabled: req.body?.videoEnabled,
+            screenSharing: req.body?.screenSharing,
           },
         });
         return reply.send({ success: true, data });
