@@ -555,7 +555,7 @@ export default async function channelsRouter(fastify: FastifyInstance) {
   // OAuth helpers (Reneo OAuth Broker + Direct Meta/Instagram/Threads OAuth with DB & env fallback)
   const DEFAULT_RENEO_META_APP_ID = '2556815898055273';
   const DEFAULT_RENEO_INSTAGRAM_APP_ID = '';
-  const DEFAULT_RENEO_INSTAGRAM_CONFIG_ID = '1479571721012396';
+  const DEFAULT_RENEO_INSTAGRAM_CONFIG_ID = '3620578351431901';
   const DEFAULT_RENEO_FACEBOOK_CONFIG_ID = '998969132941772';
   const DEFAULT_RENEO_WHATSAPP_CONFIG_ID = '28923665663996389';
   const DEFAULT_RENEO_THREADS_APP_ID = '1175210078400052';
