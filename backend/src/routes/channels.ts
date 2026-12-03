@@ -1364,28 +1364,35 @@ export default async function channelsRouter(fastify: FastifyInstance) {
               seenIgIds.size === 0
             ) {
               try {
-                const bizRes = await axios.get('https://graph.facebook.com/v20.0/me/businesses', {
-                  params: {
-                    fields:
-                      'id,name,instagram_business_accounts{id,username,name},owned_instagram_accounts{id,username,name}',
-                    access_token: userToken,
-                  },
+                const bizRes = await axios.get('https://graph.facebook.com/v21.0/me/businesses', {
+                  params: { fields: 'id,name', access_token: userToken },
                   timeout: 12000,
                 });
-                for (const biz of bizRes.data?.data || []) {
-                  const igList = [
-                    ...(biz.instagram_business_accounts?.data || []),
-                    ...(biz.owned_instagram_accounts?.data || []),
-                  ];
-                  for (const ig of igList) {
-                    if (ig?.id && !seenIgIds.has(String(ig.id))) {
-                      seenIgIds.add(String(ig.id));
-                      accountsToSave.push({
-                        channel: 'INSTAGRAM',
-                        name: ig.username ? `@${ig.username}` : ig.name || biz.name || 'Instagram',
-                        accountId: String(ig.id),
-                        accessToken: userToken,
-                      });
+                const businesses: any[] = bizRes.data?.data || [];
+                for (const biz of businesses) {
+                  const bizId = String(biz?.id || '').trim();
+                  if (!bizId) continue;
+                  for (const edge of ['instagram_accounts', 'owned_instagram_accounts']) {
+                    try {
+                      const igRes = await axios.get(
+                        `https://graph.facebook.com/v21.0/${encodeURIComponent(bizId)}/${edge}`,
+                        { params: { fields: 'id,username,name', access_token: userToken }, timeout: 10000 }
+                      );
+                      for (const ig of igRes.data?.data || []) {
+                        if (ig?.id && !seenIgIds.has(String(ig.id))) {
+                          seenIgIds.add(String(ig.id));
+                          accountsToSave.push({
+                            channel: 'INSTAGRAM',
+                            name: ig.username ? `@${ig.username}` : ig.name || biz.name || 'Instagram',
+                            accountId: String(ig.id),
+                            accessToken: userToken,
+                          });
+                        }
+                      }
+                    } catch (edgeErr: any) {
+                      debugNotes.push(
+                        `${bizId}/${edge}: ${edgeErr?.response?.data?.error?.message || edgeErr.message}`
+                      );
                     }
                   }
                 }
