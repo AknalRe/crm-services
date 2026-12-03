@@ -1313,6 +1313,7 @@ export const Settings: React.FC<SettingsProps> = ({
     { id: 'labels', label: 'Label' },
     { id: 'templates', label: 'Template' },
     { id: 'automation', label: 'Balas Otomatis' },
+    { id: 'calls', label: 'Telepon & Video' },
     { id: 'sla_csat', label: 'SLA & CSAT' },
     ...(canManageAgents ? [{ id: 'agents' as const, label: 'Multi-CS & Role' }] : []),
   ];
@@ -3619,12 +3620,8 @@ export const Settings: React.FC<SettingsProps> = ({
         />
       )}
       {settingsTab === 'automation' && <AutomationSettings canEdit={canEditSettings} />}
-      {settingsTab === 'omnichannel' && (
-        <div className="space-y-6">
-          <OmnichannelSettings canEdit={canEditSettings} />
-          <CallSettingsPanel canEdit={canEditSettings} />
-        </div>
-      )}
+      {settingsTab === 'calls' && <CallSettingsPanel canEdit={canEditSettings} />}
+      {settingsTab === 'omnichannel' && <OmnichannelSettings canEdit={canEditSettings} />}
 
       <ConfirmModal
         isOpen={confirmAction !== null}

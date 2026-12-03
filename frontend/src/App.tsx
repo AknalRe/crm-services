@@ -83,6 +83,7 @@ const VALID_SETTINGS_SECTIONS = new Set<SettingsSection>([
   'labels',
   'templates',
   'automation',
+  'calls',
   'sla_csat',
   'agents',
 ]);
@@ -548,6 +549,8 @@ function AppShell() {
             return 'Master Template Siaran';
           case 'automation':
             return 'Auto-Reply & Jam Kerja';
+          case 'calls':
+            return 'Pengaturan Telepon & Video Call';
           case 'sla_csat':
             return 'SLA, Routing & CSAT';
           case 'agents':

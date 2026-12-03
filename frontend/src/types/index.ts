@@ -1021,6 +1021,7 @@ export type SettingsSection =
   | 'labels'
   | 'templates'
   | 'automation'
+  | 'calls'
   | 'sla_csat'
   | 'agents';
 

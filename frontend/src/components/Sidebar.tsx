@@ -34,6 +34,7 @@ import {
   Trash2,
   Eraser,
   BookOpen,
+  Phone,
 } from 'lucide-react';
 import {
   AgentAvailabilityStatus,
@@ -240,6 +241,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const isSystemSettingsActive =
     currentTab === 'settings' &&
     (settingsSection === 'automation' ||
+      settingsSection === 'calls' ||
       settingsSection === 'sla_csat' ||
       settingsSection === 'agents');
 
@@ -390,6 +392,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     ...(isItemAllowed('settings')
       ? [
           { id: 'automation' as const, label: 'Auto-Reply & Jam Kerja', icon: Bot },
+          { id: 'calls' as const, label: 'Telepon & Video Call', icon: Phone },
           { id: 'sla_csat' as const, label: 'SLA, Routing & CSAT', icon: Sliders },
         ]
       : []),
