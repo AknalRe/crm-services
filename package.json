@@ -1,7 +1,7 @@
 {
   "name": "crm-services",
   "private": true,
-  "version": "1.7.5",
+  "version": "1.7.6",
   "description": "Reneo CRM Omnichannel Workspace & Release Tooling",
   "scripts": {
     "version:check": "node scripts/version.mjs check",
