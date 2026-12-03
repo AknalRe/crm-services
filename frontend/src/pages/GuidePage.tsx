@@ -413,9 +413,8 @@ export const GuidePage: React.FC<GuidePageProps> = ({
             </div>
 
             <div className="p-4 rounded-lg bg-white border border-gray-200 space-y-3 shadow-2xs">
-              <h4 className="text-xs sm:text-sm font-bold text-gray-900 flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                Protokol Standar Keamanan Anti-Banned WhatsApp:
+              <h4 className="text-xs sm:text-sm font-bold text-gray-900">
+                Protokol Standar Keamanan Anti-Banned WhatsApp
               </h4>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-gray-700">
                 <div className="p-3 rounded-md bg-gray-50 border border-gray-200 space-y-1">

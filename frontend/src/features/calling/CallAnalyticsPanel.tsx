@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { PhoneCall, Star } from 'lucide-react';
+import { Star } from 'lucide-react';
 import api from '../../services/api';
 import { subscribeLiveEvent } from '../../services/liveEvents';
 import type { CallAnalytics } from '../../types';
@@ -83,8 +83,7 @@ export const CallAnalyticsPanel: React.FC<CallAnalyticsPanelProps> = ({
     <div className="bg-white rounded-lg border border-gray-200 p-3.5 sm:p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="font-semibold text-gray-900 text-sm flex items-center gap-1.5">
-            <PhoneCall className="w-4 h-4 text-emerald-600" />
+          <h3 className="font-semibold text-gray-900 text-sm">
             Analitik Panggilan Suara &amp; Video
           </h3>
           <p className="text-xs text-gray-500 mt-0.5">

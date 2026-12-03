@@ -4941,8 +4941,9 @@ export const Conversations: React.FC<ConversationsProps> = ({
   if (!isLiveChatUnlocked) {
     return (
       <div className="bg-white rounded-lg border border-gray-200 p-8 max-w-xl mx-auto mt-8 text-center space-y-4">
-        <div className="w-11 h-11 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center mx-auto">
-          <Lock className="w-5 h-5" />
+        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-amber-200 bg-amber-50 text-amber-800 text-[11px] font-semibold">
+          <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Fitur Terkunci</span>
         </div>
         <div className="space-y-1.5">
           <h3 className="text-base font-semibold text-gray-900">
@@ -5716,7 +5717,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                     onClick={() => setConvDisplayLimit((prev) => prev + 100)}
                     className="w-full py-2 px-3 rounded-md border border-gray-200 bg-gray-50 hover:bg-gray-100 text-xs font-medium text-indigo-700 transition-colors tabular-nums"
                   >
-                    Tampilkan lebih banyak (+100) —{' '}
+                    Tampilkan lebih banyak (+100) ·{' '}
                     {Math.min(convDisplayLimit, filteredConversations.length)}/
                     {filteredConversations.length}
                   </button>
@@ -6357,7 +6358,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
             const expiryText = curMeta?.pinExpiresAt ? formatPinExpiry(curMeta.pinExpiresAt) : '';
 
             return (
-              <div className="shrink-0 px-3 py-1.5 bg-gradient-to-r from-indigo-50/95 via-sky-50/90 to-indigo-50/95 border-b border-indigo-200/90 shadow-2xs z-10 transition-all">
+              <div className="shrink-0 px-3 py-1.5 bg-indigo-50/90 border-b border-indigo-200/90 z-10 transition-all">
                 <div className="flex items-center justify-between gap-3">
                   <button
                     type="button"
@@ -8330,9 +8331,9 @@ export const Conversations: React.FC<ConversationsProps> = ({
                                     type="button"
                                     disabled={!canReplyConversation || reactingMsgId === msg.id}
                                     onClick={() => canReplyConversation && void handleReactMessage(msg.id, em)}
-                                    title={`${em} oleh ${info.actors.join(', ')} — ${
+                                    title={`${em} oleh ${info.actors.join(', ')} (${
                                       info.byMe ? 'Klik untuk hapus reaksi Anda' : 'Klik untuk ikut bereaksi'
-                                    }`}
+                                    })`}
                                     className={`inline-flex items-center justify-center rounded-full px-0.5 text-[13px] leading-none hover:scale-110 transition-transform disabled:opacity-60 ${
                                       info.byMe ? 'opacity-100' : 'opacity-95'
                                     }`}

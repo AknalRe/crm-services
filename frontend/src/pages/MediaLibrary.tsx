@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Image as ImageIcon,
   Trash2,
   Copy,
   Send,
@@ -431,10 +430,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({ currentUser, onUseIn
       {/* Page Title & Actions Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-            <ImageIcon className="w-5 h-5 text-indigo-600" />
-            <span>Galeri</span>
-          </h1>
+          <h1 className="text-base sm:text-lg font-semibold text-gray-900">Galeri</h1>
           <p className="text-xs text-gray-500 mt-0.5">
             Foto, video, audio, dan dokumen dari percakapan pelanggan maupun unggahan langsung.
           </p>

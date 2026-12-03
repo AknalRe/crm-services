@@ -343,7 +343,7 @@ const AiSlotFields: React.FC<SlotEditorProps> = ({
           </span>{' '}
           • <span className="font-mono">{verifyResult.model}</span> ({verifyResult.durationMs}ms)
           {verifyResult.ok && verifyResult.replyPreview ? `: "${verifyResult.replyPreview}"` : ''}
-          {!verifyResult.ok && verifyResult.error ? ` — ${verifyResult.error}` : ''}
+          {!verifyResult.ok && verifyResult.error ? `: ${verifyResult.error}` : ''}
         </div>
       )}
     </div>

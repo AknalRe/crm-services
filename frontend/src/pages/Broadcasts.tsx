@@ -868,9 +868,8 @@ export const Broadcasts: React.FC<BroadcastsProps> = ({
                 onClick={() => setShowMobileSafety((v) => !v)}
                 className="lg:pointer-events-none w-full flex items-center justify-between gap-2 text-left"
               >
-                <h3 className="font-semibold text-gray-900 text-sm flex items-center gap-1.5">
-                  <Sliders className="w-4 h-4 text-indigo-600 shrink-0" />
-                  <span>Jeda &amp; Keamanan Pengiriman</span>
+                <h3 className="font-semibold text-gray-900 text-sm">
+                  Jeda &amp; Keamanan Pengiriman
                 </h3>
                 <span className="lg:hidden text-[11px] font-medium text-indigo-600 inline-flex items-center gap-0.5 shrink-0">
                   <span>{showMobileSafety ? 'Tutup' : `~${estimatedMinutes} mnt`}</span>

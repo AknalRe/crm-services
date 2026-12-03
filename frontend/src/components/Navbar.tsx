@@ -1,5 +1,5 @@
 import React from 'react';
-import { RefreshCw, AlertTriangle, Menu, ShieldCheck, Clock, Home, BookOpen } from 'lucide-react';
+import { RefreshCw, AlertTriangle, Menu, Clock, Home, BookOpen } from 'lucide-react';
 import { LicenseInfo } from '../types';
 import { Button } from './ui/Button';
 
@@ -30,8 +30,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   const pillClasses = isExpired
     ? 'bg-red-50 text-red-800 border-red-200 hover:bg-red-100'
     : isExpiringSoon
-    ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-    : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100';
+      ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+      : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100';
 
   return (
     <header className="h-14 bg-white border-b border-gray-200 px-2.5 sm:px-6 flex items-center justify-between gap-2 sticky top-0 z-20 shrink-0">
@@ -58,26 +58,26 @@ export const Navbar: React.FC<NavbarProps> = ({
             title="Klik untuk melihat Info Lisensi, Masa Aktif, Perpanjangan, dan Upgrade Paket"
           >
             {isExpired ? (
-              <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+              <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" aria-hidden="true" />
             ) : isExpiringSoon ? (
-              <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
             ) : (
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0" aria-hidden="true" />
             )}
 
             <span className="tabular-nums sm:hidden truncate max-w-[105px]">
               {!isExpired
                 ? `${licenseInfo.plan.split(' ')[0]} · ${licenseInfo.daysLeft}h`
                 : licenseInfo.status === 'SUSPENDED'
-                ? 'Disuspend'
-                : 'Kedaluwarsa'}
+                  ? 'Disuspend'
+                  : 'Kedaluwarsa'}
             </span>
             <span className="tabular-nums hidden sm:inline">
               {!isExpired
                 ? `${licenseInfo.plan} (${licenseInfo.daysLeft} hari)`
                 : licenseInfo.status === 'SUSPENDED'
-                ? 'Lisensi Disuspend'
-                : 'Lisensi Kedaluwarsa'}
+                  ? 'Lisensi Disuspend'
+                  : 'Lisensi Kedaluwarsa'}
             </span>
             <span className="hidden md:inline text-[10px] opacity-75 pl-1 border-l border-current/20">
               Info Lisensi
@@ -93,7 +93,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             title="Buku Petunjuk & Panduan Penggunaan Reneo CRM"
             aria-label="Buku Panduan"
           >
-            <BookOpen className="w-3.5 h-3.5 shrink-0 text-indigo-600" />
+            <BookOpen className="w-3.5 h-3.5 shrink-0 text-gray-500" aria-hidden="true" />
             <span className="hidden sm:inline">Buku Panduan</span>
           </Button>
         )}

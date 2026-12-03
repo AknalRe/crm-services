@@ -342,9 +342,6 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                   {!effectiveSwapped && !hasRemoteVideo && (
                     <div className="flex flex-col items-center justify-center gap-3 text-center px-6 py-10">
                       <div className="relative flex items-center justify-center">
-                        {!isConnected && (
-                          <span className="absolute w-28 h-28 rounded-full border border-emerald-500/35 animate-ping" />
-                        )}
                         <div className="w-24 h-24 rounded-full bg-[#1f2c34] border border-white/15 text-white flex items-center justify-center text-2xl font-bold shadow-lg">
                           {(call.contactName || 'P').slice(0, 2).toUpperCase()}
                         </div>

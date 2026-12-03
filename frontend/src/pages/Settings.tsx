@@ -2173,10 +2173,7 @@ export const Settings: React.FC<SettingsProps> = ({
           {/* Batas & Identitas Sesi WhatsApp */}
           <div className="bg-white rounded-lg border border-gray-200 p-3.5 sm:p-5 text-xs space-y-3.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Smartphone className="w-4 h-4 text-indigo-600 shrink-0" />
-                <h3 className="text-gray-900 font-semibold text-sm">Batas &amp; Identitas Sesi</h3>
-              </div>
+              <h3 className="text-gray-900 font-semibold text-sm">Batas &amp; Identitas Sesi</h3>
               <span
                 className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${
                   sessionIdentityData?.isLimitReached
@@ -2536,9 +2533,8 @@ export const Settings: React.FC<SettingsProps> = ({
           <div className="bg-white rounded-lg border border-gray-200 p-3.5 sm:p-5 space-y-3.5">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <h3 className="font-semibold text-gray-900 text-sm flex items-center gap-1.5">
-                  <Eye className="w-4 h-4 text-indigo-600 shrink-0" />
-                  <span>Privasi, Auto-Read &amp; Status Online WhatsApp</span>
+                <h3 className="font-semibold text-gray-900 text-sm">
+                  Privasi, Auto-Read &amp; Status Online WhatsApp
                 </h3>
                 <p className="text-xs text-gray-500 mt-0.5">
                   Atur otomatis baca saat buka chat, visibilitas status Online/mengetik, dan centang 2 biru secara general atau per sesi WhatsApp.

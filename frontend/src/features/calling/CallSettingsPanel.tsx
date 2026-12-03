@@ -148,18 +148,13 @@ export const CallSettingsPanel: React.FC<CallSettingsPanelProps> = ({ canEdit })
   return (
     <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
       <div className="px-5 py-4 border-b border-gray-200 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center">
-            <PhoneCall className="w-4 h-4" />
-          </div>
-          <div>
-            <h3 className="text-sm font-semibold text-gray-900">
-              Panggilan Suara &amp; Video CRM
-            </h3>
-            <p className="text-xs text-gray-500">
-              Kelola panggilan native WhatsApp Official, pengalihan panggilan WAHA, dan ruang video call per channel.
-            </p>
-          </div>
+        <div>
+          <h3 className="text-sm font-semibold text-gray-900">
+            Panggilan Suara &amp; Video CRM
+          </h3>
+          <p className="text-xs text-gray-500 mt-0.5">
+            Kelola panggilan native WhatsApp Official, pengalihan panggilan WAHA, dan ruang video call per channel.
+          </p>
         </div>
 
         {canEdit && (

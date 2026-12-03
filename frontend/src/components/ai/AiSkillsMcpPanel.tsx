@@ -919,7 +919,7 @@ export const AiSkillsMcpPanel: React.FC<AiSkillsMcpPanelProps> = ({
                                   {tool.name}
                                 </span>
                                 {tool.description && (
-                                  <span className="text-gray-600"> — {tool.description}</span>
+                                  <span className="text-gray-600">: {tool.description}</span>
                                 )}
                               </div>
                             </label>

@@ -430,7 +430,7 @@ export const PlansModal: React.FC<PlansModalProps> = ({
     : 'Pilih Paket & Durasi Langganan';
 
   const modalSubtitle = activeOrder
-    ? `Invoice ${activeOrder.invoiceNumber} — ${activeOrder.planName} (${activeOrder.months} Bulan)`
+    ? `Invoice ${activeOrder.invoiceNumber}: ${activeOrder.planName} (${activeOrder.months} Bulan)`
     : view === 'overview'
     ? 'Ringkasan status paket aktif, kuota modul, masa berlaku, dan opsi perpanjangan'
     : 'Pilih paket dan durasi langganan sesuai kebutuhan Anda';
@@ -1163,7 +1163,7 @@ export const PlansModal: React.FC<PlansModalProps> = ({
                 )}
                 {currentLicense && !currentLicense.isExpired && (
                   <span className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-md">
-                    Sisa <strong>{currentLicense.daysLeft} hari</strong> Anda tidak hangus — durasi baru ditambahkan otomatis.
+                    Sisa <strong>{currentLicense.daysLeft} hari</strong> Anda tidak hangus; durasi baru ditambahkan otomatis.
                   </span>
                 )}
               </div>

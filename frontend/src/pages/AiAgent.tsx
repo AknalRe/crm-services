@@ -495,7 +495,7 @@ export const AiAgent: React.FC<{ currentUser?: AuthStatus['user'] | null }> = ({
     try {
       const saved = await api.saveAiAgentConfig({ enabled: checked });
       setConfig((prev) => ({ ...prev, enabled: Boolean(saved.enabled) }));
-      toast.success(saved.enabled ? 'Agent AI diaktifkan' : 'Agent AI dinonaktifkan — tidak akan membalas chat masuk');
+      toast.success(saved.enabled ? 'Agent AI diaktifkan' : 'Agent AI dinonaktifkan; balasan chat masuk otomatis berhenti.');
     } catch {
       setConfig((prev) => ({ ...prev, enabled: prevEnabled }));
       toast.error('Gagal mengubah status aktif Agent AI');

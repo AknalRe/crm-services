@@ -559,7 +559,7 @@ export const ScheduledPosts: React.FC<ScheduledPostsProps> = ({
                 >
                   {wahaSessions.map((sess) => (
                     <option key={sess.name} value={sess.name}>
-                      {sess.name} ({sess.status}){sess.me?.pushName ? ` — ${sess.me.pushName}` : ''}
+                      {sess.name} ({sess.status}){sess.me?.pushName ? ` · ${sess.me.pushName}` : ''}
                     </option>
                   ))}
                 </select>
@@ -1049,7 +1049,7 @@ export const ScheduledPosts: React.FC<ScheduledPostsProps> = ({
                       <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/70 p-3 flex items-center justify-between gap-3">
                         <div className="text-[11px] text-slate-600">
                           <div className="font-medium text-slate-800">
-                            Belum ada gambar — buat langsung atau pilih dari galeri
+                            Belum ada gambar. Buat langsung atau pilih dari galeri.
                           </div>
                           <div>
                             Bisa gambar bebas, tambah &amp; geser posisi teks seperti IG/WA Story.
@@ -1682,9 +1682,8 @@ export const ScheduledPosts: React.FC<ScheduledPostsProps> = ({
           <div className="bg-white rounded-lg border border-gray-200 max-w-lg w-full p-4 sm:p-5 space-y-4 max-h-[90dvh] flex flex-col">
             <div className="flex items-start justify-between gap-2 border-b border-gray-100 pb-3 shrink-0">
               <div>
-                <h3 className="text-sm font-semibold text-gray-900 flex items-center gap-1.5">
-                  <Eye className="w-4 h-4 text-slate-500" />
-                  <span>Penonton WhatsApp Story</span>
+                <h3 className="text-sm font-semibold text-gray-900">
+                  Penonton WhatsApp Story
                 </h3>
                 <p className="text-[11px] text-gray-500 mt-0.5 line-clamp-1">
                   {viewersModal.post.caption || 'Story WhatsApp'}

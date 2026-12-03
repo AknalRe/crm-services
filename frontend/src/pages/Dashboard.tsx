@@ -725,7 +725,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 Klik batang progres atau kotak metrik untuk rincian penerima
               </p>
             </div>
-            <TrendingUp className="w-4 h-4 text-indigo-600 shrink-0" />
           </div>
 
           <div className="space-y-4">
@@ -899,7 +898,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <h3 className="font-semibold text-gray-900 text-sm flex items-center gap-1.5 flex-wrap">
-                  <Cake className="w-4 h-4 text-indigo-600 shrink-0" />
                   <span>Otomasi Ulang Tahun</span>
                   <span
                     className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium border ${
@@ -1024,9 +1022,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
         <div className="lg:col-span-2 bg-white rounded-lg border border-gray-200 p-3.5 sm:p-5 space-y-3 sm:space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="font-semibold text-gray-900 text-sm flex items-center gap-1.5">
-                <BarChart3 className="w-4 h-4 text-indigo-600 shrink-0" />
-                <span>Tren Aktivitas 7 Hari Terakhir</span>
+              <h3 className="font-semibold text-gray-900 text-sm">
+                Tren Aktivitas 7 Hari Terakhir
               </h3>
               <p className="text-[11px] sm:text-xs text-gray-500 mt-0.5">
                 Tap batang hari untuk melihat detail percakapan atau siaran
@@ -1141,7 +1138,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
             >
               <div className="min-w-0">
                 <h3 className="font-semibold text-gray-900 text-sm flex items-center gap-1.5">
-                  <FolderKanban className="w-4 h-4 text-indigo-600 shrink-0" />
                   <span className="truncate">Kategori Pelanggan</span>
                   <span className="sm:hidden px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 text-[10px] font-mono">
                     {summary.contactCategories?.length || 0}
@@ -1229,9 +1225,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
         <div className="lg:col-span-2 bg-white rounded-lg border border-gray-200 p-3.5 sm:p-5 space-y-3 sm:space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="font-semibold text-gray-900 text-sm flex items-center gap-1.5">
-                <MessageSquare className="w-4 h-4 text-indigo-600" />
-                <span>Analitik Percakapan &amp; SLA Live Chat</span>
+              <h3 className="font-semibold text-gray-900 text-sm">
+                Analitik Percakapan &amp; SLA Live Chat
               </h3>
               <p className="text-xs text-gray-500 mt-0.5">
                 Metrik pelanggan dinilai (target SLA &le;{' '}
@@ -1335,8 +1330,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 }
                 className="text-left w-full hover:opacity-80 cursor-pointer"
               >
-                <span className="text-[11px] text-gray-500 flex items-center gap-1">
-                  <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                <span className="text-[11px] text-gray-500 block">
                   Kepatuhan SLA
                 </span>
                 <span className="text-base font-bold text-gray-900 font-mono tabular-nums mt-0.5 block">
@@ -1628,9 +1622,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <div>
             <div className="flex items-start justify-between gap-2 mb-2.5 sm:mb-3">
               <div>
-                <h3 className="font-semibold text-gray-900 text-sm flex items-center gap-1.5">
-                  <Star className="w-4 h-4 text-amber-500 fill-amber-400" />
-                  <span>Hasil Rating CSAT</span>
+                <h3 className="font-semibold text-gray-900 text-sm">
+                  Hasil Rating CSAT
                 </h3>
                 <p className="text-[11px] sm:text-xs text-gray-500 mt-0.5">Skor total &amp; rata-rata kepuasan pelanggan</p>
               </div>
@@ -1875,7 +1868,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
               >
                 <div className="min-w-0">
                   <h3 className="font-semibold text-gray-900 text-sm inline-flex items-center gap-1.5">
-                    <UserCheck className="w-4 h-4 text-indigo-600 shrink-0" />
                     <span>Analitik Performa Agent &amp; Otomasi AI</span>
                     <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 text-[10px] font-mono">
                       {assignedAgents.length} agent
@@ -2582,7 +2574,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
           >
             <div className="min-w-0 flex-1">
               <h3 className="font-semibold text-gray-900 text-sm flex items-center gap-1.5 flex-wrap">
-                <MessageSquare className="w-4 h-4 text-purple-600 shrink-0" />
                 <span>Lead Responsif</span>
                 <span className="hidden sm:inline text-gray-500 font-normal">(Membalas Kampanye Siaran)</span>
                 <span className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 text-[10px] font-mono shrink-0">
@@ -3169,9 +3160,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
           >
             <div className="px-3.5 sm:px-5 py-3 sm:py-4 border-b border-gray-200 flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-gray-900 flex items-center gap-1.5">
-                  <Star className="w-4 h-4 text-amber-500 fill-amber-400 shrink-0" />
-                  <span className="truncate">Rincian Skor CSAT Per Kriteria &amp; Target</span>
+                <h3 className="text-sm font-semibold text-gray-900 truncate">
+                  Rincian Skor CSAT Per Kriteria &amp; Target
                 </h3>
                 <p className="text-xs text-gray-500 mt-0.5">
                   Skor rata-rata total:{' '}

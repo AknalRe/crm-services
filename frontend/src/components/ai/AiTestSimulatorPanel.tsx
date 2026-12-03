@@ -273,11 +273,8 @@ export const AiTestSimulatorPanel: React.FC<AiTestSimulatorPanelProps> = ({
         </div>
 
         {effectiveTurns.length === 0 && !testing && (
-          <div className="py-8 px-4 text-center space-y-2">
-            <div className="w-9 h-9 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
-              <Bot className="w-4 h-4" />
-            </div>
-            <div className="text-xs font-medium text-gray-800">
+          <div className="py-8 px-4 text-center space-y-1.5">
+            <div className="text-xs font-semibold text-gray-800">
               Mulai Simulasi Obrolan seperti di Inbox CRM
             </div>
             <p className="text-[11px] text-gray-500 max-w-md mx-auto leading-relaxed">
@@ -544,7 +541,7 @@ export const AiTestSimulatorPanel: React.FC<AiTestSimulatorPanelProps> = ({
                               <span className="font-medium">{att.providerLabel}</span> (
                               <span className="font-mono">{att.model}</span>)
                               {!att.ok && att.error ? (
-                                <span className="text-rose-700"> — {att.error}</span>
+                                <span className="text-rose-700">: {att.error}</span>
                               ) : null}
                             </div>
                             <span className="font-mono text-gray-400 shrink-0">
@@ -564,7 +561,10 @@ export const AiTestSimulatorPanel: React.FC<AiTestSimulatorPanelProps> = ({
         {testing && (
           <div className="flex flex-col items-end">
             <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 px-3 py-2 text-xs text-indigo-800 flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-indigo-600 animate-ping" />
+              <span
+                className="w-3.5 h-3.5 rounded-full border-2 border-indigo-600 border-t-transparent animate-spin shrink-0"
+                aria-hidden="true"
+              />
               <span>{agentName} sedang menyusun balasan &amp; memeriksa tool...</span>
             </div>
           </div>

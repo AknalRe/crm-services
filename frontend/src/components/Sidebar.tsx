@@ -131,11 +131,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       const res = await api.updateMyAvailability(next);
       onUserUpdated?.(res.user);
       if (next === 'ONLINE') {
-        toast.success('Status: Siap Aktivitas — siap menerima penugasan chat & eskalasi AI.');
+        toast.success('Status: Siap Aktivitas. Siap menerima penugasan chat & eskalasi AI.');
       } else if (next === 'AWAY') {
-        toast.info('Status: Istirahat — penugasan chat baru otomatis & eskalasi AI dijeda.');
+        toast.info('Status: Istirahat. Penugasan chat baru otomatis & eskalasi AI dijeda.');
       } else {
-        toast.info('Status: Offline — tidak menerima penugasan otomatis baru.');
+        toast.info('Status: Offline. Tidak menerima penugasan otomatis baru.');
       }
     } catch (err: any) {
       toast.error(err?.response?.data?.error || 'Gagal memperbarui status kehadiran.');
@@ -534,7 +534,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             disabled={Boolean(switchingWorkspaceId)}
                             onClick={() => void handleSwitchWorkspace(ws.id)}
                             className="min-w-0 flex-1 text-left focus-visible:outline-none"
-                            title={`${ws.name} — ${statusText}`}
+                            title={`${ws.name} (${statusText})`}
                           >
                             <div className="text-xs font-medium truncate leading-snug">
                               {ws.name}
@@ -713,7 +713,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <span
                         title={
                           item.lockReason ||
-                          'Terkunci oleh paket lisensi — klik untuk melihat paket upgrade'
+                          'Terkunci oleh paket lisensi. Klik untuk melihat paket upgrade.'
                         }
                         className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-800/60 text-amber-400 shrink-0"
                       >

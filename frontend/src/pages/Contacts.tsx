@@ -2075,7 +2075,7 @@ export const Contacts: React.FC<ContactsProps> = ({
               >
                 {waSessions.map((s) => (
                   <option key={s.name} value={s.name}>
-                    {s.name} ({s.status}){s.me?.pushName ? ` — ${s.me.pushName}` : ''}
+                    {s.name} ({s.status}){s.me?.pushName ? ` · ${s.me.pushName}` : ''}
                   </option>
                 ))}
               </select>

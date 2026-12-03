@@ -502,7 +502,7 @@ export const SlaRoutingCsatSettings: React.FC<SlaRoutingCsatSettingsProps> = ({
                         <span className="font-mono text-gray-700 truncate">{d.event}</span>
                         {d.errorMessage && (
                           <span className="text-rose-600 truncate" title={d.errorMessage}>
-                            — {d.errorMessage}
+                            : {d.errorMessage}
                           </span>
                         )}
                       </div>

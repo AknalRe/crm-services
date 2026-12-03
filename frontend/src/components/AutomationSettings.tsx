@@ -207,8 +207,7 @@ export const AutomationSettings: React.FC<{ canEdit?: boolean }> = ({ canEdit = 
       {/* Card 1: Pesan Selamat Datang & Jam Operasional */}
       <div className="bg-white rounded-lg border border-gray-200 p-4 sm:p-5 space-y-4">
         <div className="pb-3 border-b border-gray-200">
-          <h2 className="text-sm font-semibold text-gray-900 flex items-center gap-2">
-            <Clock className="w-4 h-4 text-indigo-600" />
+          <h2 className="text-sm font-semibold text-gray-900">
             Auto-Reply Chat &amp; Jam Operasional
           </h2>
           <p className="text-xs text-gray-500 mt-0.5">

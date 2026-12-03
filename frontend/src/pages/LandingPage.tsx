@@ -502,7 +502,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       <main>
         {/* Hero: Dark Workstation Canvas + Realistic App Workspace Preview */}
-        <section className="bg-[#0D111C] crm-hero-grid text-white border-b border-slate-800">
+        <section className="bg-[#0D111C] text-white border-b border-slate-800">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-12 pb-14 sm:pt-16 sm:pb-20 space-y-10 sm:space-y-12">
             <div className="max-w-3xl space-y-5">
               <h1 className="text-3xl sm:text-5xl lg:text-[3.25rem] font-extrabold text-white tracking-[-0.03em] leading-[1.08]">
