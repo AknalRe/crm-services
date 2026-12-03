@@ -31,8 +31,8 @@ interface FloatingWindowState {
   videoEls: Map<string, HTMLVideoElement>;
 }
 
-const PORTRAIT_PIP_W = 300;
-const PORTRAIT_PIP_H = 520;
+const PORTRAIT_PIP_W = 280;
+const PORTRAIT_PIP_H = 496;
 
 function hasLiveVideoTrack(stream: MediaStream | null | undefined): boolean {
   return Boolean(
@@ -139,7 +139,7 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
 
     const w = canvas.width;
     const h = canvas.height;
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = '#0b141a';
     ctx.fillRect(0, 0, w, h);
 
     const peerTiles: Array<{ key: string; name: string; stream: MediaStream | null }> =
@@ -156,38 +156,36 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
     const activeVideoPeers = peerTiles.filter((t) => hasLiveVideoTrack(t.stream));
 
     if (activeVideoPeers.length > 0) {
-      // Render live participant video(s) inside vertical portrait frame
+      // Full-bleed edge-to-edge WhatsApp portrait stage
       const count = peerTiles.length;
-      const cols = count <= 3 ? 1 : 2;
+      const cols = count <= 2 ? 1 : 2;
       const rows = Math.ceil(count / cols);
-      const padTop = 44;
-      const padBottom = 38;
-      const stageH = h - padTop - padBottom;
       const cellW = w / cols;
-      const cellH = stageH / rows;
+      const cellH = h / rows;
 
       peerTiles.forEach((tile, idx) => {
         const col = idx % cols;
         const row = Math.floor(idx / cols);
         const x = col * cellW;
-        const y = padTop + row * cellH;
+        const y = row * cellH;
+        const pad = count > 1 ? 2 : 0;
         if (tile.stream && hasLiveVideoTrack(tile.stream)) {
           const vel = getPoolVideoEl(tile.key, tile.stream);
           const vw = vel.videoWidth || 3;
           const vh = vel.videoHeight || 4;
-          const isLandscapeSrc = vw > vh * 1.25;
+          const isLandscapeSrc = vw > vh * 1.3;
           drawPortraitCoverOrContain(
             ctx,
             vel,
-            x + 2,
-            y + 2,
-            cellW - 4,
-            cellH - 4,
+            x + pad,
+            y + pad,
+            cellW - pad * 2,
+            cellH - pad * 2,
             isLandscapeSrc ? 'contain' : 'cover'
           );
         } else {
-          ctx.fillStyle = '#1e293b';
-          ctx.fillRect(x + 2, y + 2, cellW - 4, cellH - 4);
+          ctx.fillStyle = '#111b21';
+          ctx.fillRect(x + pad, y + pad, cellW - pad * 2, cellH - pad * 2);
           ctx.fillStyle = '#f8fafc';
           ctx.font = '700 22px system-ui, sans-serif';
           ctx.textAlign = 'center';
@@ -201,78 +199,76 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
 
         if (count > 1) {
           ctx.fillStyle = 'rgba(0,0,0,0.6)';
-          ctx.fillRect(x + 8, y + cellH - 24, Math.min(130, cellW - 16), 18);
+          ctx.fillRect(x + 8, y + cellH - 26, Math.min(126, cellW - 16), 18);
           ctx.fillStyle = '#ffffff';
-          ctx.font = '600 11px system-ui, sans-serif';
+          ctx.font = '600 10px system-ui, sans-serif';
           ctx.textAlign = 'left';
           ctx.textBaseline = 'middle';
-          ctx.fillText(tile.name.slice(0, 18), x + 12, y + cellH - 15);
+          ctx.fillText(tile.name.slice(0, 18), x + 12, y + cellH - 17);
         }
       });
 
-      // Local portrait PiP corner when video or screen share is active
+      // Local portrait PiP corner (WhatsApp floating self-view)
       if (cur.localStream && (cur.isVideoOn || cur.isScreenSharing) && hasLiveVideoTrack(cur.localStream)) {
         const lVel = getPoolVideoEl('local', cur.localStream);
-        const pipW = 72;
-        const pipH = 96;
-        const px = w - pipW - 10;
-        const py = h - padBottom - pipH - 8;
+        const pipW = 68;
+        const pipH = 92;
+        const px = w - pipW - 12;
+        const py = h - pipH - 44;
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(px, py, pipW, pipH, 10);
         ctx.fillStyle = '#020617';
-        ctx.fillRect(px - 1, py - 1, pipW + 2, pipH + 2);
+        ctx.fill();
+        ctx.clip();
         drawPortraitCoverOrContain(ctx, lVel, px, py, pipW, pipH, 'cover');
-        ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(px, py, pipW, pipH);
+        ctx.restore();
+        ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(px, py, pipW, pipH, 10);
+        ctx.stroke();
       }
     } else {
-      // Portrait audio call card
+      // Portrait WhatsApp-style audio call centerpiece
       ctx.beginPath();
-      ctx.arc(w / 2, h / 2 - 20, 44, 0, Math.PI * 2);
-      ctx.fillStyle = '#1e293b';
+      ctx.arc(w / 2, h / 2 - 22, 42, 0, Math.PI * 2);
+      ctx.fillStyle = '#1f2c34';
       ctx.fill();
-      ctx.strokeStyle = '#475569';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+      ctx.lineWidth = 1.5;
       ctx.stroke();
 
       ctx.fillStyle = '#f8fafc';
-      ctx.font = '700 28px system-ui, -apple-system, sans-serif';
+      ctx.font = '700 26px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText((cur.title || 'P').slice(0, 2).toUpperCase(), w / 2, h / 2 - 19);
+      ctx.fillText((cur.title || 'P').slice(0, 2).toUpperCase(), w / 2, h / 2 - 21);
 
       ctx.fillStyle = '#ffffff';
-      ctx.font = '600 16px system-ui, -apple-system, sans-serif';
-      ctx.fillText(cur.title.slice(0, 24), w / 2, h / 2 + 44);
+      ctx.font = '600 15px system-ui, -apple-system, sans-serif';
+      ctx.fillText(cur.title.slice(0, 22), w / 2, h / 2 + 38);
     }
 
-    // Top bar (portrait header)
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-    ctx.fillRect(0, 0, w, 44);
+    // Translucent top overlay gradient
+    const topGrad = ctx.createLinearGradient(0, 0, 0, 56);
+    topGrad.addColorStop(0, 'rgba(0, 0, 0, 0.78)');
+    topGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = topGrad;
+    ctx.fillRect(0, 0, w, 56);
+
     ctx.beginPath();
-    ctx.arc(18, 22, 4, 0, Math.PI * 2);
+    ctx.arc(16, 20, 3.5, 0, Math.PI * 2);
     ctx.fillStyle = '#34d399';
     ctx.fill();
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '600 13px system-ui, -apple-system, sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '600 12px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(cur.title.slice(0, 22), 28, 17);
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '500 11px system-ui, -apple-system, sans-serif';
-    ctx.fillText(cur.subtitle.slice(0, 24), 28, 32);
-
-    // Bottom status bar (timer & mic state)
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-    ctx.fillRect(0, h - 38, w, 38);
-    ctx.fillStyle = cur.isMuted ? '#fda4af' : '#6ee7b7';
-    ctx.font = '600 12px ui-monospace, SFMono-Regular, monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(
-      cur.isMuted ? `${cur.timerText}  •  Mic Mati` : cur.timerText,
-      w / 2,
-      h - 19
-    );
+    ctx.fillText(cur.title.slice(0, 22), 25, 16);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '500 10px ui-monospace, SFMono-Regular, monospace';
+    ctx.fillText(cur.isMuted ? `${cur.timerText}  •  Mic Mati` : cur.timerText, 25, 31);
 
     ctx.textAlign = 'start';
     ctx.textBaseline = 'alphabetic';
@@ -306,13 +302,24 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
     fw.titleEl.textContent = cur.title;
     fw.timerEl.textContent = cur.timerText;
 
-    fw.muteBtn.textContent = cur.isMuted ? 'Mic Mati' : 'Mic Aktif';
-    fw.muteBtn.style.background = cur.isMuted ? '#dc2626' : '#1e293b';
-    fw.muteBtn.style.borderColor = cur.isMuted ? '#ef4444' : '#334155';
+    const svgMic =
+      '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>';
+    const svgMicOff =
+      '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="2" x2="22" y1="2" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" x2="12" y1="19" y2="22"/></svg>';
+    const svgCam =
+      '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>';
+    const svgCamOff =
+      '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.66 6H14a2 2 0 0 1 2 2v2.5l5.248-3.062A.5.5 0 0 1 22 7.87v8.196"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/><line x1="2" x2="22" y1="2" y2="22"/></svg>';
 
-    fw.videoBtn.textContent = cur.isVideoOn ? 'Kamera On' : 'Kamera Off';
-    fw.videoBtn.style.background = cur.isVideoOn ? '#4f46e5' : '#1e293b';
-    fw.videoBtn.style.borderColor = cur.isVideoOn ? '#6366f1' : '#334155';
+    fw.muteBtn.innerHTML = cur.isMuted ? svgMicOff : svgMic;
+    fw.muteBtn.title = cur.isMuted ? 'Aktifkan mikrofon' : 'Bisukan mikrofon';
+    fw.muteBtn.style.background = cur.isMuted ? '#ffffff' : 'rgba(255,255,255,0.14)';
+    fw.muteBtn.style.color = cur.isMuted ? '#0f172a' : '#ffffff';
+
+    fw.videoBtn.innerHTML = cur.isVideoOn ? svgCam : svgCamOff;
+    fw.videoBtn.title = cur.isVideoOn ? 'Matikan kamera' : 'Aktifkan kamera';
+    fw.videoBtn.style.background = cur.isVideoOn ? 'rgba(255,255,255,0.24)' : 'rgba(255,255,255,0.14)';
+    fw.videoBtn.style.color = cur.isVideoOn ? '#ffffff' : '#cbd5e1';
 
     const desiredKeys = new Set<string>();
     const peersToRender: Array<{ key: string; name: string; stream: MediaStream | null }> =
@@ -326,8 +333,8 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
 
     const stage = fw.stageEl;
     stage.style.display = 'grid';
-    stage.style.gridTemplateColumns = peersToRender.length >= 4 ? '1fr 1fr' : '1fr';
-    stage.style.gap = '6px';
+    stage.style.gridTemplateColumns = peersToRender.length >= 3 ? '1fr 1fr' : '1fr';
+    stage.style.gap = peersToRender.length > 1 ? '4px' : '0px';
 
     peersToRender.forEach((tile) => {
       desiredKeys.add(tile.key);
@@ -336,7 +343,9 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
         card = doc.createElement('div');
         card.setAttribute('data-tile-key', tile.key);
         card.style.cssText =
-          'position:relative;width:100%;height:100%;min-height:110px;background:#020617;border-radius:10px;overflow:hidden;display:flex;align-items:center;justify-content:center;border:1px solid #334155;';
+          peersToRender.length > 1
+            ? 'position:relative;width:100%;height:100%;min-height:96px;background:#0b141a;border-radius:10px;overflow:hidden;display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,0.1);'
+            : 'position:relative;width:100%;height:100%;background:#0b141a;overflow:hidden;display:flex;align-items:center;justify-content:center;';
 
         const vel = doc.createElement('video');
         vel.autoplay = true;
@@ -348,13 +357,13 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
         const avatar = doc.createElement('div');
         avatar.className = 'avatar-fallback';
         avatar.style.cssText =
-          'width:56px;height:56px;border-radius:999px;background:#1e293b;border:1px solid #475569;color:#f8fafc;font-weight:700;font-size:18px;display:flex;align-items:center;justify-content:center;';
+          'width:64px;height:64px;border-radius:999px;background:#1f2c34;border:1px solid rgba(255,255,255,0.16);color:#f8fafc;font-weight:700;font-size:20px;display:flex;align-items:center;justify-content:center;';
         card.appendChild(avatar);
 
         const badge = doc.createElement('span');
         badge.className = 'tile-label';
         badge.style.cssText =
-          'position:absolute;bottom:6px;left:6px;padding:2px 7px;border-radius:6px;background:rgba(0,0,0,0.65);color:#fff;font-size:11px;font-weight:500;max-width:86%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+          'position:absolute;bottom:8px;left:8px;padding:2px 8px;border-radius:999px;background:rgba(0,0,0,0.62);color:#fff;font-size:10px;font-weight:500;max-width:80%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
         card.appendChild(badge);
 
         stage.appendChild(card);
@@ -365,6 +374,7 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
       const avatar = card.querySelector('.avatar-fallback') as HTMLElement;
       const badge = card.querySelector('.tile-label') as HTMLElement;
       badge.textContent = tile.name;
+      badge.style.display = peersToRender.length > 1 ? 'block' : 'none';
       avatar.textContent = (tile.name || 'P').slice(0, 2).toUpperCase();
 
       const live = hasLiveVideoTrack(tile.stream);
@@ -393,7 +403,7 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
       }
     });
 
-    // Local PiP corner inside portrait floating window
+    // Floating WhatsApp-style self-view portrait PiP above control pill
     let localBox = doc.getElementById('local-pip-box') as HTMLElement | null;
     const showLocal = Boolean(
       cur.localStream && (cur.isVideoOn || cur.isScreenSharing) && hasLiveVideoTrack(cur.localStream)
@@ -403,7 +413,7 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
         localBox = doc.createElement('div');
         localBox.id = 'local-pip-box';
         localBox.style.cssText =
-          'position:absolute;bottom:64px;right:14px;width:74px;aspect-ratio:3/4;border-radius:10px;overflow:hidden;border:1.5px solid rgba(255,255,255,0.4);background:#020617;box-shadow:0 6px 20px rgba(0,0,0,0.45);z-index:10;';
+          'position:absolute;bottom:72px;right:12px;width:68px;aspect-ratio:3/4;border-radius:12px;overflow:hidden;border:1.5px solid rgba(255,255,255,0.4);background:#020617;box-shadow:0 8px 24px rgba(0,0,0,0.55);z-index:15;';
         const lv = doc.createElement('video');
         lv.autoplay = true;
         lv.muted = true;
@@ -419,11 +429,11 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
         void lv.play().catch(() => {});
       }
       if (cur.isScreenSharing) {
-        localBox.style.width = '112px';
+        localBox.style.width = '104px';
         localBox.style.aspectRatio = '16/9';
         lv.style.transform = 'none';
       } else {
-        localBox.style.width = '74px';
+        localBox.style.width = '68px';
         localBox.style.aspectRatio = '3/4';
         lv.style.transform = 'scaleX(-1)';
       }
@@ -439,58 +449,67 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
       doc.title = `${latestOptsRef.current.title || 'Panggilan'} - CRM`;
       doc.body.innerHTML = '';
       doc.body.style.cssText =
-        'margin:0;padding:0;background:#0f172a;color:#fff;font-family:system-ui,-apple-system,sans-serif;height:100vh;width:100vw;display:flex;flex-direction:column;overflow:hidden;user-select:none;';
+        'margin:0;padding:0;background:#0b141a;color:#fff;font-family:system-ui,-apple-system,sans-serif;height:100vh;width:100vw;position:relative;overflow:hidden;user-select:none;';
 
+      const stageEl = doc.createElement('div');
+      stageEl.style.cssText = 'position:absolute;inset:0;overflow:hidden;';
+
+      // Translucent top overlay header (WhatsApp portrait style)
       const header = doc.createElement('div');
       header.style.cssText =
-        'padding:10px 12px;background:#020617;border-bottom:1px solid #1e293b;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;';
+        'position:absolute;top:0;left:0;right:0;z-index:20;padding:10px 12px 18px;background:linear-gradient(180deg,rgba(0,0,0,0.78) 0%,rgba(0,0,0,0) 100%);display:flex;align-items:center;justify-content:space-between;gap:8px;pointer-events:none;';
 
       const leftMeta = doc.createElement('div');
-      leftMeta.style.cssText = 'min-width:0;display:flex;align-items:center;gap:8px;';
+      leftMeta.style.cssText = 'min-width:0;display:flex;align-items:center;gap:7px;';
       const dot = doc.createElement('span');
       dot.style.cssText =
-        'width:8px;height:8px;border-radius:999px;background:#34d399;flex-shrink:0;';
+        'width:7px;height:7px;border-radius:999px;background:#34d399;flex-shrink:0;';
       const titleEl = doc.createElement('div');
       titleEl.style.cssText =
-        'font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+        'font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 2px rgba(0,0,0,0.5);';
       leftMeta.appendChild(dot);
       leftMeta.appendChild(titleEl);
 
       const timerEl = doc.createElement('span');
       timerEl.style.cssText =
-        'font-size:11px;font-family:ui-monospace,monospace;color:#94a3b8;flex-shrink:0;';
+        'font-size:11px;font-family:ui-monospace,monospace;color:#e2e8f0;flex-shrink:0;text-shadow:0 1px 2px rgba(0,0,0,0.5);';
       header.appendChild(leftMeta);
       header.appendChild(timerEl);
 
-      const stageEl = doc.createElement('div');
-      stageEl.style.cssText = 'flex:1;min-height:0;padding:8px;position:relative;overflow:hidden;';
+      // WhatsApp-style floating pill bottom controls
+      const footerWrap = doc.createElement('div');
+      footerWrap.style.cssText =
+        'position:absolute;bottom:12px;left:0;right:0;z-index:20;display:flex;justify-content:center;pointer-events:none;';
 
       const footer = doc.createElement('div');
       footer.style.cssText =
-        'padding:10px 12px;background:#020617;border-top:1px solid #1e293b;display:flex;align-items:center;justify-content:center;gap:8px;flex-shrink:0;';
+        'pointer-events:auto;padding:6px 10px;border-radius:999px;background:rgba(31,44,52,0.92);border:1px solid rgba(255,255,255,0.12);backdrop-filter:blur(10px);box-shadow:0 10px 25px rgba(0,0,0,0.45);display:flex;align-items:center;gap:8px;';
 
-      const makeBtn = (label: string, onClick: () => void, danger = false) => {
+      const makeBtn = (onClick: () => void, danger = false) => {
         const b = doc.createElement('button');
         b.type = 'button';
-        b.textContent = label;
         b.style.cssText = danger
-          ? 'height:34px;padding:0 14px;border-radius:999px;border:none;background:#e11d48;color:#fff;font-size:12px;font-weight:600;cursor:pointer;'
-          : 'height:34px;padding:0 11px;border-radius:999px;border:1px solid #334155;background:#1e293b;color:#f8fafc;font-size:11px;font-weight:600;cursor:pointer;';
+          ? 'width:40px;height:36px;border-radius:999px;border:none;background:#e11d48;color:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;'
+          : 'width:36px;height:36px;border-radius:999px;border:none;background:rgba(255,255,255,0.14);color:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;';
         b.onclick = onClick;
         return b;
       };
 
-      const muteBtn = makeBtn('Mic Aktif', () => latestOptsRef.current.onToggleMute());
-      const videoBtn = makeBtn('Kamera', () => latestOptsRef.current.onToggleVideo());
-      const hangupBtn = makeBtn('Tutup', () => latestOptsRef.current.onHangup(), true);
+      const muteBtn = makeBtn(() => latestOptsRef.current.onToggleMute());
+      const videoBtn = makeBtn(() => latestOptsRef.current.onToggleVideo());
+      const hangupBtn = makeBtn(() => latestOptsRef.current.onHangup(), true);
+      hangupBtn.title = 'Akhiri panggilan';
+      hangupBtn.innerHTML =
+        '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.94-1.93a2 2 0 0 1 2.11-.45c.96.32 1.96.54 2.98.64A2 2 0 0 1 23 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="22" x2="2" y1="2" y2="22"/></svg>';
 
       footer.appendChild(muteBtn);
       footer.appendChild(videoBtn);
       footer.appendChild(hangupBtn);
+      footerWrap.appendChild(footer);
 
-      doc.body.appendChild(header);
       doc.body.appendChild(stageEl);
-      doc.body.appendChild(footer);
+      doc.body.appendChild(header);
+      doc.body.appendChild(footerWrap);
 
       const fw: FloatingWindowState = {
         win,

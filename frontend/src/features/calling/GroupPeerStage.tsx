@@ -31,6 +31,7 @@ export const GroupAudioStreams: React.FC<{ peers: RemotePeerState[] }> = ({ peer
 interface PeerTileProps {
   peer: RemotePeerState;
   compact?: boolean;
+  portraitMode?: boolean;
   isSpotlight?: boolean;
   showSpotlightToggle?: boolean;
   onToggleSpotlight?: (participantId: string) => void;
@@ -39,6 +40,7 @@ interface PeerTileProps {
 export const PeerVideoTile: React.FC<PeerTileProps> = ({
   peer,
   compact = false,
+  portraitMode = false,
   isSpotlight = false,
   showSpotlightToggle = false,
   onToggleSpotlight,
@@ -94,7 +96,11 @@ export const PeerVideoTile: React.FC<PeerTileProps> = ({
         className={
           hasLiveVideo
             ? `w-full h-full ${
-                isSpotlight || peer.screenSharing || isWide
+                peer.screenSharing || isWide
+                  ? 'object-contain'
+                  : portraitMode
+                  ? 'object-cover'
+                  : isSpotlight
                   ? 'object-contain'
                   : 'object-cover sm:object-contain'
               }`
@@ -182,6 +188,7 @@ interface GroupPeerStageProps {
   iceWarning?: string | null;
   onReconnect?: () => void;
   waitingHint?: string;
+  portraitMode?: boolean;
 }
 
 export const GroupPeerStage: React.FC<GroupPeerStageProps> = ({
@@ -192,6 +199,7 @@ export const GroupPeerStage: React.FC<GroupPeerStageProps> = ({
   iceWarning,
   onReconnect,
   waitingHint,
+  portraitMode = false,
 }) => {
   const [spotlightId, setSpotlightId] = useState<string | null>(null);
 
@@ -243,6 +251,7 @@ export const GroupPeerStage: React.FC<GroupPeerStageProps> = ({
         <div className="flex-1 min-h-0">
           <PeerVideoTile
             peer={spotlightPeer}
+            portraitMode={portraitMode}
             isSpotlight
             showSpotlightToggle
             onToggleSpotlight={() => setSpotlightId(null)}
@@ -254,6 +263,7 @@ export const GroupPeerStage: React.FC<GroupPeerStageProps> = ({
               key={peer.participantId}
               peer={peer}
               compact
+              portraitMode={portraitMode}
               showSpotlightToggle
               onToggleSpotlight={(id) => setSpotlightId(id)}
             />
@@ -263,21 +273,25 @@ export const GroupPeerStage: React.FC<GroupPeerStageProps> = ({
     );
   }
 
-  const gridColsClass =
-    peers.length === 1
+  const gridColsClass = portraitMode
+    ? peers.length <= 2
       ? 'grid-cols-1'
-      : peers.length === 2
-      ? 'grid-cols-1 sm:grid-cols-2'
-      : peers.length <= 4
-      ? 'grid-cols-2'
-      : 'grid-cols-2 lg:grid-cols-3';
+      : 'grid-cols-2'
+    : peers.length === 1
+    ? 'grid-cols-1'
+    : peers.length === 2
+    ? 'grid-cols-1 sm:grid-cols-2'
+    : peers.length <= 4
+    ? 'grid-cols-2'
+    : 'grid-cols-2 lg:grid-cols-3';
 
   return (
-    <div className={`w-full h-full grid ${gridColsClass} gap-2 p-2 sm:p-3 min-h-0 auto-rows-fr`}>
+    <div className={`w-full h-full grid ${gridColsClass} gap-2 p-2 sm:p-2.5 min-h-0 auto-rows-fr`}>
       {peers.map((peer) => (
         <PeerVideoTile
           key={peer.participantId}
           peer={peer}
+          portraitMode={portraitMode}
           isSpotlight={peers.length === 1}
           showSpotlightToggle={peers.length > 1}
           onToggleSpotlight={(id) => setSpotlightId(id)}
