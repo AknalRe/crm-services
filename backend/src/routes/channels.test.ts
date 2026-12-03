@@ -84,14 +84,16 @@ test('channelsRouter /oauth/start redirects Instagram to direct Instagram Busine
   }
 });
 
-test('channelsRouter /oauth/start falls back to Facebook Login for Business when Instagram Business Login creds are unset', async () => {
+test('channelsRouter /oauth/start uses Meta Instagram Unified Login config 1125506166779553 with prompt=login by default', async () => {
   const prevIgId = process.env.INSTAGRAM_APP_ID;
   const prevIgSecret = process.env.INSTAGRAM_APP_SECRET;
   const prevMetaSecret = process.env.META_APP_SECRET;
+  const prevIgConfig = process.env.INSTAGRAM_CONFIG_ID;
   const origAssertQuota = licenseService.assertQuota.bind(licenseService);
 
   delete process.env.INSTAGRAM_APP_ID;
   delete process.env.INSTAGRAM_APP_SECRET;
+  delete process.env.INSTAGRAM_CONFIG_ID;
   process.env.META_APP_SECRET = 'meta-test-secret-value';
   (licenseService as any).assertQuota = async () => undefined;
 
@@ -100,6 +102,12 @@ test('channelsRouter /oauth/start falls back to Facebook Login for Business when
   await app.register(channelsRouter, { prefix: '/api/channels' });
 
   try {
+    const cfgRes = await app.inject({ method: 'GET', url: '/api/channels/oauth/config' });
+    assert.equal(cfgRes.statusCode, 200);
+    const cfgBody = cfgRes.json();
+    assert.equal(cfgBody.data.unifiedInstagramReady, true);
+    assert.equal(cfgBody.data.instagramConfigId, '1125506166779553');
+
     const startRes = await app.inject({
       method: 'GET',
       url: '/api/channels/oauth/start?channel=INSTAGRAM',
@@ -109,7 +117,16 @@ test('channelsRouter /oauth/start falls back to Facebook Login for Business when
     const location = String(startRes.headers.location || '');
     const parsed = new URL(location);
     assert.equal(parsed.origin, 'https://www.facebook.com');
-    assert.ok(parsed.pathname.includes('/dialog/oauth'));
+    assert.equal(parsed.pathname, '/dialog/oauth');
+    assert.equal(parsed.searchParams.get('client_id'), '2556815898055273');
+    assert.equal(parsed.searchParams.get('config_id'), '1125506166779553');
+    assert.equal(parsed.searchParams.get('override_default_response_type'), 'true');
+    assert.equal(parsed.searchParams.get('response_type'), 'code');
+    assert.equal(parsed.searchParams.get('prompt'), 'login');
+    assert.equal(
+      parsed.searchParams.get('redirect_uri'),
+      'https://crm.reneo.my.id/api/channels/oauth/callback'
+    );
   } finally {
     (licenseService as any).assertQuota = origAssertQuota;
     await app.close();
@@ -119,5 +136,7 @@ test('channelsRouter /oauth/start falls back to Facebook Login for Business when
     else process.env.INSTAGRAM_APP_SECRET = prevIgSecret;
     if (prevMetaSecret === undefined) delete process.env.META_APP_SECRET;
     else process.env.META_APP_SECRET = prevMetaSecret;
+    if (prevIgConfig === undefined) delete process.env.INSTAGRAM_CONFIG_ID;
+    else process.env.INSTAGRAM_CONFIG_ID = prevIgConfig;
   }
 });

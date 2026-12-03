@@ -174,6 +174,8 @@ export const OmnichannelSettings: React.FC<{ canEdit?: boolean }> = ({ canEdit =
   // Developer / OAuth & Manual override (collapsed at bottom)
   const [showDeveloperPanel, setShowDeveloperPanel] = useState(false);
   const [oauthDirectIgReady, setOauthDirectIgReady] = useState(false);
+  const [oauthUnifiedIgReady, setOauthUnifiedIgReady] = useState(false);
+  const [instagramConfigId, setInstagramConfigId] = useState('');
   const [instagramAppId, setInstagramAppId] = useState('');
   const [instagramAppSecret, setInstagramAppSecret] = useState('');
   const [hasInstagramAppSecret, setHasInstagramAppSecret] = useState(false);
@@ -235,6 +237,8 @@ export const OmnichannelSettings: React.FC<{ canEdit?: boolean }> = ({ canEdit =
       .getOAuthConfig()
       .then((cfg) => {
         setOauthDirectIgReady(Boolean(cfg?.directInstagramReady));
+        setOauthUnifiedIgReady(Boolean(cfg?.unifiedInstagramReady));
+        setInstagramConfigId(cfg?.instagramConfigId || '');
         setInstagramAppId(cfg?.instagramAppId || '');
         setHasInstagramAppSecret(Boolean(cfg?.hasInstagramAppSecret));
         setMetaAppId(cfg?.metaAppId || '');
@@ -330,14 +334,17 @@ export const OmnichannelSettings: React.FC<{ canEdit?: boolean }> = ({ canEdit =
     setSavingOAuth(true);
     try {
       const updated = await api.saveOAuthConfig({
-        instagramAppId: instagramAppId.trim(),
-        ...(instagramAppSecret.trim() ? { instagramAppSecret: instagramAppSecret.trim() } : {}),
         metaAppId: metaAppId.trim(),
         ...(metaAppSecret.trim() ? { metaAppSecret: metaAppSecret.trim() } : {}),
+        instagramConfigId: instagramConfigId.trim(),
+        instagramAppId: instagramAppId.trim(),
+        ...(instagramAppSecret.trim() ? { instagramAppSecret: instagramAppSecret.trim() } : {}),
         threadsAppId: threadsAppId.trim(),
         ...(threadsAppSecret.trim() ? { threadsAppSecret: threadsAppSecret.trim() } : {}),
       });
       setOauthDirectIgReady(Boolean(updated?.directInstagramReady));
+      setOauthUnifiedIgReady(Boolean(updated?.unifiedInstagramReady));
+      setInstagramConfigId(updated?.instagramConfigId || '');
       setInstagramAppId(updated?.instagramAppId || '');
       setHasInstagramAppSecret(Boolean(updated?.hasInstagramAppSecret));
       setInstagramAppSecret('');
@@ -348,8 +355,8 @@ export const OmnichannelSettings: React.FC<{ canEdit?: boolean }> = ({ canEdit =
       setHasThreadsAppSecret(Boolean(updated?.hasThreadsAppSecret));
       setThreadsAppSecret('');
       toast.success(
-        updated?.directInstagramReady
-          ? 'Konfigurasi OAuth disimpan. Instagram Login Langsung aktif.'
+        updated?.directInstagramReady || updated?.unifiedInstagramReady
+          ? 'Konfigurasi OAuth disimpan. Instagram Login siap digunakan.'
           : 'Konfigurasi OAuth berhasil disimpan.'
       );
     } catch (err: any) {
@@ -601,28 +608,30 @@ export const OmnichannelSettings: React.FC<{ canEdit?: boolean }> = ({ canEdit =
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="font-semibold text-gray-900">
-                    Konfigurasi OAuth Instagram Business Login &amp; Meta
+                    Konfigurasi OAuth Meta Unified Login &amp; Threads
                   </div>
                   <p className="text-[11px] text-gray-500 mt-0.5">
-                    Ambil Instagram App ID &amp; Secret di Meta Developers -&gt; Instagram -&gt; API setup with Instagram login, lalu daftarkan OAuth Redirect URI di atas.
+                    Aplikasi Meta terbaru menggunakan Instagram API with Unified Login (Meta App ID + Meta App Secret + Unified Config ID). Pastikan OAuth Redirect URI di atas terdaftar di Meta Developers.
                   </p>
                 </div>
                 <span
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${
-                    oauthDirectIgReady
+                    oauthDirectIgReady || oauthUnifiedIgReady
                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                       : 'bg-amber-50 text-amber-800 border-amber-200'
                   }`}
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
-                      oauthDirectIgReady ? 'bg-emerald-500' : 'bg-amber-500'
+                      oauthDirectIgReady || oauthUnifiedIgReady ? 'bg-emerald-500' : 'bg-amber-500'
                     }`}
                   />
                   <span>
                     {oauthDirectIgReady
                       ? 'Instagram Login Langsung: Aktif'
-                      : 'Instagram: Fallback Facebook Login'}
+                      : oauthUnifiedIgReady
+                      ? 'Instagram Unified Login: Aktif'
+                      : 'Meta App Secret belum diisi'}
                   </span>
                 </span>
               </div>
@@ -630,39 +639,11 @@ export const OmnichannelSettings: React.FC<{ canEdit?: boolean }> = ({ canEdit =
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                    Instagram App ID (Business Login)
+                    Meta App ID (Instagram Unified / Facebook / WA Cloud)
                   </label>
                   <input
                     type="text"
-                    placeholder="Contoh: 871389739311044"
-                    value={instagramAppId}
-                    onChange={(e) => setInstagramAppId(e.target.value)}
-                    disabled={!canEdit}
-                    className="w-full h-8 px-2.5 bg-white border border-gray-200 rounded-md text-xs font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                    Instagram App Secret
-                  </label>
-                  <input
-                    type="password"
-                    placeholder={
-                      hasInstagramAppSecret ? 'Tersimpan (isi untuk mengganti)' : 'Masukkan Instagram App Secret'
-                    }
-                    value={instagramAppSecret}
-                    onChange={(e) => setInstagramAppSecret(e.target.value)}
-                    disabled={!canEdit}
-                    className="w-full h-8 px-2.5 bg-white border border-gray-200 rounded-md text-xs font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                    Meta App ID (Facebook / WhatsApp Cloud)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Meta App ID"
+                    placeholder="2556815898055273"
                     value={metaAppId}
                     onChange={(e) => setMetaAppId(e.target.value)}
                     disabled={!canEdit}
@@ -684,11 +665,24 @@ export const OmnichannelSettings: React.FC<{ canEdit?: boolean }> = ({ canEdit =
                 </div>
                 <div>
                   <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                    Instagram Unified Login Config ID
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="1125506166779553"
+                    value={instagramConfigId}
+                    onChange={(e) => setInstagramConfigId(e.target.value)}
+                    disabled={!canEdit}
+                    className="w-full h-8 px-2.5 bg-white border border-gray-200 rounded-md text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
                     Threads App ID
                   </label>
                   <input
                     type="text"
-                    placeholder="Threads App ID"
+                    placeholder="1175210078400052"
                     value={threadsAppId}
                     onChange={(e) => setThreadsAppId(e.target.value)}
                     disabled={!canEdit}
@@ -710,6 +704,36 @@ export const OmnichannelSettings: React.FC<{ canEdit?: boolean }> = ({ canEdit =
                     className="w-full h-8 px-2.5 bg-white border border-gray-200 rounded-md text-xs font-mono"
                   />
                 </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                    Instagram App ID (Opsional, khusus App Legacy)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Kosongkan untuk Unified Login"
+                    value={instagramAppId}
+                    onChange={(e) => setInstagramAppId(e.target.value)}
+                    disabled={!canEdit}
+                    className="w-full h-8 px-2.5 bg-white border border-gray-200 rounded-md text-xs font-mono"
+                  />
+                </div>
+                {instagramAppId.trim() !== '' && (
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                      Instagram App Secret (App Legacy)
+                    </label>
+                    <input
+                      type="password"
+                      placeholder={
+                        hasInstagramAppSecret ? 'Tersimpan (isi untuk mengganti)' : 'Masukkan Instagram App Secret'
+                      }
+                      value={instagramAppSecret}
+                      onChange={(e) => setInstagramAppSecret(e.target.value)}
+                      disabled={!canEdit}
+                      className="w-full h-8 px-2.5 bg-white border border-gray-200 rounded-md text-xs font-mono"
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="flex justify-end">

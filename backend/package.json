@@ -1,7 +1,7 @@
 {
   "name": "crm-backend",
   "private": true,
-  "version": "1.7.9",
+  "version": "1.7.10",
   "description": "Reneo CRM Omnichannel Backend API (Fastify & Drizzle ORM)",
   "main": "dist/server.js",
   "scripts": {

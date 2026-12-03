@@ -552,18 +552,29 @@ export default async function channelsRouter(fastify: FastifyInstance) {
     }
   );
 
-  // OAuth helpers (Reneo OAuth Broker + Direct Meta/Instagram/Threads OAuth with DB & env fallback)
+  // OAuth helpers (Reneo OAuth Broker + Direct Meta/Instagram Unified Login/Threads OAuth with DB & env fallback)
   const DEFAULT_RENEO_META_APP_ID = '2556815898055273';
   const DEFAULT_RENEO_INSTAGRAM_APP_ID = '';
-  const DEFAULT_RENEO_INSTAGRAM_CONFIG_ID = '3620578351431901';
+  // Meta Unified Login (Instagram API - Login Terpadu, System User Token Never Expires)
+  const DEFAULT_RENEO_INSTAGRAM_CONFIG_ID = '1125506166779553';
   const DEFAULT_RENEO_FACEBOOK_CONFIG_ID = '998969132941772';
   const DEFAULT_RENEO_WHATSAPP_CONFIG_ID = '28923665663996389';
   const DEFAULT_RENEO_THREADS_APP_ID = '1175210078400052';
 
   const resolveEffectiveOAuthCredentials = async () => {
     const sysMap = await getSystemSettingMap().catch(() => ({} as Record<string, string>));
-    const metaAppId = (sysMap.meta_app_id || config.meta.appId || DEFAULT_RENEO_META_APP_ID).trim();
-    const metaAppSecret = (sysMap.meta_app_secret || config.meta.appSecret || '').trim();
+    const metaAppId = (
+      sysMap.meta_app_id ||
+      process.env.META_APP_ID ||
+      config.meta.appId ||
+      DEFAULT_RENEO_META_APP_ID
+    ).trim();
+    const metaAppSecret = (
+      sysMap.meta_app_secret ||
+      process.env.META_APP_SECRET ||
+      config.meta.appSecret ||
+      ''
+    ).trim();
     const instagramAppId = (
       sysMap.instagram_app_id ||
       process.env.INSTAGRAM_APP_ID ||
@@ -615,6 +626,7 @@ export default async function channelsRouter(fastify: FastifyInstance) {
       reneoOAuthReady: Boolean(config.reneo.oauthUrl),
       directMetaReady: Boolean(metaAppId),
       directInstagramReady: Boolean(instagramAppId && instagramAppSecret),
+      unifiedInstagramReady: Boolean(metaAppId && metaAppSecret && instagramConfigId),
       directThreadsReady: Boolean(threadsAppId),
     };
   };
@@ -777,9 +789,11 @@ export default async function channelsRouter(fastify: FastifyInstance) {
         reneoOAuthReady: creds.reneoOAuthReady,
         directMetaReady: creds.directMetaReady,
         directInstagramReady: creds.directInstagramReady,
+        unifiedInstagramReady: creds.unifiedInstagramReady,
         directThreadsReady: creds.directThreadsReady,
         metaAppId: creds.metaAppId,
         hasMetaAppSecret: Boolean(creds.metaAppSecret),
+        instagramConfigId: creds.instagramConfigId,
         instagramAppId: creds.instagramAppId,
         hasInstagramAppSecret: Boolean(creds.instagramAppSecret),
         threadsAppId: creds.threadsAppId,
@@ -823,7 +837,10 @@ export default async function channelsRouter(fastify: FastifyInstance) {
         }
       }
       if (req.body?.instagramConfigId !== undefined) {
-        await upsertSystemSetting('instagram_config_id', String(req.body.instagramConfigId).trim());
+        await upsertSystemSetting(
+          'instagram_config_id',
+          String(req.body.instagramConfigId).trim() || DEFAULT_RENEO_INSTAGRAM_CONFIG_ID
+        );
       }
       if (req.body?.whatsappConfigId !== undefined) {
         await upsertSystemSetting('whatsapp_config_id', String(req.body.whatsappConfigId).trim());
@@ -844,9 +861,11 @@ export default async function channelsRouter(fastify: FastifyInstance) {
           reneoOAuthReady: creds.reneoOAuthReady,
           directMetaReady: creds.directMetaReady,
           directInstagramReady: creds.directInstagramReady,
+          unifiedInstagramReady: creds.unifiedInstagramReady,
           directThreadsReady: creds.directThreadsReady,
           metaAppId: creds.metaAppId,
           hasMetaAppSecret: Boolean(creds.metaAppSecret),
+          instagramConfigId: creds.instagramConfigId,
           instagramAppId: creds.instagramAppId,
           hasInstagramAppSecret: Boolean(creds.instagramAppSecret),
           threadsAppId: creds.threadsAppId,
@@ -952,7 +971,15 @@ export default async function channelsRouter(fastify: FastifyInstance) {
       }
 
       if (channel === 'INSTAGRAM' && oauthCreds.metaAppId && oauthCreds.instagramConfigId && oauthCreds.metaAppSecret) {
-        const target = `https://www.facebook.com/dialog/oauth?client_id=${encodeURIComponent(oauthCreds.metaAppId)}&config_id=${encodeURIComponent(oauthCreds.instagramConfigId)}&override_default_response_type=true&redirect_uri=${encodeURIComponent(callbackUrl)}&response_type=code&state=${encodeURIComponent(state)}`;
+        const igUnifiedState = signOAuthState({
+          channel: 'INSTAGRAM',
+          unifiedConfig: true,
+          connectToken: connectToken || null,
+          companyId: targetCompanyId,
+          companySlug,
+          returnBase: baseUrl,
+        });
+        const target = `https://www.facebook.com/dialog/oauth?client_id=${encodeURIComponent(oauthCreds.metaAppId)}&config_id=${encodeURIComponent(oauthCreds.instagramConfigId)}&override_default_response_type=true&redirect_uri=${encodeURIComponent(callbackUrl)}&response_type=code&prompt=login&state=${encodeURIComponent(igUnifiedState)}`;
         return reply.redirect(target);
       }
 
@@ -1186,7 +1213,7 @@ export default async function channelsRouter(fastify: FastifyInstance) {
           let shortUserToken = String(req.query?.access_token || '').trim();
           if (!shortUserToken && req.query?.code && oauthCreds.metaAppSecret) {
             const cleanMetaCode = String(req.query.code).replace(/#_$/, '').trim();
-            const tokenRes = await axios.get('https://graph.facebook.com/v20.0/oauth/access_token', {
+            const tokenRes = await axios.get('https://graph.facebook.com/v21.0/oauth/access_token', {
               params: {
                 client_id: oauthCreds.metaAppId,
                 client_secret: oauthCreds.metaAppSecret,
@@ -1198,11 +1225,12 @@ export default async function channelsRouter(fastify: FastifyInstance) {
             shortUserToken = tokenRes.data?.access_token || '';
           }
           if (shortUserToken) {
-            // Exchange to 60-day Long-Lived User Token when metaAppSecret is available
+            // Preserve never-expiring System User Access Token from Unified Login (config_id);
+            // only exchange classic User Access Tokens via fb_exchange_token.
             let userToken = shortUserToken;
-            if (oauthCreds.metaAppSecret) {
+            if (oauthCreds.metaAppSecret && !parsedState.unifiedConfig) {
               try {
-                const longUserRes = await axios.get('https://graph.facebook.com/v20.0/oauth/access_token', {
+                const longUserRes = await axios.get('https://graph.facebook.com/v21.0/oauth/access_token', {
                   params: {
                     grant_type: 'fb_exchange_token',
                     client_id: oauthCreds.metaAppId,
@@ -1442,12 +1470,36 @@ export default async function channelsRouter(fastify: FastifyInstance) {
               seenIgIds.size === 0
             ) {
               try {
-                const assignedIgRes = await axios.get(
-                  'https://graph.facebook.com/v21.0/me/assigned_instagram_accounts',
-                  { params: { fields: 'id,username,name', access_token: userToken }, timeout: 10000 }
-                );
-                for (const ig of assignedIgRes.data?.data || []) {
-                  pushDiscoveredIg(ig, userToken, 'Instagram');
+                let assignedList: any[] = [];
+                try {
+                  const assignedIgRes = await axios.get(
+                    'https://graph.facebook.com/v21.0/me/assigned_instagram_accounts',
+                    { params: { fields: 'id,username,name', access_token: userToken }, timeout: 10000 }
+                  );
+                  assignedList = Array.isArray(assignedIgRes.data?.data) ? assignedIgRes.data.data : [];
+                } catch {
+                  const rawAssignedRes = await axios.get(
+                    'https://graph.facebook.com/v21.0/me/assigned_instagram_accounts',
+                    { params: { access_token: userToken }, timeout: 10000 }
+                  );
+                  assignedList = Array.isArray(rawAssignedRes.data?.data) ? rawAssignedRes.data.data : [];
+                }
+                for (const ig of assignedList) {
+                  const igId = String(ig?.id || '').trim();
+                  if (!igId) continue;
+                  if (ig?.username || ig?.name) {
+                    pushDiscoveredIg(ig, userToken, 'Instagram');
+                  } else {
+                    try {
+                      const igDetail = await axios.get(
+                        `https://graph.facebook.com/v21.0/${encodeURIComponent(igId)}`,
+                        { params: { fields: 'id,username,name', access_token: userToken }, timeout: 8000 }
+                      );
+                      pushDiscoveredIg(igDetail.data || { id: igId }, userToken, 'Instagram');
+                    } catch {
+                      pushDiscoveredIg({ id: igId, name: `Instagram ${igId}` }, userToken, `Instagram ${igId}`);
+                    }
+                  }
                 }
               } catch (err: any) {
                 debugNotes.push(
@@ -1664,13 +1716,9 @@ export default async function channelsRouter(fastify: FastifyInstance) {
       }
 
       if (accountsToSave.length === 0) {
-        const oauthCreds = await resolveEffectiveOAuthCredentials();
-        const igDirectHint = oauthCreds.directInstagramReady
-          ? ''
-          : ' Untuk login langsung via Instagram (tanpa Halaman Facebook / Portofolio Bisnis), isi Instagram App ID & Instagram App Secret di Pengaturan -> Omnichannel -> Opsi Developer.';
         const emptyHint =
           parsedState.channel === 'INSTAGRAM'
-            ? `Tidak ditemukan akun Instagram Bisnis/Kreator dari otorisasi Meta.${igDirectHint} [debug: ${debugNotes.join(' | ').slice(0, 600)}]`
+            ? `Tidak ditemukan akun Instagram Bisnis/Kreator dari otorisasi Meta Unified Login. Pastikan akun Instagram profesional Anda dipilih saat dialog otorisasi Meta. [debug: ${debugNotes.join(' | ').slice(0, 600)}]`
             : 'Tidak ada akun kanal yang berhasil diambil dari OAuth.';
         return failRedirect(emptyHint);
       }
@@ -1728,12 +1776,29 @@ export default async function channelsRouter(fastify: FastifyInstance) {
           subscribedPages.add(acc.subscribePageId);
           axios
             .post(
-              `https://graph.facebook.com/v20.0/${encodeURIComponent(acc.subscribePageId)}/subscribed_apps`,
+              `https://graph.facebook.com/v21.0/${encodeURIComponent(acc.subscribePageId)}/subscribed_apps`,
               null,
               {
                 params: {
                   subscribed_fields: 'messages,messaging_postbacks,feed',
                   access_token: acc.subscribePageToken,
+                },
+                timeout: 8000,
+              }
+            )
+            .catch(() => {});
+        }
+
+        // Best-effort auto-subscribe Instagram Unified Login account webhook so DMs & comments flow automatically
+        if (acc.channel === 'INSTAGRAM' && acc.accountId && acc.accessToken && !/^(IGA|IGQ)/i.test(acc.accessToken)) {
+          axios
+            .post(
+              `https://graph.facebook.com/v21.0/${encodeURIComponent(acc.accountId)}/subscribed_apps`,
+              null,
+              {
+                params: {
+                  subscribed_fields: 'messages,comments,messaging_postbacks,message_reactions',
+                  access_token: acc.accessToken,
                 },
                 timeout: 8000,
               }

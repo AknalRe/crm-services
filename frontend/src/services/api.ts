@@ -1712,9 +1712,11 @@ export const api = {
     reneoOAuthReady: boolean;
     directMetaReady: boolean;
     directInstagramReady: boolean;
+    unifiedInstagramReady: boolean;
     directThreadsReady: boolean;
     metaAppId?: string;
     hasMetaAppSecret?: boolean;
+    instagramConfigId?: string;
     instagramAppId?: string;
     hasInstagramAppSecret?: boolean;
     threadsAppId?: string;
@@ -1738,9 +1740,11 @@ export const api = {
     reneoOAuthReady: boolean;
     directMetaReady: boolean;
     directInstagramReady: boolean;
+    unifiedInstagramReady: boolean;
     directThreadsReady: boolean;
     metaAppId?: string;
     hasMetaAppSecret?: boolean;
+    instagramConfigId?: string;
     instagramAppId?: string;
     hasInstagramAppSecret?: boolean;
     threadsAppId?: string;
