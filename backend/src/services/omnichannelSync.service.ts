@@ -9,6 +9,7 @@ import crypto from 'crypto';
 
 const subscribedIgWebhookAccounts = new Set<string>();
 const lastIgCommentSyncAt = new Map<string, number>();
+const lastManualSyncAt = new Map<string, number>();
 let metaRateLimitedUntil = 0;
 
 const DEFAULT_BG_SYNC_INTERVAL_MS = Math.max(
@@ -16,8 +17,23 @@ const DEFAULT_BG_SYNC_INTERVAL_MS = Math.max(
   parseInt(process.env.OMNICHANNEL_SYNC_INTERVAL_MS || String(5 * 60 * 1000), 10) || 5 * 60 * 1000
 );
 const IG_COMMENT_BG_SYNC_MIN_INTERVAL_MS = 15 * 60 * 1000;
+const MANUAL_SYNC_DEBOUNCE_MS = 60 * 1000;
 const META_RATE_LIMIT_COOLDOWN_MS = 20 * 60 * 1000;
 const META_HIGH_USAGE_COOLDOWN_MS = 15 * 60 * 1000;
+
+export function shouldPollChannelInBackground(
+  channel: string,
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  const ch = String(channel || '').toUpperCase();
+  // Meta (Instagram & Facebook) delivers DMs, echoes, and comments in real time via Webhooks.
+  // Polling Graph API /conversations in the background consumes Meta's tiny App-Level limit (200 calls/hr/user)
+  // and triggers (#4) Application request limit reached, so it is disabled by default unless explicitly opted in.
+  if (ch === 'INSTAGRAM' || ch === 'FACEBOOK') {
+    return env.OMNICHANNEL_BG_SYNC_META === 'true';
+  }
+  return ch === 'THREADS';
+}
 
 export function isMetaRateLimitError(err: any): boolean {
   const code = Number(err?.response?.data?.error?.code || 0);
@@ -111,9 +127,10 @@ export interface OmnichannelSyncResult {
 // Sync Instagram DMs (via Graph Conversations API) + Threads replies into CRM Inbox
 export async function syncCompanyOmnichannelMessages(
   companyId: string,
-  options?: { manual?: boolean }
+  options?: { manual?: boolean; initialConnect?: boolean }
 ): Promise<OmnichannelSyncResult> {
   const isManual = Boolean(options?.manual);
+  const isInitialConnect = Boolean(options?.initialConnect);
   const result: OmnichannelSyncResult = {
     accountsChecked: 0,
     messagesSynced: 0,
@@ -121,6 +138,17 @@ export async function syncCompanyOmnichannelMessages(
     errors: [],
     details: [],
   };
+
+  if (isManual) {
+    const prevManual = lastManualSyncAt.get(companyId) || 0;
+    const elapsed = Date.now() - prevManual;
+    if (elapsed < MANUAL_SYNC_DEBOUNCE_MS) {
+      const waitSec = Math.max(1, Math.ceil((MANUAL_SYNC_DEBOUNCE_MS - elapsed) / 1000));
+      result.errors.push(`Tunggu ${waitSec} detik sebelum sinkronisasi manual lagi agar kuota Meta API tetap aman.`);
+      return result;
+    }
+    lastManualSyncAt.set(companyId, Date.now());
+  }
 
   const activeAccounts = await db
     .select()
@@ -132,6 +160,10 @@ export async function syncCompanyOmnichannelMessages(
   );
 
   for (const acc of socialAccounts) {
+    // Background polling only runs for channels without real-time webhooks (Threads) unless opted in
+    if (!isManual && !isInitialConnect && !shouldPollChannelInBackground(acc.channel)) {
+      continue;
+    }
     result.accountsChecked += 1;
     const token = String(acc.accessToken || '').trim();
     if (!token) continue;
@@ -172,38 +204,25 @@ export async function syncCompanyOmnichannelMessages(
             .catch(() => {});
         }
 
+        const threadLimit = isInitialConnect ? 8 : 10;
+        const msgLimit = isInitialConnect ? 8 : 10;
         const threadMap = new Map<string, any>();
         const queryVariants: Array<{ params: Record<string, any>; fallbackOnly?: boolean }> = [
           {
             params: {
               platform: 'instagram',
               fields:
-                'id,updated_time,participants,messages.limit(15){id,message,created_time,from,to,attachments{mime_type,image_data,video_data}}',
-              limit: 20,
+                `id,updated_time,participants,messages.limit(${msgLimit}){id,message,created_time,from,to,attachments{mime_type,image_data,video_data}}`,
+              limit: threadLimit,
               access_token: token,
             },
           },
-          // Only query the secondary `general` folder during manual sync to keep background Graph API usage minimal
-          ...(isManual
-            ? [
-                {
-                  params: {
-                    platform: 'instagram',
-                    folder: 'general',
-                    fields:
-                      'id,updated_time,participants,messages.limit(15){id,message,created_time,from,to,attachments{mime_type,image_data,video_data}}',
-                    limit: 20,
-                    access_token: token,
-                  },
-                },
-              ]
-            : []),
           {
             fallbackOnly: true,
             params: {
               platform: 'instagram',
-              fields: 'id,updated_time,participants,messages.limit(15){id,message,created_time,from,to}',
-              limit: 20,
+              fields: `id,updated_time,participants,messages.limit(${msgLimit}){id,message,created_time,from,to}`,
+              limit: threadLimit,
               access_token: token,
             },
           },
@@ -252,32 +271,12 @@ export async function syncCompanyOmnichannelMessages(
 
         for (const thread of threadList) {
           const threadId = String(thread.id || '');
-          let participants: any[] = Array.isArray(thread.participants?.data)
+          const participants: any[] = Array.isArray(thread.participants?.data)
             ? thread.participants.data
             : [];
-          let rawMsgs: any[] = Array.isArray(thread.messages?.data)
+          const rawMsgs: any[] = Array.isArray(thread.messages?.data)
             ? [...thread.messages.data].reverse()
             : [];
-          if (isManual && rawMsgs.length === 0 && threadId && !isMetaRateLimited()) {
-            try {
-              const detailRes = await axios.get(`${graphBase}/${encodeURIComponent(threadId)}`, {
-                params: {
-                  fields: 'participants,messages.limit(15){id,message,created_time,from,to}',
-                  access_token: token,
-                },
-                timeout: 10_000,
-              });
-              observeMetaResponseHeaders(detailRes.headers);
-              if (Array.isArray(detailRes.data?.participants?.data)) {
-                participants = detailRes.data.participants.data;
-              }
-              if (Array.isArray(detailRes.data?.messages?.data)) {
-                rawMsgs = [...detailRes.data.messages.data].reverse();
-              }
-            } catch {
-              // ignore per-thread fallback error
-            }
-          }
           const otherParticipant = participants.find(
             (p) =>
               String(p?.id || '') !== String(acc.accountId) &&
@@ -370,11 +369,12 @@ export async function syncCompanyOmnichannelMessages(
           }
         }
 
-        // Also sync recent Instagram post comments on manual sync or at most once every 15 minutes
+        // Sync recent Instagram post comments only on explicit manual sync (not initial connect or background)
         const lastCommentSync = lastIgCommentSyncAt.get(acc.id) || 0;
         const shouldSyncIgComments =
+          isManual &&
           !isMetaRateLimited() &&
-          (isManual || Date.now() - lastCommentSync >= IG_COMMENT_BG_SYNC_MIN_INTERVAL_MS);
+          Date.now() - lastCommentSync >= IG_COMMENT_BG_SYNC_MIN_INTERVAL_MS;
         if (shouldSyncIgComments) {
           lastIgCommentSyncAt.set(acc.id, Date.now());
           try {

@@ -13,14 +13,20 @@ import { liveEvents } from './events.service';
 import { handleInboundAutomation } from './automation.service';
 import { licenseService } from './license.service';
 import { createSignedMediaFetchUrl } from '../routes/media';
-import { isMetaRateLimitError, noteMetaRateLimitHit } from './omnichannelSync.service';
+import { isMetaRateLimitError, noteMetaRateLimitHit, parseMetaMaxUsagePercent } from './omnichannelSync.service';
 
 export function formatMetaGraphError(err: any, channel: string): string {
   const gErr = err?.response?.data?.error;
   if (isMetaRateLimitError(err)) {
     noteMetaRateLimitHit();
     const code = Number(gErr?.code || 4);
-    return `Batas kuota permintaan Meta API tercapai sementara (Meta #${code}). Sinkronisasi latar belakang dijeda otomatis agar kuota pulih; silakan coba lagi beberapa menit lagi.`;
+    const subcode = Number(gErr?.error_subcode || 0);
+    const usagePct = parseMetaMaxUsagePercent(err?.response?.headers);
+    const detailParts = [
+      `Meta #${code}${subcode ? `/${subcode}` : ''}`,
+      usagePct > 0 ? `usage ${usagePct}%` : '',
+    ].filter(Boolean);
+    return `Batas kuota aplikasi Meta API tercapai sementara (${detailParts.join(', ')}). Pastikan tidak ada instance CRM lama yang masih polling, lalu coba lagi setelah kuota 1 jam Meta pulih.`;
   }
   if (!gErr) {
     return err?.response?.data?.description || err?.message || `Gagal mengirim pesan ${channel}`;

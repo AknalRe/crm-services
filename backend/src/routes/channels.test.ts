@@ -9,6 +9,7 @@ import {
   isMetaRateLimited,
   parseMetaMaxUsagePercent,
   resetMetaRateLimitForTests,
+  shouldPollChannelInBackground,
 } from '../services/omnichannelSync.service';
 import { createSignedMediaFetchUrl } from './media';
 
@@ -202,5 +203,11 @@ test('formatMetaGraphError translates Instagram 24h window, token expiry, and re
     }),
     91
   );
+
+  // Meta channels rely on Webhooks by default (0 background polling calls/hr)
+  assert.equal(shouldPollChannelInBackground('INSTAGRAM', {}), false);
+  assert.equal(shouldPollChannelInBackground('FACEBOOK', {}), false);
+  assert.equal(shouldPollChannelInBackground('THREADS', {}), true);
+  assert.equal(shouldPollChannelInBackground('INSTAGRAM', { OMNICHANNEL_BG_SYNC_META: 'true' }), true);
 });
 

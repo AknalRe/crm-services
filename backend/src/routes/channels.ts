@@ -1899,8 +1899,10 @@ export default async function channelsRouter(fastify: FastifyInstance) {
         return failRedirect('Kuota channel paket lisensi sudah penuh.');
       }
 
-      // Trigger immediate omnichannel inbox sync in background right after connecting accounts
-      void runWithCompany(targetCompanyId, () => syncCompanyOmnichannelMessages(targetCompanyId)).catch(() => null);
+      // Trigger lightweight initial omnichannel inbox sync in background right after connecting accounts
+      void runWithCompany(targetCompanyId, () =>
+        syncCompanyOmnichannelMessages(targetCompanyId, { initialConnect: true })
+      ).catch(() => null);
 
       if (parsedState.connectToken && firstCreatedId) {
         await db
