@@ -5,6 +5,11 @@ import type { AuthUserSession } from './auth';
 import channelsRouter from './channels';
 import { licenseService } from '../services/license.service';
 import { formatMetaGraphError } from '../services/channel.service';
+import {
+  isMetaRateLimited,
+  parseMetaMaxUsagePercent,
+  resetMetaRateLimitForTests,
+} from '../services/omnichannelSync.service';
 import { createSignedMediaFetchUrl } from './media';
 
 const ADMIN_SESSION: AuthUserSession = {
@@ -174,5 +179,28 @@ test('formatMetaGraphError translates Instagram 24h window, token expiry, and re
     'INSTAGRAM'
   );
   assert.equal(userErr, 'Aspect ratio is not supported (Meta #100)');
+
+  resetMetaRateLimitForTests();
+  assert.equal(isMetaRateLimited(), false);
+  const limitErr = formatMetaGraphError(
+    { response: { data: { error: { code: 4, message: '(#4) Application request limit reached' } } } },
+    'INSTAGRAM'
+  );
+  assert.match(limitErr, /Meta #4/i);
+  assert.equal(isMetaRateLimited(), true);
+  resetMetaRateLimitForTests();
+
+  assert.equal(
+    parseMetaMaxUsagePercent({ 'x-app-usage': JSON.stringify({ call_count: 82, total_cputime: 10, total_time: 12 }) }),
+    82
+  );
+  assert.equal(
+    parseMetaMaxUsagePercent({
+      'x-business-use-case-usage': JSON.stringify({
+        '17841403538998035': [{ type: 'instagram', call_count: 91, total_cputime: 5, total_time: 7 }],
+      }),
+    }),
+    91
+  );
 });
 

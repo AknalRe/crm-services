@@ -15,7 +15,15 @@ import {
   upsertOutboundChannelEcho,
 } from '../services/channel.service';
 import { callService } from '../services/call.service';
-import { getInstagramGraphBaseUrl, syncCompanyOmnichannelMessages } from '../services/omnichannelSync.service';
+import {
+  getInstagramGraphBaseUrl,
+  isMetaRateLimited,
+  isMetaRateLimitError,
+  noteMetaRateLimitHit,
+  syncCompanyOmnichannelMessages,
+} from '../services/omnichannelSync.service';
+
+const senderProfileCache = new Map<string, { name: string | null; handle: string | null; expiresAt: number }>();
 
 const ALLOWED_CHANNELS = new Set<OmnichannelType>([
   'WHATSAPP_CLOUD',
@@ -66,7 +74,9 @@ export default async function channelsRouter(fastify: FastifyInstance) {
     async (req: FastifyRequest, reply: FastifyReply) => {
       try {
         const companyId = getRequestCompanyId(req);
-        const data = await runWithCompany(companyId, () => syncCompanyOmnichannelMessages(companyId));
+        const data = await runWithCompany(companyId, () =>
+          syncCompanyOmnichannelMessages(companyId, { manual: true })
+        );
         return reply.send({ success: true, data });
       } catch (error: any) {
         return reply.status(500).send({ success: false, error: error.message });
@@ -371,10 +381,19 @@ export default async function channelsRouter(fastify: FastifyInstance) {
           const senderId = String(ev.sender?.id || '').trim();
           if (!senderId || senderId === account.accountId) continue;
 
-          // Best-effort resolve sender display name / @username for Instagram & Facebook DMs
+          // Best-effort resolve sender display name / @username (cached 24h to preserve Meta API quota)
           let senderName: string | null = null;
           let senderHandle: string | null = null;
-          if (account.accessToken && (channelGuess === 'INSTAGRAM' || channelGuess === 'FACEBOOK')) {
+          const profileCacheKey = `${account.id}:${senderId}`;
+          const cachedProfile = senderProfileCache.get(profileCacheKey);
+          if (cachedProfile && cachedProfile.expiresAt > Date.now()) {
+            senderName = cachedProfile.name;
+            senderHandle = cachedProfile.handle;
+          } else if (
+            account.accessToken &&
+            !isMetaRateLimited() &&
+            (channelGuess === 'INSTAGRAM' || channelGuess === 'FACEBOOK')
+          ) {
             try {
               const graphBase =
                 channelGuess === 'INSTAGRAM'
@@ -389,8 +408,22 @@ export default async function channelsRouter(fastify: FastifyInstance) {
               senderName =
                 String(profRes.data?.name || '').trim() ||
                 (senderHandle ? `@${senderHandle}` : null);
-            } catch {
-              // ignore profile lookup errors (e.g. privacy restrictions)
+              senderProfileCache.set(profileCacheKey, {
+                name: senderName,
+                handle: senderHandle,
+                expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+              });
+            } catch (profErr: any) {
+              if (isMetaRateLimitError(profErr)) {
+                noteMetaRateLimitHit();
+              } else {
+                // Cache negative lookup briefly (1h) so restricted profiles aren't re-queried on every message
+                senderProfileCache.set(profileCacheKey, {
+                  name: null,
+                  handle: null,
+                  expiresAt: Date.now() + 60 * 60 * 1000,
+                });
+              }
             }
           }
 

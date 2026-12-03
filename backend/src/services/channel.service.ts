@@ -13,9 +13,15 @@ import { liveEvents } from './events.service';
 import { handleInboundAutomation } from './automation.service';
 import { licenseService } from './license.service';
 import { createSignedMediaFetchUrl } from '../routes/media';
+import { isMetaRateLimitError, noteMetaRateLimitHit } from './omnichannelSync.service';
 
 export function formatMetaGraphError(err: any, channel: string): string {
   const gErr = err?.response?.data?.error;
+  if (isMetaRateLimitError(err)) {
+    noteMetaRateLimitHit();
+    const code = Number(gErr?.code || 4);
+    return `Batas kuota permintaan Meta API tercapai sementara (Meta #${code}). Sinkronisasi latar belakang dijeda otomatis agar kuota pulih; silakan coba lagi beberapa menit lagi.`;
+  }
   if (!gErr) {
     return err?.response?.data?.description || err?.message || `Gagal mengirim pesan ${channel}`;
   }

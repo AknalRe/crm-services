@@ -8,6 +8,81 @@ import { listActiveCompanyIds, runWithCompany } from './tenantContext';
 import crypto from 'crypto';
 
 const subscribedIgWebhookAccounts = new Set<string>();
+const lastIgCommentSyncAt = new Map<string, number>();
+let metaRateLimitedUntil = 0;
+
+const DEFAULT_BG_SYNC_INTERVAL_MS = Math.max(
+  60_000,
+  parseInt(process.env.OMNICHANNEL_SYNC_INTERVAL_MS || String(5 * 60 * 1000), 10) || 5 * 60 * 1000
+);
+const IG_COMMENT_BG_SYNC_MIN_INTERVAL_MS = 15 * 60 * 1000;
+const META_RATE_LIMIT_COOLDOWN_MS = 20 * 60 * 1000;
+const META_HIGH_USAGE_COOLDOWN_MS = 15 * 60 * 1000;
+
+export function isMetaRateLimitError(err: any): boolean {
+  const code = Number(err?.response?.data?.error?.code || 0);
+  if ([4, 17, 32, 613].includes(code)) return true;
+  const msg = String(err?.response?.data?.error?.message || err?.message || '').toLowerCase();
+  return msg.includes('request limit reached') || msg.includes('rate limit');
+}
+
+export function noteMetaRateLimitHit(cooldownMs = META_RATE_LIMIT_COOLDOWN_MS): void {
+  const nextUntil = Date.now() + Math.max(60_000, cooldownMs);
+  if (nextUntil > metaRateLimitedUntil) {
+    metaRateLimitedUntil = nextUntil;
+  }
+}
+
+export function isMetaRateLimited(nowMs = Date.now()): boolean {
+  return nowMs < metaRateLimitedUntil;
+}
+
+export function resetMetaRateLimitForTests(): void {
+  metaRateLimitedUntil = 0;
+}
+
+export function parseMetaMaxUsagePercent(headers?: Record<string, any> | null): number {
+  if (!headers) return 0;
+  let maxPct = 0;
+  const inspectUsageObj = (obj: any) => {
+    if (!obj || typeof obj !== 'object') return;
+    for (const key of ['call_count', 'total_cputime', 'total_time']) {
+      const val = Number(obj[key]);
+      if (Number.isFinite(val) && val > maxPct) maxPct = val;
+    }
+  };
+  const appUsageRaw = headers['x-app-usage'] || headers['X-App-Usage'];
+  if (typeof appUsageRaw === 'string' && appUsageRaw.trim()) {
+    try {
+      inspectUsageObj(JSON.parse(appUsageRaw));
+    } catch {
+      // ignore malformed header
+    }
+  }
+  const bucuRaw = headers['x-business-use-case-usage'] || headers['X-Business-Use-Case-Usage'];
+  if (typeof bucuRaw === 'string' && bucuRaw.trim()) {
+    try {
+      const parsed = JSON.parse(bucuRaw);
+      if (parsed && typeof parsed === 'object') {
+        for (const entries of Object.values(parsed)) {
+          if (Array.isArray(entries)) {
+            for (const entry of entries) inspectUsageObj(entry);
+          }
+        }
+      }
+    } catch {
+      // ignore malformed header
+    }
+  }
+  return maxPct;
+}
+
+function observeMetaResponseHeaders(headers?: Record<string, any> | null): void {
+  const pct = parseMetaMaxUsagePercent(headers);
+  if (pct >= 75) {
+    noteMetaRateLimitHit(META_HIGH_USAGE_COOLDOWN_MS);
+  }
+}
 
 function isInstagramLoginToken(token?: string | null): boolean {
   const t = String(token || '').trim();
@@ -34,7 +109,11 @@ export interface OmnichannelSyncResult {
 }
 
 // Sync Instagram DMs (via Graph Conversations API) + Threads replies into CRM Inbox
-export async function syncCompanyOmnichannelMessages(companyId: string): Promise<OmnichannelSyncResult> {
+export async function syncCompanyOmnichannelMessages(
+  companyId: string,
+  options?: { manual?: boolean }
+): Promise<OmnichannelSyncResult> {
+  const isManual = Boolean(options?.manual);
   const result: OmnichannelSyncResult = {
     accountsChecked: 0,
     messagesSynced: 0,
@@ -56,6 +135,16 @@ export async function syncCompanyOmnichannelMessages(companyId: string): Promise
     result.accountsChecked += 1;
     const token = String(acc.accessToken || '').trim();
     if (!token) continue;
+
+    if ((acc.channel === 'INSTAGRAM' || acc.channel === 'FACEBOOK') && isMetaRateLimited()) {
+      if (isManual) {
+        const minsLeft = Math.max(1, Math.ceil((metaRateLimitedUntil - Date.now()) / 60_000));
+        result.errors.push(
+          `${acc.name}: Kuota Meta API sedang dalam jeda pemulihan (~${minsLeft} menit) untuk mencegah error #4.`
+        );
+      }
+      continue;
+    }
 
     try {
       if (acc.channel === 'INSTAGRAM') {
@@ -84,40 +173,52 @@ export async function syncCompanyOmnichannelMessages(companyId: string): Promise
         }
 
         const threadMap = new Map<string, any>();
-        const queryVariants: Array<Record<string, any>> = [
+        const queryVariants: Array<{ params: Record<string, any>; fallbackOnly?: boolean }> = [
           {
-            platform: 'instagram',
-            fields:
-              'id,updated_time,participants,messages.limit(15){id,message,created_time,from,to,attachments{mime_type,image_data,video_data}}',
-            limit: 20,
-            access_token: token,
+            params: {
+              platform: 'instagram',
+              fields:
+                'id,updated_time,participants,messages.limit(15){id,message,created_time,from,to,attachments{mime_type,image_data,video_data}}',
+              limit: 20,
+              access_token: token,
+            },
           },
+          // Only query the secondary `general` folder during manual sync to keep background Graph API usage minimal
+          ...(isManual
+            ? [
+                {
+                  params: {
+                    platform: 'instagram',
+                    folder: 'general',
+                    fields:
+                      'id,updated_time,participants,messages.limit(15){id,message,created_time,from,to,attachments{mime_type,image_data,video_data}}',
+                    limit: 20,
+                    access_token: token,
+                  },
+                },
+              ]
+            : []),
           {
-            platform: 'instagram',
-            folder: 'general',
-            fields:
-              'id,updated_time,participants,messages.limit(15){id,message,created_time,from,to,attachments{mime_type,image_data,video_data}}',
-            limit: 20,
-            access_token: token,
-          },
-          {
-            platform: 'instagram',
-            fields: 'id,updated_time,participants,messages.limit(15){id,message,created_time,from,to}',
-            limit: 20,
-            access_token: token,
+            fallbackOnly: true,
+            params: {
+              platform: 'instagram',
+              fields: 'id,updated_time,participants,messages.limit(15){id,message,created_time,from,to}',
+              limit: 20,
+              access_token: token,
+            },
           },
         ];
 
         let primaryError: any = null;
         let succeededAny = false;
         for (let qi = 0; qi < queryVariants.length; qi += 1) {
-          // Skip basic fallback variant if the rich variant already succeeded
-          if (qi === 2 && succeededAny) continue;
+          if (queryVariants[qi].fallbackOnly && succeededAny) continue;
           try {
             const convRes = await axios.get(convPath, {
-              params: queryVariants[qi],
+              params: queryVariants[qi].params,
               timeout: 15_000,
             });
+            observeMetaResponseHeaders(convRes.headers);
             succeededAny = true;
             const list: any[] = Array.isArray(convRes.data?.data) ? convRes.data.data : [];
             for (const item of list) {
@@ -126,6 +227,11 @@ export async function syncCompanyOmnichannelMessages(companyId: string): Promise
               }
             }
           } catch (qErr: any) {
+            if (isMetaRateLimitError(qErr)) {
+              noteMetaRateLimitHit();
+              primaryError = qErr;
+              break;
+            }
             if (qi === 0) primaryError = qErr;
           }
         }
@@ -152,7 +258,7 @@ export async function syncCompanyOmnichannelMessages(companyId: string): Promise
           let rawMsgs: any[] = Array.isArray(thread.messages?.data)
             ? [...thread.messages.data].reverse()
             : [];
-          if (rawMsgs.length === 0 && threadId) {
+          if (isManual && rawMsgs.length === 0 && threadId && !isMetaRateLimited()) {
             try {
               const detailRes = await axios.get(`${graphBase}/${encodeURIComponent(threadId)}`, {
                 params: {
@@ -161,6 +267,7 @@ export async function syncCompanyOmnichannelMessages(companyId: string): Promise
                 },
                 timeout: 10_000,
               });
+              observeMetaResponseHeaders(detailRes.headers);
               if (Array.isArray(detailRes.data?.participants?.data)) {
                 participants = detailRes.data.participants.data;
               }
@@ -263,55 +370,66 @@ export async function syncCompanyOmnichannelMessages(companyId: string): Promise
           }
         }
 
-        // Also sync recent Instagram post comments (best-effort) so Comments inbox stays fresh
-        try {
-          const selfHandle = acc.name.replace(/^@/, '').trim().toLowerCase();
-          const mediaRes = await axios.get(`${graphBase}/${encodeURIComponent(acc.accountId)}/media`, {
-            params: {
-              fields: 'id,caption,comments{id,text,username,timestamp}',
-              limit: 8,
-              access_token: token,
-            },
-            timeout: 10_000,
-          });
-          for (const m of mediaRes.data?.data || []) {
-            for (const c of m?.comments?.data || []) {
-              const cid = String(c?.id || '').trim();
-              const ctext = String(c?.text || '').trim();
-              const cuser = String(c?.username || '').trim();
-              if (!cid || !ctext) continue;
-              if (cuser && selfHandle && cuser.toLowerCase() === selfHandle) continue;
-              const dupComment = await db
-                .select({ id: socialComments.id })
-                .from(socialComments)
-                .where(
-                  and(
-                    eq(socialComments.companyId, companyId),
-                    eq(socialComments.externalCommentId, cid)
+        // Also sync recent Instagram post comments on manual sync or at most once every 15 minutes
+        const lastCommentSync = lastIgCommentSyncAt.get(acc.id) || 0;
+        const shouldSyncIgComments =
+          !isMetaRateLimited() &&
+          (isManual || Date.now() - lastCommentSync >= IG_COMMENT_BG_SYNC_MIN_INTERVAL_MS);
+        if (shouldSyncIgComments) {
+          lastIgCommentSyncAt.set(acc.id, Date.now());
+          try {
+            const selfHandle = acc.name.replace(/^@/, '').trim().toLowerCase();
+            const mediaRes = await axios.get(`${graphBase}/${encodeURIComponent(acc.accountId)}/media`, {
+              params: {
+                fields: 'id,caption,comments{id,text,username,timestamp}',
+                limit: 8,
+                access_token: token,
+              },
+              timeout: 10_000,
+            });
+            observeMetaResponseHeaders(mediaRes.headers);
+            for (const m of mediaRes.data?.data || []) {
+              for (const c of m?.comments?.data || []) {
+                const cid = String(c?.id || '').trim();
+                const ctext = String(c?.text || '').trim();
+                const cuser = String(c?.username || '').trim();
+                if (!cid || !ctext) continue;
+                if (cuser && selfHandle && cuser.toLowerCase() === selfHandle) continue;
+                const dupComment = await db
+                  .select({ id: socialComments.id })
+                  .from(socialComments)
+                  .where(
+                    and(
+                      eq(socialComments.companyId, companyId),
+                      eq(socialComments.externalCommentId, cid)
+                    )
                   )
-                )
-                .limit(1);
-              if (!dupComment[0]) {
-                await db.insert(socialComments).values({
-                  id: crypto.randomUUID(),
-                  companyId,
-                  channel: 'INSTAGRAM',
-                  channelAccountId: acc.id,
-                  postId: String(m.id),
-                  postCaption: m.caption ? String(m.caption).slice(0, 160) : null,
-                  externalCommentId: cid,
-                  authorName: cuser || 'Instagram User',
-                  authorHandle: cuser ? `@${cuser}` : null,
-                  content: ctext,
-                  status: 'PENDING',
-                  createdAt: c.timestamp ? new Date(c.timestamp) : new Date(),
-                });
-                result.commentsSynced += 1;
+                  .limit(1);
+                if (!dupComment[0]) {
+                  await db.insert(socialComments).values({
+                    id: crypto.randomUUID(),
+                    companyId,
+                    channel: 'INSTAGRAM',
+                    channelAccountId: acc.id,
+                    postId: String(m.id),
+                    postCaption: m.caption ? String(m.caption).slice(0, 160) : null,
+                    externalCommentId: cid,
+                    authorName: cuser || 'Instagram User',
+                    authorHandle: cuser ? `@${cuser}` : null,
+                    content: ctext,
+                    status: 'PENDING',
+                    createdAt: c.timestamp ? new Date(c.timestamp) : new Date(),
+                  });
+                  result.commentsSynced += 1;
+                }
               }
             }
+          } catch (commentErr: any) {
+            if (isMetaRateLimitError(commentErr)) {
+              noteMetaRateLimitHit();
+            }
+            // ignore if instagram_manage_comments is not granted on this token
           }
-        } catch {
-          // ignore if instagram_manage_comments is not granted on this token
         }
       } else if (acc.channel === 'FACEBOOK') {
         const convRes = await axios.get(
@@ -455,6 +573,9 @@ export async function syncCompanyOmnichannelMessages(companyId: string): Promise
         }
       }
     } catch (err: any) {
+      if (isMetaRateLimitError(err)) {
+        noteMetaRateLimitHit();
+      }
       result.errors.push(`${acc.name}: ${err?.response?.data?.error?.message || err?.message || 'Sync error'}`);
     }
   }
@@ -473,12 +594,12 @@ export function startOmnichannelBackgroundSyncMonitor(): void {
     try {
       const companyIds = await listActiveCompanyIds();
       for (const cid of companyIds) {
-        await runWithCompany(cid, () => syncCompanyOmnichannelMessages(cid)).catch(() => null);
+        await runWithCompany(cid, () => syncCompanyOmnichannelMessages(cid, { manual: false })).catch(() => null);
       }
     } catch {
       // ignore transient poll errors
     } finally {
       omniBgSyncRunning = false;
     }
-  }, 20_000);
+  }, DEFAULT_BG_SYNC_INTERVAL_MS);
 }
