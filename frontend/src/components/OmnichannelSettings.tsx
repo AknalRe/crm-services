@@ -171,8 +171,19 @@ export const OmnichannelSettings: React.FC<{ canEdit?: boolean }> = ({ canEdit =
     campaignTitles: string[];
   } | null>(null);
 
-  // Developer / Manual override (collapsed at bottom)
+  // Developer / OAuth & Manual override (collapsed at bottom)
   const [showDeveloperPanel, setShowDeveloperPanel] = useState(false);
+  const [oauthDirectIgReady, setOauthDirectIgReady] = useState(false);
+  const [instagramAppId, setInstagramAppId] = useState('');
+  const [instagramAppSecret, setInstagramAppSecret] = useState('');
+  const [hasInstagramAppSecret, setHasInstagramAppSecret] = useState(false);
+  const [metaAppId, setMetaAppId] = useState('');
+  const [metaAppSecret, setMetaAppSecret] = useState('');
+  const [hasMetaAppSecret, setHasMetaAppSecret] = useState(false);
+  const [threadsAppId, setThreadsAppId] = useState('');
+  const [threadsAppSecret, setThreadsAppSecret] = useState('');
+  const [hasThreadsAppSecret, setHasThreadsAppSecret] = useState(false);
+  const [savingOAuth, setSavingOAuth] = useState(false);
   const [channel, setChannel] = useState<OmnichannelType>('INSTAGRAM');
   const [name, setName] = useState('');
   const [accountId, setAccountId] = useState('');
@@ -219,6 +230,18 @@ export const OmnichannelSettings: React.FC<{ canEdit?: boolean }> = ({ canEdit =
     api
       .getChannelConnectLinks()
       .then((links) => setConnectLinks(links || []))
+      .catch(() => {});
+    api
+      .getOAuthConfig()
+      .then((cfg) => {
+        setOauthDirectIgReady(Boolean(cfg?.directInstagramReady));
+        setInstagramAppId(cfg?.instagramAppId || '');
+        setHasInstagramAppSecret(Boolean(cfg?.hasInstagramAppSecret));
+        setMetaAppId(cfg?.metaAppId || '');
+        setHasMetaAppSecret(Boolean(cfg?.hasMetaAppSecret));
+        setThreadsAppId(cfg?.threadsAppId || '');
+        setHasThreadsAppSecret(Boolean(cfg?.hasThreadsAppSecret));
+      })
       .catch(() => {});
 
     if (typeof window !== 'undefined') {
@@ -301,6 +324,41 @@ export const OmnichannelSettings: React.FC<{ canEdit?: boolean }> = ({ canEdit =
     toast.success('Disalin ke clipboard');
   };
 
+  const handleSaveOAuthConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEdit || savingOAuth) return;
+    setSavingOAuth(true);
+    try {
+      const updated = await api.saveOAuthConfig({
+        instagramAppId: instagramAppId.trim(),
+        ...(instagramAppSecret.trim() ? { instagramAppSecret: instagramAppSecret.trim() } : {}),
+        metaAppId: metaAppId.trim(),
+        ...(metaAppSecret.trim() ? { metaAppSecret: metaAppSecret.trim() } : {}),
+        threadsAppId: threadsAppId.trim(),
+        ...(threadsAppSecret.trim() ? { threadsAppSecret: threadsAppSecret.trim() } : {}),
+      });
+      setOauthDirectIgReady(Boolean(updated?.directInstagramReady));
+      setInstagramAppId(updated?.instagramAppId || '');
+      setHasInstagramAppSecret(Boolean(updated?.hasInstagramAppSecret));
+      setInstagramAppSecret('');
+      setMetaAppId(updated?.metaAppId || '');
+      setHasMetaAppSecret(Boolean(updated?.hasMetaAppSecret));
+      setMetaAppSecret('');
+      setThreadsAppId(updated?.threadsAppId || '');
+      setHasThreadsAppSecret(Boolean(updated?.hasThreadsAppSecret));
+      setThreadsAppSecret('');
+      toast.success(
+        updated?.directInstagramReady
+          ? 'Konfigurasi OAuth disimpan. Instagram Login Langsung aktif.'
+          : 'Konfigurasi OAuth berhasil disimpan.'
+      );
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || 'Gagal menyimpan konfigurasi OAuth');
+    } finally {
+      setSavingOAuth(false);
+    }
+  };
+
   const handleCreateManual = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !accountId.trim()) return;
@@ -354,6 +412,10 @@ export const OmnichannelSettings: React.FC<{ canEdit?: boolean }> = ({ canEdit =
     typeof window !== 'undefined'
       ? `${window.location.origin}${apiBasePath}/channels/webhook/meta`
       : '/api/channels/webhook/meta';
+  const oauthCallbackUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}${apiBasePath}/channels/oauth/callback`
+      : '/api/channels/oauth/callback';
 
   return (
     <div className="bg-white rounded-lg border border-gray-200 p-5 space-y-5">
@@ -491,25 +553,180 @@ export const OmnichannelSettings: React.FC<{ canEdit?: boolean }> = ({ canEdit =
         </button>
 
         {showDeveloperPanel && (
-          <div className="mt-3 p-4 rounded-xl bg-gray-50 border border-gray-200 space-y-3 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium text-gray-700">Webhook URL:</span>
-              <div className="flex items-center gap-2">
-                <code className="font-mono text-[11px] text-gray-600 bg-white px-2 py-0.5 rounded border border-gray-200">
-                  {metaWebhookUrl}
-                </code>
-                <button
-                  type="button"
-                  onClick={() => handleCopy(metaWebhookUrl, 'meta_url')}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-gray-200 text-[11px] font-medium text-gray-700 hover:bg-gray-100"
-                >
-                  {copiedId === 'meta_url' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                  <span>Salin</span>
-                </button>
+          <div className="mt-3 p-4 rounded-xl bg-gray-50 border border-gray-200 space-y-4 text-xs">
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-gray-700">OAuth Redirect URI:</span>
+                <div className="flex items-center gap-2">
+                  <code className="font-mono text-[11px] text-gray-600 bg-white px-2 py-0.5 rounded border border-gray-200 break-all">
+                    {oauthCallbackUrl}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(oauthCallbackUrl, 'oauth_callback_url')}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-gray-200 text-[11px] font-medium text-gray-700 hover:bg-gray-100"
+                  >
+                    {copiedId === 'oauth_callback_url' ? (
+                      <Check className="w-3 h-3 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-3 h-3" />
+                    )}
+                    <span>Salin</span>
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-gray-700">Webhook URL:</span>
+                <div className="flex items-center gap-2">
+                  <code className="font-mono text-[11px] text-gray-600 bg-white px-2 py-0.5 rounded border border-gray-200 break-all">
+                    {metaWebhookUrl}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(metaWebhookUrl, 'meta_url')}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-gray-200 text-[11px] font-medium text-gray-700 hover:bg-gray-100"
+                  >
+                    {copiedId === 'meta_url' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                    <span>Salin</span>
+                  </button>
+                </div>
               </div>
             </div>
 
-            <form onSubmit={handleCreateManual} autoComplete="off" className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-gray-200">
+            <form
+              onSubmit={handleSaveOAuthConfig}
+              autoComplete="off"
+              className="space-y-3 pt-3 border-t border-gray-200"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-gray-900">
+                    Konfigurasi OAuth Instagram Business Login &amp; Meta
+                  </div>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    Ambil Instagram App ID &amp; Secret di Meta Developers -&gt; Instagram -&gt; API setup with Instagram login, lalu daftarkan OAuth Redirect URI di atas.
+                  </p>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${
+                    oauthDirectIgReady
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      oauthDirectIgReady ? 'bg-emerald-500' : 'bg-amber-500'
+                    }`}
+                  />
+                  <span>
+                    {oauthDirectIgReady
+                      ? 'Instagram Login Langsung: Aktif'
+                      : 'Instagram: Fallback Facebook Login'}
+                  </span>
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                    Instagram App ID (Business Login)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Contoh: 871389739311044"
+                    value={instagramAppId}
+                    onChange={(e) => setInstagramAppId(e.target.value)}
+                    disabled={!canEdit}
+                    className="w-full h-8 px-2.5 bg-white border border-gray-200 rounded-md text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                    Instagram App Secret
+                  </label>
+                  <input
+                    type="password"
+                    placeholder={
+                      hasInstagramAppSecret ? 'Tersimpan (isi untuk mengganti)' : 'Masukkan Instagram App Secret'
+                    }
+                    value={instagramAppSecret}
+                    onChange={(e) => setInstagramAppSecret(e.target.value)}
+                    disabled={!canEdit}
+                    className="w-full h-8 px-2.5 bg-white border border-gray-200 rounded-md text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                    Meta App ID (Facebook / WhatsApp Cloud)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Meta App ID"
+                    value={metaAppId}
+                    onChange={(e) => setMetaAppId(e.target.value)}
+                    disabled={!canEdit}
+                    className="w-full h-8 px-2.5 bg-white border border-gray-200 rounded-md text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                    Meta App Secret
+                  </label>
+                  <input
+                    type="password"
+                    placeholder={hasMetaAppSecret ? 'Tersimpan (isi untuk mengganti)' : 'Masukkan Meta App Secret'}
+                    value={metaAppSecret}
+                    onChange={(e) => setMetaAppSecret(e.target.value)}
+                    disabled={!canEdit}
+                    className="w-full h-8 px-2.5 bg-white border border-gray-200 rounded-md text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                    Threads App ID
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Threads App ID"
+                    value={threadsAppId}
+                    onChange={(e) => setThreadsAppId(e.target.value)}
+                    disabled={!canEdit}
+                    className="w-full h-8 px-2.5 bg-white border border-gray-200 rounded-md text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                    Threads App Secret
+                  </label>
+                  <input
+                    type="password"
+                    placeholder={
+                      hasThreadsAppSecret ? 'Tersimpan (isi untuk mengganti)' : 'Masukkan Threads App Secret'
+                    }
+                    value={threadsAppSecret}
+                    onChange={(e) => setThreadsAppSecret(e.target.value)}
+                    disabled={!canEdit}
+                    className="w-full h-8 px-2.5 bg-white border border-gray-200 rounded-md text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <Button
+                  type="submit"
+                  variant="secondary"
+                  size="sm"
+                  isLoading={savingOAuth}
+                  disabled={!canEdit}
+                  className="h-8"
+                >
+                  Simpan Konfigurasi OAuth
+                </Button>
+              </div>
+            </form>
+
+            <form onSubmit={handleCreateManual} autoComplete="off" className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-3 border-t border-gray-200">
               <select
                 value={channel}
                 onChange={(e) => setChannel(e.target.value as OmnichannelType)}

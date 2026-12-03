@@ -1711,9 +1711,12 @@ export const api = {
   getOAuthConfig: async (): Promise<{
     reneoOAuthReady: boolean;
     directMetaReady: boolean;
+    directInstagramReady: boolean;
     directThreadsReady: boolean;
     metaAppId?: string;
     hasMetaAppSecret?: boolean;
+    instagramAppId?: string;
+    hasInstagramAppSecret?: boolean;
     threadsAppId?: string;
     hasThreadsAppSecret?: boolean;
     webhookVerifyToken?: string;
@@ -1724,15 +1727,22 @@ export const api = {
   saveOAuthConfig: async (data: {
     metaAppId?: string;
     metaAppSecret?: string;
+    instagramAppId?: string;
+    instagramAppSecret?: string;
+    instagramConfigId?: string;
+    whatsappConfigId?: string;
     threadsAppId?: string;
     threadsAppSecret?: string;
     webhookVerifyToken?: string;
   }): Promise<{
     reneoOAuthReady: boolean;
     directMetaReady: boolean;
+    directInstagramReady: boolean;
     directThreadsReady: boolean;
     metaAppId?: string;
     hasMetaAppSecret?: boolean;
+    instagramAppId?: string;
+    hasInstagramAppSecret?: boolean;
     threadsAppId?: string;
     hasThreadsAppSecret?: boolean;
     webhookVerifyToken?: string;

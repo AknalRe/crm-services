@@ -40,6 +40,11 @@ export const config = {
   meta: {
     appId: process.env.META_APP_ID || '',
     appSecret: process.env.META_APP_SECRET || '',
+    instagramAppId: process.env.INSTAGRAM_APP_ID || '',
+    instagramAppSecret: process.env.INSTAGRAM_APP_SECRET || '',
+    instagramConfigId: process.env.INSTAGRAM_CONFIG_ID || '',
+    facebookConfigId: process.env.FACEBOOK_CONFIG_ID || '',
+    whatsappConfigId: process.env.WHATSAPP_CONFIG_ID || '',
     threadsAppId: process.env.THREADS_APP_ID || '',
     threadsAppSecret: process.env.THREADS_APP_SECRET || '',
     webhookVerifyToken: process.env.META_WEBHOOK_VERIFY_TOKEN || '',

@@ -352,8 +352,7 @@ export async function sendOutboundChannelMessage(params: {
   if (channel === 'FACEBOOK' || channel === 'INSTAGRAM') {
     const isIgDirect =
       channel === 'INSTAGRAM' &&
-      (account.accessToken.startsWith('IGAA') ||
-        account.accessToken.startsWith('IGQV') ||
+      (account.accessToken.startsWith('IGA') ||
         account.accessToken.startsWith('IGQ'));
     const endpoint =
       channel === 'INSTAGRAM'

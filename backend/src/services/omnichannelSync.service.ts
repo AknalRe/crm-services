@@ -9,7 +9,7 @@ import crypto from 'crypto';
 
 function isInstagramLoginToken(token?: string | null): boolean {
   const t = String(token || '').trim();
-  return t.startsWith('IGAA') || t.startsWith('IGQV') || t.startsWith('IGQ');
+  return t.startsWith('IGA') || t.startsWith('IGQ');
 }
 
 export function getInstagramGraphBaseUrl(token?: string | null): string {

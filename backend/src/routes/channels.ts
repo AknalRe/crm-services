@@ -567,26 +567,31 @@ export default async function channelsRouter(fastify: FastifyInstance) {
     const instagramAppId = (
       sysMap.instagram_app_id ||
       process.env.INSTAGRAM_APP_ID ||
+      config.meta.instagramAppId ||
       DEFAULT_RENEO_INSTAGRAM_APP_ID
     ).trim();
     const instagramAppSecret = (
       sysMap.instagram_app_secret ||
       process.env.INSTAGRAM_APP_SECRET ||
+      config.meta.instagramAppSecret ||
       ''
     ).trim();
     const instagramConfigId = (
       sysMap.instagram_config_id ||
       process.env.INSTAGRAM_CONFIG_ID ||
+      config.meta.instagramConfigId ||
       DEFAULT_RENEO_INSTAGRAM_CONFIG_ID
     ).trim();
     const facebookConfigId = (
       sysMap.facebook_config_id ||
       process.env.FACEBOOK_CONFIG_ID ||
+      config.meta.facebookConfigId ||
       DEFAULT_RENEO_FACEBOOK_CONFIG_ID
     ).trim();
     const whatsappConfigId = (
       sysMap.whatsapp_config_id ||
       process.env.WHATSAPP_CONFIG_ID ||
+      config.meta.whatsappConfigId ||
       DEFAULT_RENEO_WHATSAPP_CONFIG_ID
     ).trim();
     const threadsAppId = (sysMap.threads_app_id || config.meta.threadsAppId || DEFAULT_RENEO_THREADS_APP_ID).trim();
@@ -637,6 +642,7 @@ export default async function channelsRouter(fastify: FastifyInstance) {
           oauthConfig: {
             reneoOAuthReady: oauthCreds.reneoOAuthReady,
             directMetaReady: oauthCreds.directMetaReady,
+            directInstagramReady: oauthCreds.directInstagramReady,
             directThreadsReady: oauthCreds.directThreadsReady,
           },
         },
@@ -940,8 +946,8 @@ export default async function channelsRouter(fastify: FastifyInstance) {
           returnBase: baseUrl,
         });
         const igScope =
-          'instagram_business_basic,instagram_business_manage_messages,instagram_business_manage_comments,instagram_business_content_publish,instagram_business_manage_insights';
-        const target = `https://www.instagram.com/oauth/authorize?enable_fb_login=1&force_reauth=0&client_id=${encodeURIComponent(oauthCreds.instagramAppId)}&redirect_uri=${encodeURIComponent(callbackUrl)}&response_type=code&scope=${encodeURIComponent(igScope)}&state=${encodeURIComponent(igState)}`;
+          'instagram_business_basic,instagram_business_manage_comments,instagram_business_manage_messages,instagram_business_content_publish,instagram_business_manage_insights';
+        const target = `https://www.instagram.com/oauth/authorize?enable_fb_login=0&force_reauth=0&client_id=${encodeURIComponent(oauthCreds.instagramAppId)}&redirect_uri=${encodeURIComponent(callbackUrl)}&response_type=code&scope=${encodeURIComponent(igScope)}&state=${encodeURIComponent(igState)}`;
         return reply.redirect(target);
       }
 
@@ -1358,51 +1364,31 @@ export default async function channelsRouter(fastify: FastifyInstance) {
               debugNotes.push(`me/accounts: ${err?.response?.data?.error?.message || err.message}`);
             }
 
-            // Fallback: also inspect Meta Business Portfolios (/me/businesses) for Instagram Business accounts not linked to a classic Facebook Page
-            if (
-              (parsedState.channel === 'INSTAGRAM' || parsedState.channel === 'META') &&
-              seenIgIds.size === 0
-            ) {
-              try {
-                const bizRes = await axios.get('https://graph.facebook.com/v21.0/me/businesses', {
-                  params: { fields: 'id,name', access_token: userToken },
-                  timeout: 12000,
-                });
-                const businesses: any[] = bizRes.data?.data || [];
-                for (const biz of businesses) {
-                  const bizId = String(biz?.id || '').trim();
-                  if (!bizId) continue;
-                  for (const edge of ['instagram_accounts', 'owned_instagram_accounts']) {
-                    try {
-                      const igRes = await axios.get(
-                        `https://graph.facebook.com/v21.0/${encodeURIComponent(bizId)}/${edge}`,
-                        { params: { fields: 'id,username,name', access_token: userToken }, timeout: 10000 }
-                      );
-                      for (const ig of igRes.data?.data || []) {
-                        if (ig?.id && !seenIgIds.has(String(ig.id))) {
-                          seenIgIds.add(String(ig.id));
-                          accountsToSave.push({
-                            channel: 'INSTAGRAM',
-                            name: ig.username ? `@${ig.username}` : ig.name || biz.name || 'Instagram',
-                            accountId: String(ig.id),
-                            accessToken: userToken,
-                          });
-                        }
-                      }
-                    } catch (edgeErr: any) {
-                      debugNotes.push(
-                        `${bizId}/${edge}: ${edgeErr?.response?.data?.error?.message || edgeErr.message}`
-                      );
-                    }
-                  }
-                }
-              } catch (err: any) {
-                // ignore if business_management not granted
-                debugNotes.push(`me/businesses: ${err?.response?.data?.error?.message || err.message}`);
-              }
-            }
+            const pushDiscoveredIg = (
+              ig: { id?: string; user_id?: string; username?: string; name?: string },
+              tokenForIg: string,
+              fallbackName: string,
+              subscribePage?: { id: string; token: string }
+            ) => {
+              const igId = String(ig?.id || ig?.user_id || '').trim();
+              if (!igId || seenIgIds.has(igId)) return;
+              seenIgIds.add(igId);
+              accountsToSave.push({
+                channel: 'INSTAGRAM',
+                name: ig.username ? `@${ig.username}` : ig.name || fallbackName || 'Instagram',
+                accountId: igId,
+                accessToken: tokenForIg,
+                ...(subscribePage
+                  ? { subscribePageId: subscribePage.id, subscribePageToken: subscribePage.token }
+                  : {}),
+              });
+            };
 
-            // Fallback 2: inspect granular_scopes via /debug_token (Instagram API with Unified Login)
+            const igTargetIds = new Set<string>();
+            const bizTargetIds = new Set<string>();
+            const pageTargetIds = new Set<string>();
+
+            // Inspect granular_scopes via /debug_token first so System User / Business Portfolio target IDs are always captured
             if (
               (parsedState.channel === 'INSTAGRAM' || parsedState.channel === 'META') &&
               seenIgIds.size === 0 &&
@@ -1410,7 +1396,7 @@ export default async function channelsRouter(fastify: FastifyInstance) {
               oauthCreds.metaAppSecret
             ) {
               try {
-                const debugRes = await axios.get('https://graph.facebook.com/v20.0/debug_token', {
+                const debugRes = await axios.get('https://graph.facebook.com/v21.0/debug_token', {
                   params: {
                     input_token: userToken,
                     access_token: `${oauthCreds.metaAppId}|${oauthCreds.metaAppSecret}`,
@@ -1423,58 +1409,230 @@ export default async function channelsRouter(fastify: FastifyInstance) {
                 const grantedScopeNames = Array.isArray(debugRes.data?.data?.scopes)
                   ? debugRes.data.data.scopes
                   : scopes.map((sc) => sc.scope);
+                const granularSummary = scopes
+                  .map((sc) =>
+                    Array.isArray(sc.target_ids) && sc.target_ids.length > 0
+                      ? `${sc.scope}(${sc.target_ids.length})`
+                      : sc.scope
+                  )
+                  .join(',');
                 debugNotes.push(`granted-scopes: ${JSON.stringify(grantedScopeNames)}`);
-                const igTargetIds = new Set<string>();
-                for (const sc of scopes) {
-                  if (String(sc.scope || '').startsWith('instagram_') && Array.isArray(sc.target_ids)) {
-                    for (const tid of sc.target_ids) {
-                      if (tid) igTargetIds.add(String(tid));
-                    }
-                  }
+                if (granularSummary) {
+                  debugNotes.push(`granular: ${granularSummary}`);
                 }
-                for (const igId of igTargetIds) {
-                  if (seenIgIds.has(igId)) continue;
-                  try {
-                    let igData: any = null;
-                    try {
-                      const igNode = await axios.get(`https://graph.facebook.com/v20.0/${encodeURIComponent(igId)}`, {
-                        params: { fields: 'id,username,name', access_token: userToken },
-                        timeout: 8000,
-                      });
-                      igData = igNode.data;
-                    } catch {
-                      const igGraphNode = await axios.get(`https://graph.instagram.com/v21.0/${encodeURIComponent(igId)}`, {
-                        params: { fields: 'id,user_id,username,name', access_token: userToken },
-                        timeout: 8000,
-                      });
-                      igData = igGraphNode.data;
-                    }
-                    seenIgIds.add(igId);
-                    accountsToSave.push({
-                      channel: 'INSTAGRAM',
-                      name: igData?.username
-                        ? `@${igData.username}`
-                        : igData?.name || 'Instagram',
-                      accountId: String(igData?.id || igId),
-                      accessToken: userToken,
-                    });
-                  } catch {
-                    seenIgIds.add(igId);
-                    accountsToSave.push({
-                      channel: 'INSTAGRAM',
-                      name: `Instagram ${igId}`,
-                      accountId: igId,
-                      accessToken: userToken,
-                    });
+                for (const sc of scopes) {
+                  const scopeName = String(sc.scope || '');
+                  const targets = Array.isArray(sc.target_ids) ? sc.target_ids : [];
+                  if (scopeName.startsWith('instagram_')) {
+                    for (const tid of targets) if (tid) igTargetIds.add(String(tid));
+                  } else if (scopeName === 'business_management') {
+                    for (const tid of targets) if (tid) bizTargetIds.add(String(tid));
+                  } else if (scopeName.startsWith('pages_')) {
+                    for (const tid of targets) if (tid) pageTargetIds.add(String(tid));
                   }
                 }
               } catch (err: any) {
-                // ignore if debug_token fails
                 debugNotes.push(`debug_token: ${err?.response?.data?.error?.message || err.message}`);
               }
             }
 
-            // Fallback 3: try graph.instagram.com/v21.0/me for Unified Login tokens without granular target_ids
+            // Fallback 1: System User assigned Instagram accounts & assigned pages (/me/assigned_*)
+            if (
+              (parsedState.channel === 'INSTAGRAM' || parsedState.channel === 'META') &&
+              seenIgIds.size === 0
+            ) {
+              try {
+                const assignedIgRes = await axios.get(
+                  'https://graph.facebook.com/v21.0/me/assigned_instagram_accounts',
+                  { params: { fields: 'id,username,name', access_token: userToken }, timeout: 10000 }
+                );
+                for (const ig of assignedIgRes.data?.data || []) {
+                  pushDiscoveredIg(ig, userToken, 'Instagram');
+                }
+              } catch (err: any) {
+                debugNotes.push(
+                  `me/assigned_instagram_accounts: ${err?.response?.data?.error?.message || err.message}`
+                );
+              }
+            }
+
+            if (
+              (parsedState.channel === 'INSTAGRAM' || parsedState.channel === 'META') &&
+              seenIgIds.size === 0
+            ) {
+              try {
+                const assignedPagesRes = await axios.get(
+                  'https://graph.facebook.com/v21.0/me/assigned_pages',
+                  {
+                    params: {
+                      fields:
+                        'id,name,access_token,instagram_business_account{id,username,name},connected_instagram_account{id,username,name}',
+                      access_token: userToken,
+                    },
+                    timeout: 10000,
+                  }
+                );
+                for (const page of assignedPagesRes.data?.data || []) {
+                  const pageToken = String(page.access_token || userToken);
+                  const ig = page.instagram_business_account || page.connected_instagram_account;
+                  if (ig?.id) {
+                    pushDiscoveredIg(ig, pageToken, page.name || 'Instagram', {
+                      id: String(page.id),
+                      token: pageToken,
+                    });
+                  }
+                }
+              } catch (err: any) {
+                debugNotes.push(`me/assigned_pages: ${err?.response?.data?.error?.message || err.message}`);
+              }
+            }
+
+            // Fallback 2: inspect Meta Business Portfolios (/me/businesses UNION business_management target_ids)
+            if (
+              (parsedState.channel === 'INSTAGRAM' || parsedState.channel === 'META') &&
+              seenIgIds.size === 0
+            ) {
+              const bizEntries = new Map<string, string>();
+              for (const bid of bizTargetIds) {
+                bizEntries.set(bid, '');
+              }
+              try {
+                const bizRes = await axios.get('https://graph.facebook.com/v21.0/me/businesses', {
+                  params: { fields: 'id,name', access_token: userToken },
+                  timeout: 12000,
+                });
+                for (const biz of bizRes.data?.data || []) {
+                  const bizId = String(biz?.id || '').trim();
+                  if (bizId) bizEntries.set(bizId, String(biz?.name || ''));
+                }
+              } catch (err: any) {
+                debugNotes.push(`me/businesses: ${err?.response?.data?.error?.message || err.message}`);
+              }
+
+              for (const [bizId, bizName] of bizEntries.entries()) {
+                for (const edge of [
+                  'instagram_accounts',
+                  'owned_instagram_accounts',
+                  'client_instagram_accounts',
+                  'instagram_business_accounts',
+                ]) {
+                  try {
+                    const igRes = await axios.get(
+                      `https://graph.facebook.com/v21.0/${encodeURIComponent(bizId)}/${edge}`,
+                      { params: { fields: 'id,username,name', access_token: userToken }, timeout: 10000 }
+                    );
+                    for (const ig of igRes.data?.data || []) {
+                      pushDiscoveredIg(ig, userToken, bizName || 'Instagram');
+                    }
+                  } catch (edgeErr: any) {
+                    debugNotes.push(
+                      `${bizId}/${edge}: ${edgeErr?.response?.data?.error?.message || edgeErr.message}`
+                    );
+                  }
+                }
+
+                if (seenIgIds.size === 0) {
+                  for (const pageEdge of ['owned_pages', 'client_pages']) {
+                    try {
+                      const bPagesRes = await axios.get(
+                        `https://graph.facebook.com/v21.0/${encodeURIComponent(bizId)}/${pageEdge}`,
+                        {
+                          params: {
+                            fields:
+                              'id,name,access_token,instagram_business_account{id,username,name},connected_instagram_account{id,username,name}',
+                            access_token: userToken,
+                          },
+                          timeout: 10000,
+                        }
+                      );
+                      for (const page of bPagesRes.data?.data || []) {
+                        const pageToken = String(page.access_token || userToken);
+                        const ig = page.instagram_business_account || page.connected_instagram_account;
+                        if (ig?.id) {
+                          pushDiscoveredIg(ig, pageToken, page.name || bizName || 'Instagram', {
+                            id: String(page.id),
+                            token: pageToken,
+                          });
+                        }
+                      }
+                    } catch (edgeErr: any) {
+                      debugNotes.push(
+                        `${bizId}/${pageEdge}: ${edgeErr?.response?.data?.error?.message || edgeErr.message}`
+                      );
+                    }
+                  }
+                }
+              }
+            }
+
+            // Fallback 3: inspect page target_ids & instagram target_ids from granular_scopes directly
+            if (
+              (parsedState.channel === 'INSTAGRAM' || parsedState.channel === 'META') &&
+              seenIgIds.size === 0 &&
+              pageTargetIds.size > 0
+            ) {
+              for (const pageId of pageTargetIds) {
+                try {
+                  const pNode = await axios.get(`https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}`, {
+                    params: {
+                      fields:
+                        'id,name,access_token,instagram_business_account{id,username,name},connected_instagram_account{id,username,name}',
+                      access_token: userToken,
+                    },
+                    timeout: 8000,
+                  });
+                  const pageToken = String(pNode.data?.access_token || userToken);
+                  const ig = pNode.data?.instagram_business_account || pNode.data?.connected_instagram_account;
+                  if (ig?.id) {
+                    pushDiscoveredIg(ig, pageToken, pNode.data?.name || 'Instagram', {
+                      id: String(pNode.data?.id || pageId),
+                      token: pageToken,
+                    });
+                  }
+                } catch (err: any) {
+                  debugNotes.push(`page/${pageId}: ${err?.response?.data?.error?.message || err.message}`);
+                }
+              }
+            }
+
+            if (
+              (parsedState.channel === 'INSTAGRAM' || parsedState.channel === 'META') &&
+              seenIgIds.size === 0 &&
+              igTargetIds.size > 0
+            ) {
+              for (const igId of igTargetIds) {
+                if (seenIgIds.has(igId)) continue;
+                try {
+                  let igData: any = null;
+                  try {
+                    const igNode = await axios.get(`https://graph.facebook.com/v21.0/${encodeURIComponent(igId)}`, {
+                      params: { fields: 'id,username,name', access_token: userToken },
+                      timeout: 8000,
+                    });
+                    igData = igNode.data;
+                  } catch {
+                    const igGraphNode = await axios.get(`https://graph.instagram.com/v21.0/${encodeURIComponent(igId)}`, {
+                      params: { fields: 'id,user_id,username,name', access_token: userToken },
+                      timeout: 8000,
+                    });
+                    igData = igGraphNode.data;
+                  }
+                  pushDiscoveredIg(
+                    {
+                      id: String(igData?.id || igData?.user_id || igId),
+                      username: igData?.username,
+                      name: igData?.name,
+                    },
+                    userToken,
+                    'Instagram'
+                  );
+                } catch {
+                  pushDiscoveredIg({ id: igId, name: `Instagram ${igId}` }, userToken, `Instagram ${igId}`);
+                }
+              }
+            }
+
+            // Fallback 4: try graph.instagram.com/v21.0/me for Unified Login tokens without granular target_ids
             if ((parsedState.channel === 'INSTAGRAM' || parsedState.channel === 'META') && seenIgIds.size === 0) {
               try {
                 const meIgRes = await axios.get('https://graph.instagram.com/v21.0/me', {
@@ -1483,18 +1641,17 @@ export default async function channelsRouter(fastify: FastifyInstance) {
                 });
                 const igUserId = String(meIgRes.data?.user_id || meIgRes.data?.id || '').trim();
                 if (igUserId && !seenIgIds.has(igUserId)) {
-                  seenIgIds.add(igUserId);
-                  accountsToSave.push({
-                    channel: 'INSTAGRAM',
-                    name: meIgRes.data?.username
-                      ? `@${meIgRes.data.username}`
-                      : meIgRes.data?.name || 'Instagram',
-                    accountId: igUserId,
-                    accessToken: userToken,
-                  });
+                  pushDiscoveredIg(
+                    {
+                      id: igUserId,
+                      username: meIgRes.data?.username,
+                      name: meIgRes.data?.name,
+                    },
+                    userToken,
+                    'Instagram'
+                  );
                 }
               } catch (err: any) {
-                // ignore if token is not direct IG user token
                 debugNotes.push(`graph.instagram.com/me: ${err?.response?.data?.error?.message || err.message}`);
               }
             }
@@ -1507,9 +1664,13 @@ export default async function channelsRouter(fastify: FastifyInstance) {
       }
 
       if (accountsToSave.length === 0) {
+        const oauthCreds = await resolveEffectiveOAuthCredentials();
+        const igDirectHint = oauthCreds.directInstagramReady
+          ? ''
+          : ' Untuk login langsung via Instagram (tanpa Halaman Facebook / Portofolio Bisnis), isi Instagram App ID & Instagram App Secret di Pengaturan -> Omnichannel -> Opsi Developer.';
         const emptyHint =
           parsedState.channel === 'INSTAGRAM'
-            ? `Tidak ditemukan akun Instagram Bisnis/Kreator yang terhubung ke Halaman Facebook atau Portofolio Bisnis Anda. Pastikan akun IG sudah bertipe Profesional dan ditautkan ke Halaman Facebook. [debug: ${debugNotes.join(' | ').slice(0, 600)}]`
+            ? `Tidak ditemukan akun Instagram Bisnis/Kreator dari otorisasi Meta.${igDirectHint} [debug: ${debugNotes.join(' | ').slice(0, 600)}]`
             : 'Tidak ada akun kanal yang berhasil diambil dari OAuth.';
         return failRedirect(emptyHint);
       }

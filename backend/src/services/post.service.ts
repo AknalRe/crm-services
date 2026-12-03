@@ -406,7 +406,7 @@ export class PostService {
         const fetchableMediaUrl = await createSignedMediaFetchUrl(post.mediaUrl, 900);
         const isVideo = /\.(mp4|mov|webm)(\?|$)/i.test(post.mediaUrl);
         const token = String(account.accessToken || '').trim();
-        const isDirectIgToken = /^(IGAA|IGQV|IGQ)/i.test(token);
+        const isDirectIgToken = /^(IGA|IGQ)/i.test(token);
         const graphBase = isDirectIgToken
           ? 'https://graph.instagram.com/v21.0'
           : 'https://graph.facebook.com/v21.0';
