@@ -1045,6 +1045,7 @@ export default async function channelsRouter(fastify: FastifyInstance) {
         subscribePageId?: string;
         subscribePageToken?: string;
       }> = [];
+      const debugNotes: string[] = [];
 
       if (req.query?.grant_code && config.reneo.oauthUrl) {
         const exchangeRes = await axios.post(
@@ -1352,8 +1353,9 @@ export default async function channelsRouter(fastify: FastifyInstance) {
                   });
                 }
               }
-            } catch {
+            } catch (err: any) {
               // Unified Login for Instagram may omit pages_show_list; fall through to /me/businesses and /debug_token
+              debugNotes.push(`me/accounts: ${err?.response?.data?.error?.message || err.message}`);
             }
 
             // Fallback: also inspect Meta Business Portfolios (/me/businesses) for Instagram Business accounts not linked to a classic Facebook Page
@@ -1387,8 +1389,9 @@ export default async function channelsRouter(fastify: FastifyInstance) {
                     }
                   }
                 }
-              } catch {
+              } catch (err: any) {
                 // ignore if business_management not granted
+                debugNotes.push(`me/businesses: ${err?.response?.data?.error?.message || err.message}`);
               }
             }
 
@@ -1410,6 +1413,10 @@ export default async function channelsRouter(fastify: FastifyInstance) {
                 const scopes: any[] = Array.isArray(debugRes.data?.data?.granular_scopes)
                   ? debugRes.data.data.granular_scopes
                   : [];
+                const grantedScopeNames = Array.isArray(debugRes.data?.data?.scopes)
+                  ? debugRes.data.data.scopes
+                  : scopes.map((sc) => sc.scope);
+                debugNotes.push(`granted-scopes: ${JSON.stringify(grantedScopeNames)}`);
                 const igTargetIds = new Set<string>();
                 for (const sc of scopes) {
                   if (String(sc.scope || '').startsWith('instagram_') && Array.isArray(sc.target_ids)) {
@@ -1454,8 +1461,9 @@ export default async function channelsRouter(fastify: FastifyInstance) {
                     });
                   }
                 }
-              } catch {
+              } catch (err: any) {
                 // ignore if debug_token fails
+                debugNotes.push(`debug_token: ${err?.response?.data?.error?.message || err.message}`);
               }
             }
 
@@ -1478,9 +1486,14 @@ export default async function channelsRouter(fastify: FastifyInstance) {
                     accessToken: userToken,
                   });
                 }
-              } catch {
+              } catch (err: any) {
                 // ignore if token is not direct IG user token
+                debugNotes.push(`graph.instagram.com/me: ${err?.response?.data?.error?.message || err.message}`);
               }
+            }
+
+            if (seenIgIds.size === 0 && (parsedState.channel === 'INSTAGRAM' || parsedState.channel === 'META')) {
+              console.error('[OAuth Instagram] Tidak ditemukan akun IG. Debug:', debugNotes.join(' | '));
             }
           }
         }
@@ -1489,7 +1502,7 @@ export default async function channelsRouter(fastify: FastifyInstance) {
       if (accountsToSave.length === 0) {
         const emptyHint =
           parsedState.channel === 'INSTAGRAM'
-            ? 'Tidak ditemukan akun Instagram Bisnis/Kreator yang terhubung ke Halaman Facebook atau Portofolio Bisnis Anda. Pastikan akun IG sudah bertipe Profesional dan ditautkan ke Halaman Facebook.'
+            ? `Tidak ditemukan akun Instagram Bisnis/Kreator yang terhubung ke Halaman Facebook atau Portofolio Bisnis Anda. Pastikan akun IG sudah bertipe Profesional dan ditautkan ke Halaman Facebook. [debug: ${debugNotes.join(' | ').slice(0, 600)}]`
             : 'Tidak ada akun kanal yang berhasil diambil dari OAuth.';
         return failRedirect(emptyHint);
       }
