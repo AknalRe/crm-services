@@ -9,6 +9,7 @@ import { licenseService } from '../services/license.service';
 import { getActiveCompanyId, runWithCompany } from '../services/tenantContext';
 import { getRequestCompanyId, requirePermission } from './auth';
 import { getInstagramGraphBaseUrl } from '../services/omnichannelSync.service';
+import { formatMetaGraphError } from '../services/channel.service';
 
 async function sendCommentReplyApi(
   acc: typeof channelAccounts.$inferSelect,
@@ -16,40 +17,44 @@ async function sendCommentReplyApi(
   replyText: string
 ): Promise<void> {
   if (!acc.accessToken || !comment.externalCommentId) return;
-  if (comment.channel === 'INSTAGRAM') {
-    const igBase = getInstagramGraphBaseUrl(acc.accessToken);
-    await axios.post(
-      `${igBase}/${comment.externalCommentId}/replies`,
-      { message: replyText },
-      { headers: { Authorization: `Bearer ${acc.accessToken}` }, timeout: 10000 }
-    );
-  } else if (comment.channel === 'FACEBOOK') {
-    await axios.post(
-      `https://graph.facebook.com/v20.0/${comment.externalCommentId}/comments`,
-      { message: replyText },
-      { headers: { Authorization: `Bearer ${acc.accessToken}` }, timeout: 10000 }
-    );
-  } else if (comment.channel === 'THREADS' && comment.postId) {
-    const containerRes = await axios.post(
-      `https://graph.threads.net/v1.0/${acc.accountId}/threads`,
-      null,
-      {
-        params: {
-          media_type: 'TEXT',
-          text: replyText,
-          reply_to_id: comment.externalCommentId,
-          access_token: acc.accessToken,
-        },
-        timeout: 10000,
-      }
-    );
-    if (containerRes.data?.id) {
+  try {
+    if (comment.channel === 'INSTAGRAM') {
+      const igBase = getInstagramGraphBaseUrl(acc.accessToken);
       await axios.post(
-        `https://graph.threads.net/v1.0/${acc.accountId}/threads_publish`,
-        null,
-        { params: { creation_id: containerRes.data.id, access_token: acc.accessToken }, timeout: 10000 }
+        `${igBase}/${encodeURIComponent(comment.externalCommentId)}/replies`,
+        { message: replyText },
+        { headers: { Authorization: `Bearer ${acc.accessToken}` }, timeout: 10000 }
       );
+    } else if (comment.channel === 'FACEBOOK') {
+      await axios.post(
+        `https://graph.facebook.com/v21.0/${encodeURIComponent(comment.externalCommentId)}/comments`,
+        { message: replyText },
+        { headers: { Authorization: `Bearer ${acc.accessToken}` }, timeout: 10000 }
+      );
+    } else if (comment.channel === 'THREADS' && comment.postId) {
+      const containerRes = await axios.post(
+        `https://graph.threads.net/v1.0/${acc.accountId}/threads`,
+        null,
+        {
+          params: {
+            media_type: 'TEXT',
+            text: replyText,
+            reply_to_id: comment.externalCommentId,
+            access_token: acc.accessToken,
+          },
+          timeout: 10000,
+        }
+      );
+      if (containerRes.data?.id) {
+        await axios.post(
+          `https://graph.threads.net/v1.0/${acc.accountId}/threads_publish`,
+          null,
+          { params: { creation_id: containerRes.data.id, access_token: acc.accessToken }, timeout: 10000 }
+        );
+      }
     }
+  } catch (err: any) {
+    throw new Error(formatMetaGraphError(err, comment.channel));
   }
 }
 
@@ -133,9 +138,17 @@ export async function applyCommentAutomations(
         (comment.channel === 'INSTAGRAM' || comment.channel === 'FACEBOOK')
       ) {
         try {
-          const igBase = comment.channel === 'INSTAGRAM' ? getInstagramGraphBaseUrl(acc.accessToken) : 'https://graph.facebook.com/v21.0';
+          const isDirectIg =
+            comment.channel === 'INSTAGRAM' && /^(IGA|IGQ)/i.test(String(acc.accessToken || '').trim());
+          const igBase =
+            comment.channel === 'INSTAGRAM'
+              ? getInstagramGraphBaseUrl(acc.accessToken)
+              : 'https://graph.facebook.com/v21.0';
+          const dmEndpoint = isDirectIg
+            ? `${igBase}/me/messages`
+            : `${igBase}/${encodeURIComponent(acc.accountId)}/messages`;
           await axios.post(
-            `${igBase}/${acc.accountId}/messages`,
+            dmEndpoint,
             {
               recipient: { comment_id: comment.externalCommentId },
               message: { text: matched.dmText },
@@ -226,8 +239,9 @@ export default async function commentsRouter(fastify: FastifyInstance) {
         try {
           if (acc.channel === 'INSTAGRAM') {
             const igBase = getInstagramGraphBaseUrl(acc.accessToken);
+            const selfHandle = acc.name.replace(/^@/, '').trim().toLowerCase();
             const mediaRes = await axios.get(
-              `${igBase}/${acc.accountId}/media`,
+              `${igBase}/${encodeURIComponent(acc.accountId)}/media`,
               {
                 params: {
                   fields: 'id,caption,comments{id,text,username,timestamp}',
@@ -241,6 +255,8 @@ export default async function commentsRouter(fastify: FastifyInstance) {
             for (const m of mediaList) {
               const comments = m.comments?.data || [];
               for (const c of comments) {
+                const cUser = String(c.username || '').trim();
+                if (cUser && selfHandle && cUser.toLowerCase() === selfHandle) continue;
                 const existing = await db
                   .select({ id: socialComments.id })
                   .from(socialComments)

@@ -203,7 +203,7 @@ export class PostService {
     }
   }
 
-  public static async publishChannelPost(postId: string) {
+  public static async publishChannelPost(postId: string, publicBaseUrl?: string | null) {
     const [post] = await db.select().from(scheduledPosts).where(eq(scheduledPosts.id, postId));
     if (!post) throw new Error('Jadwal postingan tidak ditemukan');
     if (post.status === 'PUBLISHED') throw new Error('Postingan ini sudah pernah diterbitkan');
@@ -395,7 +395,9 @@ export class PostService {
           partialWarning = `${sentIds.length}/${targets.length} terkirim. Gagal: ${failedTargets.slice(0, 2).join('; ')}`;
         }
       } else if (ch === 'INSTAGRAM' && account) {
-        const isStory = (post.postType || '').toUpperCase() === 'STORY';
+        const postTypeUpper = (post.postType || '').toUpperCase();
+        const isStory = postTypeUpper === 'STORY' || postTypeUpper === 'IG_STORY';
+        const isReelsRequested = postTypeUpper === 'REELS' || postTypeUpper === 'REEL';
         if (!post.mediaUrl) {
           throw new Error(
             isStory
@@ -403,8 +405,13 @@ export class PostService {
               : 'Postingan Instagram Feed memerlukan URL gambar/media publik.'
           );
         }
-        const fetchableMediaUrl = await createSignedMediaFetchUrl(post.mediaUrl, 900);
-        const isVideo = /\.(mp4|mov|webm)(\?|$)/i.test(post.mediaUrl);
+        const fetchableMediaUrl = await createSignedMediaFetchUrl(post.mediaUrl, 900, undefined, publicBaseUrl);
+        if (!/^https?:\/\//i.test(fetchableMediaUrl)) {
+          throw new Error(
+            'URL media Instagram harus berupa URL HTTPS publik yang dapat diakses server Meta. Pastikan PUBLIC_BASE_URL di server sudah terisi.'
+          );
+        }
+        const isVideo = isReelsRequested || /\.(mp4|mov|webm)(\?|$)/i.test(post.mediaUrl);
         const token = String(account.accessToken || '').trim();
         const isDirectIgToken = /^(IGA|IGQ)/i.test(token);
         const graphBase = isDirectIgToken
@@ -423,6 +430,7 @@ export class PostService {
         } else if (isVideo) {
           containerParams.media_type = 'REELS';
           containerParams.video_url = fetchableMediaUrl;
+          containerParams.share_to_feed = 'true';
           if (post.caption) containerParams.caption = post.caption;
         } else {
           containerParams.image_url = fetchableMediaUrl;
@@ -430,52 +438,73 @@ export class PostService {
         }
 
         const containerRes = await axios.post(
-          `${graphBase}/${account.accountId}/media`,
+          `${graphBase}/${encodeURIComponent(account.accountId)}/media`,
           null,
           {
             params: containerParams,
-            timeout: 20_000,
+            timeout: 25_000,
           }
         );
         const creationId = containerRes.data?.id;
         if (!creationId) throw new Error('Instagram Graph API tidak mengembalikan creation_id');
 
-        // For video / story containers, wait briefly until Meta finishes processing media
-        if (isVideo || isStory) {
-          for (let attempt = 0; attempt < 6; attempt += 1) {
-            await new Promise((r) => setTimeout(r, isVideo ? 2500 : 1200));
-            try {
-              const statusRes = await axios.get(`${graphBase}/${creationId}`, {
-                params: { fields: 'status_code', access_token: token },
-                timeout: 8000,
-              });
-              const code = String(statusRes.data?.status_code || '').toUpperCase();
-              if (code === 'FINISHED' || code === 'PUBLISHED') break;
-              if (code === 'ERROR' || code === 'EXPIRED') {
-                throw new Error(`Instagram gagal memproses media (${code}). Pastikan rasio dan format file valid.`);
-              }
-            } catch (statusErr: any) {
-              if (statusErr?.message?.includes('Instagram gagal memproses')) throw statusErr;
-              break;
+        // Poll container status until Meta finishes downloading/transcoding media
+        const maxAttempts = isVideo ? 18 : isStory ? 10 : 4;
+        const pollIntervalMs = isVideo ? 3000 : 1500;
+        for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+          await new Promise((r) => setTimeout(r, pollIntervalMs));
+          try {
+            const statusRes = await axios.get(`${graphBase}/${encodeURIComponent(creationId)}`, {
+              params: { fields: 'status_code,status', access_token: token },
+              timeout: 8000,
+            });
+            const code = String(statusRes.data?.status_code || '').toUpperCase();
+            if (code === 'FINISHED' || code === 'PUBLISHED') break;
+            if (code === 'ERROR' || code === 'EXPIRED') {
+              const detail = statusRes.data?.status ? `: ${statusRes.data.status}` : '';
+              throw new Error(
+                `Instagram gagal memproses media (${code}${detail}). Pastikan format JPEG/PNG/MP4 dan rasio valid.`
+              );
             }
+          } catch (statusErr: any) {
+            if (statusErr?.message?.includes('Instagram gagal memproses')) throw statusErr;
+            break;
           }
         }
 
-        const publishRes = await axios.post(
-          `${graphBase}/${account.accountId}/media_publish`,
-          null,
-          {
-            params: {
-              creation_id: creationId,
-              access_token: token,
-            },
-            timeout: 20_000,
+        // Publish container with short retry on transient "Media ID is not available" (9007 / 2207027)
+        let publishRes: any = null;
+        for (let pubAttempt = 0; pubAttempt < 3; pubAttempt += 1) {
+          try {
+            publishRes = await axios.post(
+              `${graphBase}/${encodeURIComponent(account.accountId)}/media_publish`,
+              null,
+              {
+                params: {
+                  creation_id: creationId,
+                  access_token: token,
+                },
+                timeout: 20_000,
+              }
+            );
+            break;
+          } catch (pubErr: any) {
+            const gErr = pubErr?.response?.data?.error;
+            const isTransientNotReady =
+              Number(gErr?.code) === 9007 ||
+              Number(gErr?.error_subcode) === 2207027 ||
+              String(gErr?.message || '').toLowerCase().includes('not ready');
+            if (isTransientNotReady && pubAttempt < 2) {
+              await new Promise((r) => setTimeout(r, 2500));
+              continue;
+            }
+            throw pubErr;
           }
-        );
-        externalPostId = publishRes.data?.id ? String(publishRes.data.id) : String(creationId);
+        }
+        externalPostId = publishRes?.data?.id ? String(publishRes.data.id) : String(creationId);
       } else if (ch === 'FACEBOOK' && account) {
         if (post.mediaUrl) {
-          const fetchableMediaUrl = await createSignedMediaFetchUrl(post.mediaUrl, 900);
+          const fetchableMediaUrl = await createSignedMediaFetchUrl(post.mediaUrl, 900, undefined, publicBaseUrl);
           const res = await axios.post(
             `https://graph.facebook.com/v21.0/${account.accountId}/photos`,
             null,
@@ -508,7 +537,7 @@ export class PostService {
           throw new Error('Access token Threads belum dikonfigurasi pada akun kanal ini.');
         }
         const fetchableMediaUrl = post.mediaUrl
-          ? await createSignedMediaFetchUrl(post.mediaUrl, 900)
+          ? await createSignedMediaFetchUrl(post.mediaUrl, 900, undefined, publicBaseUrl)
           : '';
         const params: Record<string, string> = {
           media_type: fetchableMediaUrl ? 'IMAGE' : 'TEXT',
@@ -544,7 +573,7 @@ export class PostService {
           throw new Error('Target Channel / Group ID Telegram (mis. @namachannel) wajib diisi.');
         }
         if (post.mediaUrl) {
-          const fetchableMediaUrl = await createSignedMediaFetchUrl(post.mediaUrl, 900);
+          const fetchableMediaUrl = await createSignedMediaFetchUrl(post.mediaUrl, 900, undefined, publicBaseUrl);
           const res = await axios.post(
             `https://api.telegram.org/bot${account.accessToken}/sendPhoto`,
             {
@@ -591,8 +620,10 @@ export class PostService {
       liveEvents.emit('posts:update', { postId });
       return updated;
     } catch (err: any) {
+      const gErr = err?.response?.data?.error;
       const msg =
-        err?.response?.data?.error?.message ||
+        gErr?.error_user_msg ||
+        gErr?.message ||
         err?.response?.data?.description ||
         err?.message ||
         'Gagal menerbitkan postingan';

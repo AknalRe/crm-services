@@ -3236,6 +3236,12 @@ export default async function conversationsRouter(fastify: FastifyInstance) {
       let metadataRecord: Record<string, any> | null = null;
 
       if (convChannel !== 'WHATSAPP') {
+        const reqProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+        const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+        const reqPrefixRaw = String(req.headers['x-forwarded-prefix'] || '').split(',')[0].trim();
+        const reqPrefix = reqPrefixRaw && /^\/app\/[^/]+/i.test(reqPrefixRaw) ? reqPrefixRaw.replace(/\/+$/, '') : '';
+        const reqPublicBaseUrl = reqHost ? `${reqProto}://${reqHost}${reqPrefix}` : undefined;
+
         if (inferredKind === 'LINK_PREVIEW' && linkPreview) {
           persistedMessageType = 'LINK';
           persistedBody = formatLinkPreviewFallbackText({
@@ -3260,7 +3266,7 @@ export default async function conversationsRouter(fastify: FastifyInstance) {
           const lat = Number(location.latitude);
           const lng = Number(location.longitude);
           const mapsUrl = `https://www.google.com/maps?q=${lat},${lng}`;
-          const locLabel = [location.name?.trim(), location.address?.trim()].filter(Boolean).join(' — ');
+          const locLabel = [location.name?.trim(), location.address?.trim()].filter(Boolean).join(' - ');
           persistedBody = locLabel ? `📍 ${locLabel}\n${mapsUrl}` : `📍 Lokasi: ${mapsUrl}`;
           metadataRecord = {
             kind: 'LOCATION',
@@ -3293,20 +3299,74 @@ export default async function conversationsRouter(fastify: FastifyInstance) {
             sharedContacts: normalizedContacts,
             usedFallbackText: true,
           };
+        } else if (mediaBase64) {
+          persistedMessageType = 'MEDIA';
+          const effectiveMediaMime =
+            mediaMimetype || inferMimeFromFilename(mediaName) || 'application/octet-stream';
+          mediaType = asDocument
+            ? 'document'
+            : effectiveMediaMime.startsWith('image/')
+              ? 'image'
+              : effectiveMediaMime.startsWith('video/')
+                ? 'video'
+                : effectiveMediaMime.startsWith('audio/')
+                  ? 'audio'
+                  : 'document';
+          const lic = await licenseService.getLicense(companyId).catch(() => null);
+          const maxBytes = (lic?.features?.maxAttachmentSizeMb || 25) * 1024 * 1024;
+          const savedMedia = await saveBase64MediaFile({
+            base64: mediaBase64,
+            mimeType: effectiveMediaMime,
+            fileName: mediaName,
+            maxBytes,
+            metadata: {
+              companyId,
+              channel: convChannel,
+              source: 'OUTBOUND',
+              originalFileName: mediaName,
+              label: convChannel,
+            },
+          });
+          storedMediaUrl = savedMedia.relativeUrl;
+        } else if (mediaUrl) {
+          persistedMessageType = 'MEDIA';
+          storedMediaUrl = mediaUrl;
+          const resolvedMime =
+            mediaMimetype || inferMimeFromFilename(mediaName || mediaUrl) || 'application/octet-stream';
+          mediaType = asDocument
+            ? 'document'
+            : resolvedMime.startsWith('image/')
+              ? 'image'
+              : resolvedMime.startsWith('video/')
+                ? 'video'
+                : resolvedMime.startsWith('audio/')
+                  ? 'audio'
+                  : 'document';
         } else if (!bodyText) {
           return reply.status(400).send({
             success: false,
-            error: `Pengiriman pesan di ${convChannel} saat ini mendukung balasan teks, lokasi, kontak, & tautan`,
+            error: `Pengiriman pesan di ${convChannel} memerlukan teks, media, lokasi, kontak, atau tautan`,
           });
         }
-        const out = await sendOutboundChannelMessage({
-          channel: convChannel,
-          channelAccountId: conversation.conv.channelAccountId,
-          contactId: conversation.conv.contactId,
-          externalThreadId: conversation.conv.externalThreadId,
-          text: persistedBody,
-        });
-        sendResult = { success: true, messageId: out.externalMessageId || undefined };
+
+        try {
+          const out = await sendOutboundChannelMessage({
+            channel: convChannel,
+            channelAccountId: conversation.conv.channelAccountId,
+            contactId: conversation.conv.contactId,
+            externalThreadId: conversation.conv.externalThreadId,
+            text: persistedBody,
+            mediaUrl: storedMediaUrl,
+            mediaType,
+            publicBaseUrl: reqPublicBaseUrl,
+          });
+          sendResult = { success: true, messageId: out.externalMessageId || undefined };
+        } catch (chErr: any) {
+          sendResult = {
+            success: false,
+            error: chErr?.message || `Gagal mengirim pesan ${convChannel}`,
+          };
+        }
       } else {
         const targetWa = await resolveWhatsAppTarget(conversation.conv, conversation.contact);
         if (!targetWa) {
@@ -4046,14 +4106,29 @@ export default async function conversationsRouter(fastify: FastifyInstance) {
       }
 
       if (convChannel !== 'WHATSAPP') {
-        const out = await sendOutboundChannelMessage({
-          channel: convChannel,
-          channelAccountId: conversation.conv.channelAccountId,
-          contactId: conversation.conv.contactId,
-          externalThreadId: conversation.conv.externalThreadId,
-          text: msg.body,
-        });
-        sendResult = { success: true, messageId: out.externalMessageId || undefined };
+        const reqProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+        const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+        const reqPrefixRaw = String(req.headers['x-forwarded-prefix'] || '').split(',')[0].trim();
+        const reqPrefix = reqPrefixRaw && /^\/app\/[^/]+/i.test(reqPrefixRaw) ? reqPrefixRaw.replace(/\/+$/, '') : '';
+        const reqPublicBaseUrl = reqHost ? `${reqProto}://${reqHost}${reqPrefix}` : undefined;
+        try {
+          const out = await sendOutboundChannelMessage({
+            channel: convChannel,
+            channelAccountId: conversation.conv.channelAccountId,
+            contactId: conversation.conv.contactId,
+            externalThreadId: conversation.conv.externalThreadId,
+            text: msg.mediaUrl && msg.body.startsWith('[Lampiran') ? '' : msg.body,
+            mediaUrl: msg.mediaUrl,
+            mediaType: msg.mediaType,
+            publicBaseUrl: reqPublicBaseUrl,
+          });
+          sendResult = { success: true, messageId: out.externalMessageId || undefined };
+        } catch (chErr: any) {
+          sendResult = {
+            success: false,
+            error: chErr?.message || `Gagal mengirim ulang pesan ${convChannel}`,
+          };
+        }
       } else {
         const targetWa = await resolveWhatsAppTarget(conversation.conv, conversation.contact);
         if (!targetWa) {

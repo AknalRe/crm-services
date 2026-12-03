@@ -18,7 +18,9 @@ import {
   getRequestCompanyId,
   requirePermission,
 } from './auth';
+import { config } from '../config';
 import { licenseService } from '../services/license.service';
+import { getSystemSettingMap } from '../services/tenantContext';
 
 export interface MediaRouterOptions {
   resolveAuthUser?: (req: FastifyRequest) => Promise<AuthUserSession | null>;
@@ -63,10 +65,45 @@ export function verifyMediaAccessToken(
   return crypto.timingSafeEqual(sigBuf, expBuf);
 }
 
+function normalizePublicOriginCandidate(raw?: string | null): string {
+  const value = String(raw || '').trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(value)) return '';
+  return value;
+}
+
+function isLocalhostUrl(raw: string): boolean {
+  return /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|host\.docker\.internal)(:\d+)?(\/|$)/i.test(raw);
+}
+
+export async function resolvePublicMediaBaseUrl(override?: string | null): Promise<string> {
+  const candidates: string[] = [];
+  const push = (val?: string | null) => {
+    const clean = normalizePublicOriginCandidate(val);
+    if (clean && !candidates.includes(clean)) candidates.push(clean);
+  };
+  push(override);
+  push(process.env.PUBLIC_BASE_URL);
+  push(config.meta.publicBaseUrl);
+  try {
+    const sysMap = await getSystemSettingMap();
+    push(sysMap.public_base_url);
+  } catch {
+    // ignore DB unavailability in unit tests
+  }
+  push(config.frontendUrl);
+
+  const nonLocalHttps = candidates.find((c) => /^https:\/\//i.test(c) && !isLocalhostUrl(c));
+  if (nonLocalHttps) return nonLocalHttps;
+  const nonLocal = candidates.find((c) => !isLocalhostUrl(c));
+  if (nonLocal) return nonLocal;
+  return candidates[0] || '';
+}
+
 export async function createSignedMediaFetchUrl(
   rawUrl: string,
   ttlSeconds = 900,
-  secretOverride?: string
+  secretOverride?: string,
+  publicBaseUrlOverride?: string | null
 ): Promise<string> {
   const trimmed = String(rawUrl || '').trim();
   const filename = extractUploadedMediaFilename(trimmed);
@@ -78,7 +115,13 @@ export async function createSignedMediaFetchUrl(
   const hash = hashIdx >= 0 ? trimmed.slice(hashIdx) : '';
   const withoutHash = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
   const qIdx = withoutHash.indexOf('?');
-  const basePath = qIdx >= 0 ? withoutHash.slice(0, qIdx) : withoutHash;
+  let basePath = qIdx >= 0 ? withoutHash.slice(0, qIdx) : withoutHash;
+  if (basePath.startsWith('/')) {
+    const publicBase = await resolvePublicMediaBaseUrl(publicBaseUrlOverride);
+    if (publicBase) {
+      basePath = `${publicBase}${basePath}`;
+    }
+  }
   const params = new URLSearchParams(qIdx >= 0 ? withoutHash.slice(qIdx + 1) : '');
   params.set('m_tok', tok);
   return `${basePath}?${params.toString()}${hash}`;

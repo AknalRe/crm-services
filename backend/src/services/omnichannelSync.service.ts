@@ -2,10 +2,12 @@ import axios from 'axios';
 import { and, eq } from 'drizzle-orm';
 import { db } from '../db';
 import { channelAccounts, chatMessages, contactIdentities, contacts, conversations, socialComments } from '../db/schema';
-import { upsertInboundChannelMessage } from './channel.service';
+import { upsertInboundChannelMessage, upsertOutboundChannelEcho } from './channel.service';
 import { liveEvents } from './events.service';
 import { listActiveCompanyIds, runWithCompany } from './tenantContext';
 import crypto from 'crypto';
+
+const subscribedIgWebhookAccounts = new Set<string>();
 
 function isInstagramLoginToken(token?: string | null): boolean {
   const t = String(token || '').trim();
@@ -63,10 +65,15 @@ export async function syncCompanyOmnichannelMessages(companyId: string): Promise
           ? `${graphBase}/me/conversations`
           : `${graphBase}/${encodeURIComponent(acc.accountId)}/conversations`;
 
-        // Ensure Instagram account is subscribed to webhook fields (best-effort)
-        if (isDirect) {
+        // Ensure Instagram account is subscribed to webhook fields once per runtime (best-effort)
+        const subKey = `${acc.id}:${acc.accountId}`;
+        if (!subscribedIgWebhookAccounts.has(subKey)) {
+          subscribedIgWebhookAccounts.add(subKey);
+          const subUrl = isDirect
+            ? `${graphBase}/me/subscribed_apps`
+            : `${graphBase}/${encodeURIComponent(acc.accountId)}/subscribed_apps`;
           axios
-            .post(`${graphBase}/me/subscribed_apps`, null, {
+            .post(subUrl, null, {
               params: {
                 subscribed_fields: 'messages,comments,messaging_postbacks,message_reactions',
                 access_token: token,
@@ -81,7 +88,7 @@ export async function syncCompanyOmnichannelMessages(companyId: string): Promise
           {
             platform: 'instagram',
             fields:
-              'id,updated_time,participants,messages.limit(15){id,message,created_time,from,to,attachments{mime_type,image_data,video_data,file_url}}',
+              'id,updated_time,participants,messages.limit(15){id,message,created_time,from,to,attachments{mime_type,image_data,video_data}}',
             limit: 20,
             access_token: token,
           },
@@ -89,19 +96,29 @@ export async function syncCompanyOmnichannelMessages(companyId: string): Promise
             platform: 'instagram',
             folder: 'general',
             fields:
-              'id,updated_time,participants,messages.limit(15){id,message,created_time,from,to,attachments{mime_type,image_data,video_data,file_url}}',
+              'id,updated_time,participants,messages.limit(15){id,message,created_time,from,to,attachments{mime_type,image_data,video_data}}',
+            limit: 20,
+            access_token: token,
+          },
+          {
+            platform: 'instagram',
+            fields: 'id,updated_time,participants,messages.limit(15){id,message,created_time,from,to}',
             limit: 20,
             access_token: token,
           },
         ];
 
         let primaryError: any = null;
+        let succeededAny = false;
         for (let qi = 0; qi < queryVariants.length; qi += 1) {
+          // Skip basic fallback variant if the rich variant already succeeded
+          if (qi === 2 && succeededAny) continue;
           try {
             const convRes = await axios.get(convPath, {
               params: queryVariants[qi],
               timeout: 15_000,
             });
+            succeededAny = true;
             const list: any[] = Array.isArray(convRes.data?.data) ? convRes.data.data : [];
             for (const item of list) {
               if (item?.id && !threadMap.has(String(item.id))) {
@@ -112,7 +129,7 @@ export async function syncCompanyOmnichannelMessages(companyId: string): Promise
             if (qi === 0) primaryError = qErr;
           }
         }
-        if (primaryError && threadMap.size === 0) {
+        if (primaryError && !succeededAny && threadMap.size === 0) {
           throw primaryError;
         }
 
@@ -226,105 +243,75 @@ export async function syncCompanyOmnichannelMessages(companyId: string): Promise
               result.messagesSynced += 1;
             } else {
               // Record outbound echo sent from Instagram app so full DM history appears in CRM
-              const [ident] = await db
-                .select({ contactId: contactIdentities.contactId })
-                .from(contactIdentities)
-                .where(
-                  and(
-                    eq(contactIdentities.companyId, companyId),
-                    eq(contactIdentities.channel, 'INSTAGRAM'),
-                    eq(contactIdentities.externalId, peerId)
-                  )
-                )
-                .limit(1);
-
-              let contactId = ident?.contactId;
-              if (!contactId) {
-                contactId = crypto.randomUUID();
-                const displayName = peerName || (peerUsername ? `@${peerUsername}` : `Instagram ${peerId.slice(-6)}`);
-                await db.insert(contacts).values({
-                  id: contactId,
-                  companyId,
-                  namaLengkap: displayName,
-                  namaPanggilan: peerUsername || peerName || null,
-                  tags: 'Inbound INSTAGRAM',
-                  createdAt: msgDate,
-                  updatedAt: msgDate,
-                });
-                await db.insert(contactIdentities).values({
-                  id: crypto.randomUUID(),
-                  companyId,
-                  contactId,
-                  channel: 'INSTAGRAM',
-                  externalId: peerId,
-                  handle: peerUsername || null,
-                  createdAt: msgDate,
-                });
-              }
-
-              const [existingConv] = await db
-                .select()
-                .from(conversations)
-                .where(
-                  and(
-                    eq(conversations.companyId, companyId),
-                    eq(conversations.contactId, contactId),
-                    eq(conversations.channel, 'INSTAGRAM'),
-                    eq(conversations.channelAccountId, acc.id)
-                  )
-                )
-                .limit(1);
-
-              let convId = existingConv?.id;
-              if (!convId) {
-                convId = crypto.randomUUID();
-                await db.insert(conversations).values({
-                  id: convId,
-                  companyId,
-                  contactId,
-                  channel: 'INSTAGRAM',
-                  channelAccountId: acc.id,
-                  externalThreadId: threadId || null,
-                  pushName: peerName || peerUsername || null,
-                  status: 'OPEN',
-                  lastMessage: displayBody,
-                  lastMessageAt: msgDate,
-                  unreadCount: 0,
-                  createdAt: msgDate,
-                  updatedAt: msgDate,
-                });
-              } else if (!existingConv.lastMessageAt || msgDate.getTime() >= new Date(existingConv.lastMessageAt).getTime()) {
-                await db
-                  .update(conversations)
-                  .set({
-                    lastMessage: displayBody,
-                    lastMessageAt: msgDate,
-                    externalThreadId: threadId || existingConv.externalThreadId,
-                    updatedAt: new Date(),
-                  })
-                  .where(eq(conversations.id, convId));
-              }
-
-              await db.insert(chatMessages).values({
-                id: crypto.randomUUID(),
-                companyId,
-                conversationId: convId,
-                contactId,
-                direction: 'OUTBOUND',
-                messageType: mediaUrl ? 'MEDIA' : 'TEXT',
+              const echoRes = await upsertOutboundChannelEcho({
                 channel: 'INSTAGRAM',
+                channelAccountId: acc.id,
+                externalPeerId: peerId,
+                peerName: peerName || (peerUsername ? `@${peerUsername}` : null),
+                peerHandle: peerUsername || null,
                 externalMessageId: msgId,
+                externalThreadId: threadId || null,
                 body: displayBody,
                 mediaUrl,
                 mediaType,
-                status: 'DELIVERED',
-                ackStatus: 2,
                 createdAt: msgDate,
               });
-              liveEvents.emit('conversations:update', { conversationId: convId, channel: 'INSTAGRAM', companyId });
-              result.messagesSynced += 1;
+              if (echoRes.inserted) {
+                result.messagesSynced += 1;
+              }
             }
           }
+        }
+
+        // Also sync recent Instagram post comments (best-effort) so Comments inbox stays fresh
+        try {
+          const selfHandle = acc.name.replace(/^@/, '').trim().toLowerCase();
+          const mediaRes = await axios.get(`${graphBase}/${encodeURIComponent(acc.accountId)}/media`, {
+            params: {
+              fields: 'id,caption,comments{id,text,username,timestamp}',
+              limit: 8,
+              access_token: token,
+            },
+            timeout: 10_000,
+          });
+          for (const m of mediaRes.data?.data || []) {
+            for (const c of m?.comments?.data || []) {
+              const cid = String(c?.id || '').trim();
+              const ctext = String(c?.text || '').trim();
+              const cuser = String(c?.username || '').trim();
+              if (!cid || !ctext) continue;
+              if (cuser && selfHandle && cuser.toLowerCase() === selfHandle) continue;
+              const dupComment = await db
+                .select({ id: socialComments.id })
+                .from(socialComments)
+                .where(
+                  and(
+                    eq(socialComments.companyId, companyId),
+                    eq(socialComments.externalCommentId, cid)
+                  )
+                )
+                .limit(1);
+              if (!dupComment[0]) {
+                await db.insert(socialComments).values({
+                  id: crypto.randomUUID(),
+                  companyId,
+                  channel: 'INSTAGRAM',
+                  channelAccountId: acc.id,
+                  postId: String(m.id),
+                  postCaption: m.caption ? String(m.caption).slice(0, 160) : null,
+                  externalCommentId: cid,
+                  authorName: cuser || 'Instagram User',
+                  authorHandle: cuser ? `@${cuser}` : null,
+                  content: ctext,
+                  status: 'PENDING',
+                  createdAt: c.timestamp ? new Date(c.timestamp) : new Date(),
+                });
+                result.commentsSynced += 1;
+              }
+            }
+          }
+        } catch {
+          // ignore if instagram_manage_comments is not granted on this token
         }
       } else if (acc.channel === 'FACEBOOK') {
         const convRes = await axios.get(

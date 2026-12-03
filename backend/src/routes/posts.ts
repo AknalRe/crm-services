@@ -79,6 +79,7 @@ function resolveScheduledPostType(
   if (channel === 'WHATSAPP') return 'WA_POST';
   if (channel === 'INSTAGRAM') {
     if (reqType === 'STORY' || reqType === 'IG_STORY') return 'STORY';
+    if (reqType === 'REELS' || reqType === 'REEL') return 'REELS';
     return 'FEED';
   }
   if (channel !== 'WHATSAPP_STATUS') return 'FEED';
@@ -311,7 +312,12 @@ export default async function postsRouter(fastify: FastifyInstance) {
 
       if (publishNow || scheduledAt.getTime() <= Date.now()) {
         try {
-          const published = await PostService.publishChannelPost(inserted.id);
+          const reqProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+          const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+          const reqPrefixRaw = String(req.headers['x-forwarded-prefix'] || '').split(',')[0].trim();
+          const reqPrefix = reqPrefixRaw && /^\/app\/[^/]+/i.test(reqPrefixRaw) ? reqPrefixRaw.replace(/\/+$/, '') : '';
+          const reqPublicBaseUrl = reqHost ? `${reqProto}://${reqHost}${reqPrefix}` : undefined;
+          const published = await PostService.publishChannelPost(inserted.id, reqPublicBaseUrl);
           return reply.status(201).send({
             success: true,
             data: serializeScheduledPost(published),
@@ -441,7 +447,12 @@ export default async function postsRouter(fastify: FastifyInstance) {
       if (!post) {
         return reply.status(404).send({ success: false, error: 'Postingan tidak ditemukan' });
       }
-      const published = await PostService.publishChannelPost(req.params.id);
+      const reqProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+      const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+      const reqPrefixRaw = String(req.headers['x-forwarded-prefix'] || '').split(',')[0].trim();
+      const reqPrefix = reqPrefixRaw && /^\/app\/[^/]+/i.test(reqPrefixRaw) ? reqPrefixRaw.replace(/\/+$/, '') : '';
+      const reqPublicBaseUrl = reqHost ? `${reqProto}://${reqHost}${reqPrefix}` : undefined;
+      const published = await PostService.publishChannelPost(req.params.id, reqPublicBaseUrl);
       return reply.send({ success: true, data: serializeScheduledPost(published) });
     } catch (error: any) {
       return reply.status(error?.statusCode || 400).send({

@@ -12,9 +12,10 @@ import { applyCommentAutomations } from './comments';
 import {
   OmnichannelType,
   upsertInboundChannelMessage,
+  upsertOutboundChannelEcho,
 } from '../services/channel.service';
 import { callService } from '../services/call.service';
-import { syncCompanyOmnichannelMessages } from '../services/omnichannelSync.service';
+import { getInstagramGraphBaseUrl, syncCompanyOmnichannelMessages } from '../services/omnichannelSync.service';
 
 const ALLOWED_CHANNELS = new Set<OmnichannelType>([
   'WHATSAPP_CLOUD',
@@ -336,39 +337,90 @@ export default async function channelsRouter(fastify: FastifyInstance) {
         // 1. Messenger / Instagram Messaging Events
         const messagingList: any[] = Array.isArray(entry.messaging) ? entry.messaging : [];
         for (const ev of messagingList) {
-          if (ev.message?.is_echo) continue;
-          const senderId = String(ev.sender?.id || '');
-          if (!senderId || senderId === account.accountId) continue;
-
           const text = String(ev.message?.text || '').trim();
           const firstAttachment = Array.isArray(ev.message?.attachments)
             ? ev.message.attachments[0]
             : null;
           const mediaUrl = firstAttachment?.payload?.url || null;
           const mediaType = firstAttachment?.type || null;
-          const displayBody = text || (mediaType ? `[${mediaType.toUpperCase()}]` : '');
+          const storyUrl = ev.message?.reply_to?.story?.url || null;
+          const displayBody =
+            text ||
+            (storyUrl ? '[Balasan Story Instagram]' : mediaType ? `[${String(mediaType).toUpperCase()}]` : '');
           if (!displayBody) continue;
+
+          // Record outbound echoes sent directly from the Instagram/Messenger mobile app
+          if (ev.message?.is_echo) {
+            const peerId = String(ev.recipient?.id || '').trim();
+            if (!peerId || peerId === account.accountId) continue;
+            await runWithCompany(account.companyId, () =>
+              upsertOutboundChannelEcho({
+                channel: channelGuess,
+                channelAccountId: account.id,
+                externalPeerId: peerId,
+                externalMessageId: ev.message?.mid || null,
+                body: displayBody,
+                mediaUrl,
+                mediaType,
+                createdAt: ev.timestamp ? new Date(Number(ev.timestamp)) : new Date(),
+              })
+            );
+            continue;
+          }
+
+          const senderId = String(ev.sender?.id || '').trim();
+          if (!senderId || senderId === account.accountId) continue;
+
+          // Best-effort resolve sender display name / @username for Instagram & Facebook DMs
+          let senderName: string | null = null;
+          let senderHandle: string | null = null;
+          if (account.accessToken && (channelGuess === 'INSTAGRAM' || channelGuess === 'FACEBOOK')) {
+            try {
+              const graphBase =
+                channelGuess === 'INSTAGRAM'
+                  ? getInstagramGraphBaseUrl(account.accessToken)
+                  : 'https://graph.facebook.com/v21.0';
+              const fields = channelGuess === 'INSTAGRAM' ? 'name,username' : 'name,first_name,last_name';
+              const profRes = await axios.get(`${graphBase}/${encodeURIComponent(senderId)}`, {
+                params: { fields, access_token: account.accessToken },
+                timeout: 4_000,
+              });
+              senderHandle = String(profRes.data?.username || '').trim() || null;
+              senderName =
+                String(profRes.data?.name || '').trim() ||
+                (senderHandle ? `@${senderHandle}` : null);
+            } catch {
+              // ignore profile lookup errors (e.g. privacy restrictions)
+            }
+          }
 
           await runWithCompany(account.companyId, () =>
             upsertInboundChannelMessage({
               channel: channelGuess,
               channelAccountId: account.id,
               externalSenderId: senderId,
+              senderName,
+              senderHandle,
               externalMessageId: ev.message?.mid || null,
+              contextTitle: storyUrl ? 'Balasan Story Instagram' : undefined,
               body: displayBody,
-              mediaUrl,
-              mediaType,
+              mediaUrl: mediaUrl || storyUrl,
+              mediaType: mediaType || (storyUrl ? 'image' : null),
+              createdAt: ev.timestamp ? new Date(Number(ev.timestamp)) : new Date(),
             })
           );
         }
 
         // 2. Instagram / Facebook / Threads Comments & Mentions (changes array)
         const changes: any[] = Array.isArray(entry.changes) ? entry.changes : [];
+        const selfHandleLower = account.name.replace(/^@/, '').trim().toLowerCase();
         for (const ch of changes) {
           const val = ch.value || {};
           const text = String(val.text || val.message || '').trim();
           const senderId = String(val.from?.id || val.user_id || '');
+          const fromUsername = String(val.from?.username || val.username || '').trim();
           if (!text || !senderId || senderId === account.accountId) continue;
+          if (fromUsername && selfHandleLower && fromUsername.toLowerCase() === selfHandleLower) continue;
 
           const extCommentId = String(val.id || val.comment_id || '');
 
@@ -377,8 +429,8 @@ export default async function channelsRouter(fastify: FastifyInstance) {
               channel: channelGuess,
               channelAccountId: account.id,
               externalSenderId: senderId,
-              senderName: val.from?.name || val.from?.username || null,
-              senderHandle: val.from?.username || val.username || null,
+              senderName: val.from?.name || (fromUsername ? `@${fromUsername}` : null),
+              senderHandle: fromUsername || null,
               externalMessageId: extCommentId || null,
               externalThreadId: val.id || val.media?.id || null,
               contextTitle: ch.field ? `Interaksi ${ch.field}` : undefined,
@@ -409,8 +461,8 @@ export default async function channelsRouter(fastify: FastifyInstance) {
             if (!existingComment) {
               const postId =
                 String(val.media?.id || val.post_id || val.parent_id || '').trim() || null;
-              const authorName = val.from?.name || val.from?.username || null;
-              const authorHandle = val.from?.username || val.username || null;
+              const authorName = val.from?.name || fromUsername || 'Instagram User';
+              const authorHandle = fromUsername ? `@${fromUsername.replace(/^@/, '')}` : null;
               const [insertedComment] = await db
                 .insert(socialComments)
                 .values({
@@ -424,7 +476,7 @@ export default async function channelsRouter(fastify: FastifyInstance) {
                   authorName,
                   authorHandle,
                   content: text,
-                  status: 'UNREPLIED',
+                  status: 'PENDING',
                   createdAt: new Date(),
                 })
                 .returning();
@@ -924,6 +976,9 @@ export default async function channelsRouter(fastify: FastifyInstance) {
         if (refMatch) appPrefix = refMatch[1];
       }
       const baseUrl = (config.meta.publicBaseUrl || `${proto}://${host}${appPrefix}`).replace(/\/+$/, '');
+      if (/^https:\/\//i.test(baseUrl) && !/^https:\/\/(localhost|127\.0\.0\.1)/i.test(baseUrl)) {
+        upsertSystemSetting('public_base_url', baseUrl).catch(() => {});
+      }
       const callbackUrl = `${baseUrl}/api/channels/oauth/callback`;
       let companySlug = '';
       try {

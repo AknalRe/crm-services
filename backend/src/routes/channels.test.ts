@@ -4,6 +4,8 @@ import Fastify from 'fastify';
 import type { AuthUserSession } from './auth';
 import channelsRouter from './channels';
 import { licenseService } from '../services/license.service';
+import { formatMetaGraphError } from '../services/channel.service';
+import { createSignedMediaFetchUrl } from './media';
 
 const ADMIN_SESSION: AuthUserSession = {
   id: 'admin-1',
@@ -140,3 +142,37 @@ test('channelsRouter /oauth/start uses Meta Instagram Unified Login config 11255
     else process.env.INSTAGRAM_CONFIG_ID = prevIgConfig;
   }
 });
+
+test('createSignedMediaFetchUrl resolves relative /api/media/files path to full public HTTPS URL for Meta Graph API', async () => {
+  const signed = await createSignedMediaFetchUrl(
+    '/api/media/files/promo-ig.jpg',
+    900,
+    'unit-test-secret-0123456789',
+    'https://crm.reneo.my.id/'
+  );
+  const parsed = new URL(signed);
+  assert.equal(parsed.origin, 'https://crm.reneo.my.id');
+  assert.equal(parsed.pathname, '/api/media/files/promo-ig.jpg');
+  assert.ok(parsed.searchParams.get('m_tok'));
+});
+
+test('formatMetaGraphError translates Instagram 24h window, token expiry, and recipient errors cleanly', () => {
+  const windowErr = formatMetaGraphError(
+    { response: { data: { error: { code: 10, error_subcode: 2534022, message: 'Message sent outside of allowed window' } } } },
+    'INSTAGRAM'
+  );
+  assert.match(windowErr, /24 jam/i);
+
+  const tokenErr = formatMetaGraphError(
+    { response: { data: { error: { code: 190, message: 'Error validating access token' } } } },
+    'INSTAGRAM'
+  );
+  assert.match(tokenErr, /kedaluwarsa|dicabut/i);
+
+  const userErr = formatMetaGraphError(
+    { response: { data: { error: { code: 100, error_user_msg: 'Aspect ratio is not supported' } } } },
+    'INSTAGRAM'
+  );
+  assert.equal(userErr, 'Aspect ratio is not supported (Meta #100)');
+});
+

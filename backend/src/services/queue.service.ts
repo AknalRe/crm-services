@@ -121,6 +121,8 @@ export const broadcastWorker = new Worker<SendMessageJobData>(
           channelAccountId,
           contactId,
           text: message,
+          mediaUrl: mediaUrl || undefined,
+          mediaType: mediaType || undefined,
         });
         sendResult = {
           success: true,
