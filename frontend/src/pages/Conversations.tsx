@@ -5605,12 +5605,21 @@ export const Conversations: React.FC<ConversationsProps> = ({
                           ch === 'WHATSAPP' && conv.wahaSession
                             ? getWahaSessionDotClass(conv.wahaSession, sessions, meta.dot)
                             : meta.dot;
+                        const sessionOrAccountLabel =
+                          ch === 'WHATSAPP'
+                            ? conv.wahaSession
+                            : conv.channelAccountName ||
+                              channelAccounts.find((a) => a.id === conv.channelAccountId)?.name ||
+                              conv.wahaSession;
                         return (
-                          <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-medium border shrink-0 ${badgeCls}`}>
+                          <span
+                            title={sessionOrAccountLabel ? `${meta.label} • ${sessionOrAccountLabel}` : meta.label}
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-medium border shrink-0 max-w-[165px] ${badgeCls}`}
+                          >
                             <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotCls}`} />
-                            <span>
+                            <span className="truncate">
                               {meta.short}
-                              {conv.wahaSession ? ` • ${conv.wahaSession}` : ''}
+                              {sessionOrAccountLabel ? ` • ${sessionOrAccountLabel}` : ''}
                             </span>
                           </span>
                         );
@@ -5784,25 +5793,40 @@ export const Conversations: React.FC<ConversationsProps> = ({
                         {!selectedConversation.isGroup && (
                           <VerifiedMetaBadge contact={selectedConversation.contact} />
                         )}
-                        <span
-                          className={`hidden sm:inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-medium border shrink-0 ${
-                            ch === 'WHATSAPP' && selectedConversation.wahaSession
-                              ? getWahaSessionBadgeClass(selectedConversation.wahaSession, sessions, channelMeta.cls)
-                              : channelMeta.cls
-                          }`}
-                        >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                              ch === 'WHATSAPP' && selectedConversation.wahaSession
-                                ? getWahaSessionDotClass(selectedConversation.wahaSession, sessions, channelMeta.dot)
-                                : channelMeta.dot
-                            }`}
-                          />
-                          <span>
-                            {channelMeta.short}
-                            {selectedConversation.wahaSession ? ` • ${selectedConversation.wahaSession}` : ''}
-                          </span>
-                        </span>
+                        {(() => {
+                          const headerSessionOrAccount =
+                            ch === 'WHATSAPP'
+                              ? selectedConversation.wahaSession
+                              : selectedConversation.channelAccountName ||
+                                channelAccounts.find((a) => a.id === selectedConversation.channelAccountId)?.name ||
+                                selectedConversation.wahaSession;
+                          return (
+                            <span
+                              title={
+                                headerSessionOrAccount
+                                  ? `${channelMeta.label} • ${headerSessionOrAccount}`
+                                  : channelMeta.label
+                              }
+                              className={`hidden sm:inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-medium border shrink-0 max-w-[180px] ${
+                                ch === 'WHATSAPP' && selectedConversation.wahaSession
+                                  ? getWahaSessionBadgeClass(selectedConversation.wahaSession, sessions, channelMeta.cls)
+                                  : channelMeta.cls
+                              }`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                  ch === 'WHATSAPP' && selectedConversation.wahaSession
+                                    ? getWahaSessionDotClass(selectedConversation.wahaSession, sessions, channelMeta.dot)
+                                    : channelMeta.dot
+                                }`}
+                              />
+                              <span className="truncate">
+                                {channelMeta.short}
+                                {headerSessionOrAccount ? ` • ${headerSessionOrAccount}` : ''}
+                              </span>
+                            </span>
+                          );
+                        })()}
                         {selectedConversation.excludeFromMetrics ? (
                           <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[9px] font-medium bg-slate-50 text-slate-600 border border-slate-200 shrink-0">
                             <EyeOff className="w-2.5 h-2.5 text-slate-400" />
@@ -5915,19 +5939,32 @@ export const Conversations: React.FC<ConversationsProps> = ({
                               : channelMeta.label}
                           </span>
                         )}
-                        {selectedConversation.wahaSession && (
-                          <span className="inline-flex items-center gap-1 text-slate-600 font-mono font-medium shrink-0">
-                            <span aria-hidden="true">•</span>
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${getWahaSessionDotClass(
-                                selectedConversation.wahaSession,
-                                sessions,
-                                channelMeta.dot
-                              )}`}
-                            />
-                            <span>{selectedConversation.wahaSession}</span>
-                          </span>
-                        )}
+                        {(() => {
+                          const subSessionOrAccount =
+                            ch === 'WHATSAPP'
+                              ? selectedConversation.wahaSession
+                              : selectedConversation.channelAccountName ||
+                                channelAccounts.find((a) => a.id === selectedConversation.channelAccountId)?.name ||
+                                selectedConversation.wahaSession;
+                          if (!subSessionOrAccount) return null;
+                          return (
+                            <span className="inline-flex items-center gap-1 text-slate-600 font-mono font-medium shrink-0">
+                              <span aria-hidden="true">•</span>
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                  ch === 'WHATSAPP' && selectedConversation.wahaSession
+                                    ? getWahaSessionDotClass(
+                                        selectedConversation.wahaSession,
+                                        sessions,
+                                        channelMeta.dot
+                                      )
+                                    : channelMeta.dot
+                                }`}
+                              />
+                              <span className="truncate max-w-[160px]">{subSessionOrAccount}</span>
+                            </span>
+                          );
+                        })()}
                         {!activePresence && selectedConversation.assignedAgentName && !isExcludedConv && (
                           <span className="lg:hidden text-slate-600 font-medium truncate">
                             • {selectedConversation.assignedAgentName}
@@ -6128,8 +6165,19 @@ export const Conversations: React.FC<ConversationsProps> = ({
                           />
                           <div className="absolute right-0 mt-1.5 w-72 max-w-[calc(100vw-1.5rem)] rounded-lg bg-white border border-gray-200 shadow-xl p-3 z-30 space-y-2.5 text-xs">
                             <div className="flex items-center justify-between gap-2 pb-2 border-b border-gray-100">
-                              <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold border ${channelMeta.cls}`}>
+                              <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold border truncate max-w-[180px] ${channelMeta.cls}`}>
                                 {channelMeta.label}
+                                {(ch === 'WHATSAPP'
+                                  ? selectedConversation.wahaSession
+                                  : selectedConversation.channelAccountName ||
+                                    channelAccounts.find((a) => a.id === selectedConversation.channelAccountId)?.name)
+                                  ? ` • ${
+                                      ch === 'WHATSAPP'
+                                        ? selectedConversation.wahaSession
+                                        : selectedConversation.channelAccountName ||
+                                          channelAccounts.find((a) => a.id === selectedConversation.channelAccountId)?.name
+                                    }`
+                                  : ''}
                               </span>
                               {selectedConversation.contact?.nomor_whatsapp && (
                                 <a
