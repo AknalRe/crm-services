@@ -232,9 +232,11 @@ export const CallSettingsPanel: React.FC<CallSettingsPanelProps> = ({ canEdit })
               className="mt-0.5 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
             />
             <div>
-              <span className="font-semibold text-gray-900 block">Auto-Kirim CSAT Pasca-Panggilan</span>
+              <span className="font-semibold text-gray-900 block">
+                Auto-Kirim Tautan Penilaian Panggilan WhatsApp Native
+              </span>
               <span className="text-[11px] text-gray-500">
-                Kirim tautan survei CSAT ke chat otomatis setelah panggilan WhatsApp Native selesai atau jika penilaian halaman panggilan belum diisi.
+                Panggilan suara &amp; video web langsung menampilkan penilaian di halaman web panggilan. Opsi ini hanya mengirim tautan penilaian panggilan ke chat setelah panggilan WhatsApp Native berakhir.
               </span>
             </div>
           </label>
@@ -364,6 +366,196 @@ export const CallSettingsPanel: React.FC<CallSettingsPanelProps> = ({ canEdit })
               Variabel: {'{nama}'}
             </p>
           </div>
+        </div>
+
+        <div className="border-t border-gray-200 pt-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="font-semibold text-gray-900">
+                Survei Penilaian Panggilan (Terpisah dari CSAT Chat)
+              </h4>
+              <p className="text-[11px] text-gray-500">
+                Kriteria dan pesan yang tampil di halaman web penilaian setelah panggilan suara atau video call berakhir.
+              </p>
+            </div>
+            {canEdit && form.feedbackSurvey && (
+              <button
+                type="button"
+                onClick={() => {
+                  const survey = form.feedbackSurvey!;
+                  const nextKey = `aspek_${Date.now().toString(36)}`;
+                  setForm({
+                    ...form,
+                    feedbackSurvey: {
+                      ...survey,
+                      criteria: [
+                        ...survey.criteria,
+                        {
+                          key: nextKey,
+                          label: 'Aspek Baru',
+                          description: '',
+                          required: false,
+                          isActive: true,
+                        },
+                      ],
+                    },
+                  });
+                }}
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 text-xs font-medium cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Tambah Kriteria
+              </button>
+            )}
+          </div>
+
+          {form.feedbackSurvey && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-gray-700 mb-1">
+                    Kalimat Pembuka Penilaian
+                  </label>
+                  <input
+                    type="text"
+                    disabled={!canEdit}
+                    value={form.feedbackSurvey.greetingText}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        feedbackSurvey: {
+                          ...form.feedbackSurvey!,
+                          greetingText: e.target.value,
+                        },
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs focus:outline-none focus:border-indigo-500 disabled:bg-gray-50"
+                  />
+                </div>
+                <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-gray-200 bg-slate-50 cursor-pointer self-end">
+                  <input
+                    type="checkbox"
+                    disabled={!canEdit}
+                    checked={form.feedbackSurvey.requireFeedbackOnLow}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        feedbackSurvey: {
+                          ...form.feedbackSurvey!,
+                          requireFeedbackOnLow: e.target.checked,
+                        },
+                      })
+                    }
+                    className="mt-0.5 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <div>
+                    <span className="font-medium text-gray-900 block">
+                      Wajibkan Komentar Jika Skor Rendah (1 - 2)
+                    </span>
+                    <span className="text-[11px] text-gray-500">
+                      Meminta pelanggan menuliskan alasan jika rata-rata nilai panggilan 2 atau kurang.
+                    </span>
+                  </div>
+                </label>
+              </div>
+
+              <div className="space-y-2">
+                {form.feedbackSurvey.criteria.map((crit, idx) => (
+                  <div
+                    key={crit.key}
+                    className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center p-2.5 rounded-lg bg-slate-50 border border-gray-200"
+                  >
+                    <input
+                      type="text"
+                      disabled={!canEdit}
+                      value={crit.label}
+                      onChange={(e) => {
+                        const next = form.feedbackSurvey!.criteria.map((c, i) =>
+                          i === idx ? { ...c, label: e.target.value } : c
+                        );
+                        setForm({
+                          ...form,
+                          feedbackSurvey: { ...form.feedbackSurvey!, criteria: next },
+                        });
+                      }}
+                      placeholder="Nama kriteria (mis. Kualitas Suara / Video)"
+                      className="md:col-span-4 h-8 px-2.5 rounded border border-gray-300 bg-white text-xs focus:outline-none focus:border-indigo-500"
+                    />
+                    <input
+                      type="text"
+                      disabled={!canEdit}
+                      value={crit.description || ''}
+                      onChange={(e) => {
+                        const next = form.feedbackSurvey!.criteria.map((c, i) =>
+                          i === idx ? { ...c, description: e.target.value } : c
+                        );
+                        setForm({
+                          ...form,
+                          feedbackSurvey: { ...form.feedbackSurvey!, criteria: next },
+                        });
+                      }}
+                      placeholder="Deskripsi singkat (opsional)"
+                      className="md:col-span-4 h-8 px-2.5 rounded border border-gray-300 bg-white text-xs focus:outline-none focus:border-indigo-500"
+                    />
+                    <label className="md:col-span-2 inline-flex items-center gap-1.5 text-[11px] text-gray-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        disabled={!canEdit}
+                        checked={crit.required}
+                        onChange={(e) => {
+                          const next = form.feedbackSurvey!.criteria.map((c, i) =>
+                            i === idx ? { ...c, required: e.target.checked } : c
+                          );
+                          setForm({
+                            ...form,
+                            feedbackSurvey: { ...form.feedbackSurvey!, criteria: next },
+                          });
+                        }}
+                        className="rounded border-gray-300 text-indigo-600"
+                      />
+                      Wajib
+                    </label>
+                    <div className="md:col-span-2 flex items-center justify-end gap-2">
+                      <label className="inline-flex items-center gap-1 text-[11px] text-gray-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          disabled={!canEdit}
+                          checked={crit.isActive}
+                          onChange={(e) => {
+                            const next = form.feedbackSurvey!.criteria.map((c, i) =>
+                              i === idx ? { ...c, isActive: e.target.checked } : c
+                            );
+                            setForm({
+                              ...form,
+                              feedbackSurvey: { ...form.feedbackSurvey!, criteria: next },
+                            });
+                          }}
+                          className="rounded border-gray-300 text-indigo-600"
+                        />
+                        Aktif
+                      </label>
+                      {canEdit && form.feedbackSurvey!.criteria.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = form.feedbackSurvey!.criteria.filter((_, i) => i !== idx);
+                            setForm({
+                              ...form,
+                              feedbackSurvey: { ...form.feedbackSurvey!, criteria: next },
+                            });
+                          }}
+                          title="Hapus kriteria"
+                          className="h-8 w-8 rounded border border-gray-200 bg-white hover:bg-rose-50 hover:text-rose-600 text-gray-500 inline-flex items-center justify-center cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="border-t border-gray-200 pt-4 space-y-2.5">

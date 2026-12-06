@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { EventEmitter } from 'events';
 import axios from 'axios';
-import { and, desc, eq, gte, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, or } from 'drizzle-orm';
 import { db } from '../db';
 import {
   callPermissions,
@@ -12,19 +12,12 @@ import {
   contactIdentities,
   contacts,
   conversations,
-  csatResponses,
 } from '../db/schema';
 import { config } from '../config';
 import { liveEvents } from './events.service';
 import { OmnichannelType, sendOutboundChannelMessage } from './channel.service';
-import { resolveWhatsAppTarget, sendCsatCtaForConversation } from './csatSender.service';
-import {
-  buildCsatSnapshot,
-  computeCsatSubmission,
-  parseCsatSurveyConfig,
-  renderCsatTexts,
-  resolveCsatProfileForConversation,
-} from './csat.service';
+import { resolveWhatsAppTarget } from './csatSender.service';
+import { parseCsatSurveyConfig, resolveCsatProfileForConversation } from './csat.service';
 import { fromWahaChatId, normalizePhoneNumber } from './phone.utils';
 import { getActiveCompanyId, getCompanySettingMap, upsertCompanySetting } from './tenantContext';
 import { isPrivateOrInternalUrl, wahaService } from './waha.service';
@@ -48,6 +41,25 @@ export interface CallIceServer {
   credential?: string;
 }
 
+export interface CallFeedbackCriterion {
+  key: string;
+  label: string;
+  description?: string;
+  required: boolean;
+  isActive: boolean;
+}
+
+export interface CallFeedbackSurveyConfig {
+  greetingText: string;
+  feedbackPlaceholder: string;
+  submitButtonText: string;
+  thankYouTitle: string;
+  thankYouMessage: string;
+  requireFeedbackOnLow: boolean;
+  scaleLabels: Record<string, string>;
+  criteria: CallFeedbackCriterion[];
+}
+
 export interface CallConfig {
   enabled: boolean;
   allowVideoCall: boolean;
@@ -60,6 +72,7 @@ export interface CallConfig {
   brandName: string;
   publicBaseUrl: string;
   autoSendCsatOnCallEnd: boolean;
+  feedbackSurvey: CallFeedbackSurveyConfig;
   iceServers: CallIceServer[];
   cloudflareTurnTokenId?: string;
   cloudflareTurnApiToken?: string;
@@ -262,6 +275,45 @@ function hasTurnEntry(servers: CallIceServer[]): boolean {
   });
 }
 
+export const DEFAULT_CALL_FEEDBACK_SURVEY: CallFeedbackSurveyConfig = {
+  greetingText: 'Bagaimana pengalaman Anda dalam panggilan ini?',
+  feedbackPlaceholder: 'Ceritakan pengalaman Anda (opsional)',
+  submitButtonText: 'Kirim Penilaian',
+  thankYouTitle: 'Terima kasih, penilaian Anda sudah kami terima.',
+  thankYouMessage: 'Masukan Anda membantu kami meningkatkan kualitas panggilan layanan.',
+  requireFeedbackOnLow: false,
+  scaleLabels: {
+    '1': 'Sangat Buruk',
+    '2': 'Kurang Baik',
+    '3': 'Cukup',
+    '4': 'Baik',
+    '5': 'Sangat Baik',
+  },
+  criteria: [
+    {
+      key: 'audio_video_quality',
+      label: 'Kualitas Suara / Video',
+      description: 'Kejernihan audio, video, dan kelancaran sambungan',
+      required: true,
+      isActive: true,
+    },
+    {
+      key: 'agent_hospitality',
+      label: 'Keramahan Agen',
+      description: 'Kesopanan dan empati agen selama panggilan',
+      required: true,
+      isActive: true,
+    },
+    {
+      key: 'solution_clarity',
+      label: 'Kejelasan Solusi',
+      description: 'Seberapa jelas jawaban atau solusi yang diberikan',
+      required: false,
+      isActive: true,
+    },
+  ],
+};
+
 export const DEFAULT_CALL_CONFIG: CallConfig = {
   enabled: true,
   allowVideoCall: true,
@@ -277,6 +329,7 @@ export const DEFAULT_CALL_CONFIG: CallConfig = {
   brandName: '',
   publicBaseUrl: '',
   autoSendCsatOnCallEnd: true,
+  feedbackSurvey: DEFAULT_CALL_FEEDBACK_SURVEY,
   iceServers: DEFAULT_ICE_SERVERS,
 };
 
@@ -318,6 +371,133 @@ export function sanitizeIceServers(raw: unknown): CallIceServer[] {
     cleaned.push(entry);
   }
   return cleaned.length > 0 ? cleaned : DEFAULT_ICE_SERVERS.map((s) => ({ ...s }));
+}
+
+function sanitizeCallFeedbackSurvey(raw: unknown): CallFeedbackSurveyConfig {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {};
+  const rawScale = obj.scaleLabels && typeof obj.scaleLabels === 'object' ? obj.scaleLabels : {};
+  const scaleLabels: Record<string, string> = {};
+  for (const k of ['1', '2', '3', '4', '5']) {
+    const val = typeof rawScale[k] === 'string' ? rawScale[k].trim() : '';
+    scaleLabels[k] = val || DEFAULT_CALL_FEEDBACK_SURVEY.scaleLabels[k];
+  }
+
+  let criteria: CallFeedbackCriterion[] = [];
+  if (Array.isArray(obj.criteria)) {
+    const seen = new Set<string>();
+    for (const item of obj.criteria) {
+      if (!item || typeof item !== 'object') continue;
+      const rawKey = String(item.key || item.label || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+      const label = String(item.label || '').trim();
+      if (!rawKey || !label || seen.has(rawKey)) continue;
+      seen.add(rawKey);
+      criteria.push({
+        key: rawKey,
+        label: label.slice(0, 80),
+        description:
+          typeof item.description === 'string' && item.description.trim()
+            ? item.description.trim().slice(0, 160)
+            : undefined,
+        required: Boolean(item.required),
+        isActive: item.isActive !== false,
+      });
+    }
+  }
+  if (criteria.length === 0) {
+    criteria = DEFAULT_CALL_FEEDBACK_SURVEY.criteria.map((c) => ({ ...c }));
+  }
+
+  return {
+    greetingText:
+      typeof obj.greetingText === 'string' && obj.greetingText.trim()
+        ? obj.greetingText.trim().slice(0, 200)
+        : DEFAULT_CALL_FEEDBACK_SURVEY.greetingText,
+    feedbackPlaceholder:
+      typeof obj.feedbackPlaceholder === 'string' && obj.feedbackPlaceholder.trim()
+        ? obj.feedbackPlaceholder.trim().slice(0, 160)
+        : DEFAULT_CALL_FEEDBACK_SURVEY.feedbackPlaceholder,
+    submitButtonText:
+      typeof obj.submitButtonText === 'string' && obj.submitButtonText.trim()
+        ? obj.submitButtonText.trim().slice(0, 60)
+        : DEFAULT_CALL_FEEDBACK_SURVEY.submitButtonText,
+    thankYouTitle:
+      typeof obj.thankYouTitle === 'string' && obj.thankYouTitle.trim()
+        ? obj.thankYouTitle.trim().slice(0, 160)
+        : DEFAULT_CALL_FEEDBACK_SURVEY.thankYouTitle,
+    thankYouMessage:
+      typeof obj.thankYouMessage === 'string' && obj.thankYouMessage.trim()
+        ? obj.thankYouMessage.trim().slice(0, 300)
+        : DEFAULT_CALL_FEEDBACK_SURVEY.thankYouMessage,
+    requireFeedbackOnLow: Boolean(obj.requireFeedbackOnLow),
+    scaleLabels,
+    criteria,
+  };
+}
+
+export function computeCallFeedbackSubmission(params: {
+  survey: CallFeedbackSurveyConfig;
+  criteriaScores?: Record<string, unknown>;
+  fallbackRating?: unknown;
+  comment?: string | null;
+}): {
+  rating: number;
+  overallScore: number;
+  normalizedScores: Record<string, number>;
+  details: Array<{ key: string; label: string; score: number }>;
+} {
+  const activeCriteria = params.survey.criteria.filter((c) => c.isActive !== false);
+  const normalizedScores: Record<string, number> = {};
+  const details: Array<{ key: string; label: string; score: number }> = [];
+
+  if (params.criteriaScores && typeof params.criteriaScores === 'object') {
+    for (const crit of activeCriteria) {
+      const raw = params.criteriaScores[crit.key];
+      if (raw === undefined || raw === null || raw === '') {
+        if (crit.required) {
+          throw new Error(`Penilaian untuk aspek "${crit.label}" wajib diisi (1 - 5).`);
+        }
+        continue;
+      }
+      const num = Number(raw);
+      if (!Number.isInteger(num) || num < 1 || num > 5) {
+        throw new Error(`Nilai untuk aspek "${crit.label}" harus berupa angka 1 sampai 5.`);
+      }
+      normalizedScores[crit.key] = num;
+      details.push({ key: crit.key, label: crit.label, score: num });
+    }
+  } else if (activeCriteria.some((c) => c.required) && params.fallbackRating === undefined) {
+    throw new Error('Mohon isi semua kriteria penilaian panggilan yang wajib.');
+  }
+
+  let overallScore: number;
+  let rating: number;
+  if (details.length > 0) {
+    const sum = details.reduce((acc, d) => acc + d.score, 0);
+    overallScore = Math.round((sum / details.length) * 10) / 10;
+    rating = Math.min(5, Math.max(1, Math.round(overallScore)));
+  } else {
+    const num = Math.round(Number(params.fallbackRating));
+    if (!Number.isFinite(num) || num < 1 || num > 5) {
+      throw new Error('Nilai pengalaman panggilan harus antara 1 sampai 5 bintang.');
+    }
+    overallScore = num;
+    rating = num;
+  }
+
+  if (params.survey.requireFeedbackOnLow && overallScore <= 2 && !String(params.comment || '').trim()) {
+    throw new Error('Mohon tuliskan alasan penilaian Anda agar kami dapat memperbaikinya.');
+  }
+
+  return {
+    rating,
+    overallScore,
+    normalizedScores,
+    details,
+  };
 }
 
 export function sanitizeCallConfig(raw: unknown): CallConfig {
@@ -374,6 +554,7 @@ export function sanitizeCallConfig(raw: unknown): CallConfig {
       typeof obj.autoSendCsatOnCallEnd === 'boolean'
         ? obj.autoSendCsatOnCallEnd
         : DEFAULT_CALL_CONFIG.autoSendCsatOnCallEnd,
+    feedbackSurvey: sanitizeCallFeedbackSurvey(obj.feedbackSurvey),
     iceServers: sanitizeIceServers(obj.iceServers),
     cloudflareTurnTokenId:
       typeof obj.cloudflareTurnTokenId === 'string' ? obj.cloudflareTurnTokenId.trim() : '',
@@ -410,6 +591,8 @@ export interface CallAnalyticsInputRow {
   agentName: string | null;
   contactName: string;
   feedbackRating: number | null;
+  feedbackOverallScore?: number | null;
+  criteriaDetails?: Array<{ key: string; label: string; score: number }>;
   feedbackComment: string | null;
   feedbackSubmittedAt: Date | null;
   startedAt: Date;
@@ -443,10 +626,15 @@ export function buildCallAnalytics(rows: CallAnalyticsInputRow[], excludedCount 
   const ratedRows = rows.filter(
     (r) => typeof r.feedbackRating === 'number' && r.feedbackRating >= 1 && r.feedbackRating <= 5
   );
+  const effectiveScore = (r: CallAnalyticsInputRow) =>
+    typeof r.feedbackOverallScore === 'number' && r.feedbackOverallScore >= 1 && r.feedbackOverallScore <= 5
+      ? r.feedbackOverallScore
+      : (r.feedbackRating as number);
+
   const distribution: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
   for (const r of ratedRows) distribution[r.feedbackRating as number] += 1;
   const avgRating = ratedRows.length
-    ? roundOne(ratedRows.reduce((s, r) => s + (r.feedbackRating as number), 0) / ratedRows.length)
+    ? roundOne(ratedRows.reduce((s, r) => s + effectiveScore(r), 0) / ratedRows.length)
     : null;
 
   const byChannelMap = new Map<
@@ -457,14 +645,48 @@ export function buildCallAnalytics(rows: CallAnalyticsInputRow[], excludedCount 
     string,
     { agentName: string; count: number; answered: number; ratingSum: number; ratingCount: number }
   >();
+  const byMediaTypeMap = {
+    VOICE: { count: 0, answered: 0, ratingSum: 0, ratingCount: 0 },
+    VIDEO: { count: 0, answered: 0, ratingSum: 0, ratingCount: 0 },
+  };
+  const byCriteriaMap = new Map<
+    string,
+    { key: string; label: string; scoreSum: number; count: number }
+  >();
 
   for (const r of rows) {
+    const hasRating = typeof r.feedbackRating === 'number' && r.feedbackRating >= 1 && r.feedbackRating <= 5;
+    const score = hasRating ? effectiveScore(r) : 0;
+
+    const mt = r.mediaType === 'VIDEO' ? 'VIDEO' : 'VOICE';
+    byMediaTypeMap[mt].count += 1;
+    if (r.answeredAt) byMediaTypeMap[mt].answered += 1;
+    if (hasRating) {
+      byMediaTypeMap[mt].ratingSum += score;
+      byMediaTypeMap[mt].ratingCount += 1;
+    }
+
+    if (Array.isArray(r.criteriaDetails)) {
+      for (const detail of r.criteriaDetails) {
+        if (!detail || !detail.key || typeof detail.score !== 'number') continue;
+        const existing = byCriteriaMap.get(detail.key) || {
+          key: detail.key,
+          label: detail.label || detail.key,
+          scoreSum: 0,
+          count: 0,
+        };
+        existing.scoreSum += detail.score;
+        existing.count += 1;
+        byCriteriaMap.set(detail.key, existing);
+      }
+    }
+
     const ch = (r.channel || 'WHATSAPP').toUpperCase();
     const c = byChannelMap.get(ch) || { channel: ch, count: 0, answered: 0, ratingSum: 0, ratingCount: 0 };
     c.count += 1;
     if (r.answeredAt) c.answered += 1;
-    if (typeof r.feedbackRating === 'number') {
-      c.ratingSum += r.feedbackRating;
+    if (hasRating) {
+      c.ratingSum += score;
       c.ratingCount += 1;
     }
     byChannelMap.set(ch, c);
@@ -480,8 +702,8 @@ export function buildCallAnalytics(rows: CallAnalyticsInputRow[], excludedCount 
       };
       a.count += 1;
       if (r.answeredAt) a.answered += 1;
-      if (typeof r.feedbackRating === 'number') {
-        a.ratingSum += r.feedbackRating;
+      if (hasRating) {
+        a.ratingSum += score;
         a.ratingCount += 1;
       }
       byAgentMap.set(agentName, a);
@@ -505,14 +727,24 @@ export function buildCallAnalytics(rows: CallAnalyticsInputRow[], excludedCount 
     answerRate: total ? roundOne((answeredRows.length / total) * 100) : 0,
     inbound: rows.filter((r) => r.direction === 'INBOUND').length,
     outbound: rows.filter((r) => r.direction === 'OUTBOUND').length,
-    voiceCount: rows.filter((r) => r.mediaType === 'VOICE').length,
-    videoCount: rows.filter((r) => r.mediaType === 'VIDEO').length,
+    voiceCount: byMediaTypeMap.VOICE.count,
+    videoCount: byMediaTypeMap.VIDEO.count,
     totalDurationSec,
     avgDurationSec: answeredRows.length ? Math.round(totalDurationSec / answeredRows.length) : 0,
     feedbackCount: ratedRows.length,
     feedbackRate: answeredRows.length ? roundOne((ratedRows.length / answeredRows.length) * 100) : 0,
     avgRating,
     distribution,
+    byMediaType: {
+      VOICE: finalizeGroup(byMediaTypeMap.VOICE),
+      VIDEO: finalizeGroup(byMediaTypeMap.VIDEO),
+    },
+    byCriteria: Array.from(byCriteriaMap.values()).map((item) => ({
+      key: item.key,
+      label: item.label,
+      avgScore: roundOne(item.scoreSum / item.count),
+      count: item.count,
+    })),
     byChannel: Array.from(byChannelMap.values())
       .map(finalizeGroup)
       .sort((a, b) => b.count - a.count),
@@ -534,6 +766,8 @@ export function buildCallAnalytics(rows: CallAnalyticsInputRow[], excludedCount 
         mediaType: r.mediaType,
         agentName: r.agentName,
         rating: r.feedbackRating as number,
+        overallScore: effectiveScore(r),
+        criteriaDetails: r.criteriaDetails || [],
         comment: r.feedbackComment,
         durationSec: r.durationSec,
         submittedAt: (r.feedbackSubmittedAt || r.startedAt).toISOString(),
@@ -2218,13 +2452,16 @@ export class CallService {
       call: hydrated,
     });
     if (finalStatus === 'ENDED' && Boolean(row.answeredAt)) {
-      this.maybeAutoSendPostCallCsat(updated);
+      this.maybeSendNativeCallFeedbackLink(updated);
     }
     return hydrated;
   }
 
-  private maybeAutoSendPostCallCsat(sessionRow: typeof callSessions.$inferSelect) {
-    if (sessionRow.status !== 'ENDED' || !sessionRow.answeredAt) return;
+  private maybeSendNativeCallFeedbackLink(sessionRow: typeof callSessions.$inferSelect) {
+    // Web calls (WEBRTC_ROOM) display feedback directly on the /call page; only native WhatsApp calls need a chat link.
+    if (sessionRow.provider !== 'META_CLOUD' || sessionRow.status !== 'ENDED' || !sessionRow.answeredAt) {
+      return;
+    }
 
     const dispatch = async () => {
       try {
@@ -2232,7 +2469,11 @@ export class CallService {
         if (!callConfig.autoSendCsatOnCallEnd) return;
 
         const [freshCall] = await db
-          .select({ feedbackRating: callSessions.feedbackRating })
+          .select({
+            feedbackRating: callSessions.feedbackRating,
+            guestToken: callSessions.guestToken,
+            guestTokenExpiresAt: callSessions.guestTokenExpiresAt,
+          })
           .from(callSessions)
           .where(eq(callSessions.id, sessionRow.id))
           .limit(1);
@@ -2263,39 +2504,65 @@ export class CallService {
           return;
         }
 
-        const recentCutoff = new Date(Date.now() - 10 * 60 * 1000);
-        const [recentCsat] = await db
-          .select({ id: csatResponses.id })
-          .from(csatResponses)
-          .where(
-            and(
-              eq(csatResponses.conversationId, conv.id),
-              gte(csatResponses.sentAt, recentCutoff)
-            )
-          )
-          .limit(1);
-        if (recentCsat) return;
+        const now = new Date();
+        let token = freshCall?.guestToken?.trim() || '';
+        const needsToken =
+          !token ||
+          !freshCall?.guestTokenExpiresAt ||
+          freshCall.guestTokenExpiresAt.getTime() < now.getTime();
+        if (needsToken) {
+          token = token || crypto.randomBytes(18).toString('hex');
+          const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+          await db
+            .update(callSessions)
+            .set({
+              guestToken: token,
+              guestTokenExpiresAt: expiresAt,
+              updatedAt: now,
+            })
+            .where(eq(callSessions.id, sessionRow.id));
+        }
 
-        await sendCsatCtaForConversation(conv, contact, {
-          baseUrl: callConfig.publicBaseUrl || undefined,
-          triggerType: 'CALL_END',
+        const callFeedbackUrl = buildPublicCallUrl(
+          callConfig.publicBaseUrl || config.frontendUrl,
+          token
+        );
+        const nama = contact.namaPanggilan || contact.namaLengkap || 'Pelanggan';
+        const messageText = `Terima kasih sudah terhubung bersama tim kami, ${nama}. Mohon luangkan waktu sejenak untuk menilai kualitas panggilan Anda melalui tautan berikut:\n${callFeedbackUrl}`;
+
+        const out = await sendOutboundChannelMessage({
+          channel: (conv.channel || 'WHATSAPP_CLOUD') as OmnichannelType,
+          channelAccountId: conv.channelAccountId,
+          contactId: conv.contactId,
+          externalThreadId: conv.externalThreadId,
+          text: messageText,
+        });
+
+        await db.insert(chatMessages).values({
+          id: crypto.randomUUID(),
+          companyId: sessionRow.companyId,
+          conversationId: conv.id,
+          contactId: conv.contactId,
+          direction: 'OUTBOUND',
+          messageType: 'TEXT',
+          channel: (conv.channel || 'WHATSAPP_CLOUD').toUpperCase(),
+          wahaSession: conv.wahaSession || null,
+          body: messageText,
+          metadataJson: JSON.stringify({
+            sentVia: 'CRM',
+            actorName: 'Sistem Panggilan',
+            callFeedbackSessionId: sessionRow.id,
+          }),
+          wahaMessageId: out.externalMessageId || null,
+          status: 'SENT',
+          createdAt: now,
         });
       } catch (err) {
-        console.warn('[call] auto-send post-call CSAT failed:', (err as Error)?.message || err);
+        console.warn('[call] auto-send native call feedback link failed:', (err as Error)?.message || err);
       }
     };
 
-    if (sessionRow.provider === 'META_CLOUD') {
-      void dispatch();
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      void dispatch();
-    }, 45_000);
-    if (typeof timer.unref === 'function') {
-      timer.unref();
-    }
+    void dispatch();
   }
 
   public async handleWahaInboundCall(params: {
@@ -2845,20 +3112,16 @@ export class CallService {
 
     const settings = await getCompanySettingMap(row.companyId);
     const callConfig = await this.getCallConfig(row.companyId);
-    const surveyConfig = parseCsatSurveyConfig(settings.csat_survey_config);
-    const matchedProfile = convRow
-      ? resolveCsatProfileForConversation(surveyConfig, convRow)
-      : surveyConfig.profiles.find((p) => p.isDefault) || surveyConfig.profiles[0];
-    const snapshot = buildCsatSnapshot(matchedProfile);
     const contactDisplayName =
       (isGroup ? convRow?.channelDisplayName : contactRow?.namaPanggilan) ||
       contactRow?.namaLengkap ||
       convRow?.channelDisplayName ||
       'Pelanggan';
-    const renderedTexts = renderCsatTexts(snapshot.texts, contactDisplayName);
 
     let profileBrandName = '';
     if (convRow && settings.csat_survey_config) {
+      const surveyConfig = parseCsatSurveyConfig(settings.csat_survey_config);
+      const matchedProfile = resolveCsatProfileForConversation(surveyConfig, convRow);
       const candidate = String(matchedProfile?.texts?.brandName || '').trim();
       if (
         candidate &&
@@ -2896,10 +3159,9 @@ export class CallService {
       }),
       feedbackSubmitted: row.feedbackRating !== null && row.feedbackRating !== undefined,
       iceServers: callConfig.iceServers,
-      csatSurvey: {
-        profileName: snapshot.profileName,
-        texts: renderedTexts,
-        criteria: snapshot.criteria,
+      callSurvey: {
+        ...callConfig.feedbackSurvey,
+        criteria: callConfig.feedbackSurvey.criteria.filter((c) => c.isActive !== false),
       },
     };
   }
@@ -2936,32 +3198,15 @@ export class CallService {
       return { ok: true, alreadySubmitted: true };
     }
 
-    const [convRow] = await db
-      .select()
-      .from(conversations)
-      .where(eq(conversations.id, row.conversationId))
-      .limit(1);
-    const [contactRow] = await db
-      .select({ excludeFromMetrics: contacts.excludeFromMetrics })
-      .from(contacts)
-      .where(eq(contacts.id, row.contactId))
-      .limit(1);
-
-    const settings = await getCompanySettingMap(row.companyId);
-    const surveyConfig = parseCsatSurveyConfig(settings.csat_survey_config);
-    const matchedProfile = convRow
-      ? resolveCsatProfileForConversation(surveyConfig, convRow)
-      : surveyConfig.profiles.find((p) => p.isDefault) || surveyConfig.profiles[0];
-    const snapshot = buildCsatSnapshot(matchedProfile);
-
+    const callConfig = await this.getCallConfig(row.companyId);
     const comment = String(params.comment || '').trim().slice(0, 500) || null;
-    let computed: ReturnType<typeof computeCsatSubmission>;
+    let computed: ReturnType<typeof computeCallFeedbackSubmission>;
     try {
-      computed = computeCsatSubmission({
-        snapshot,
+      computed = computeCallFeedbackSubmission({
+        survey: callConfig.feedbackSurvey,
         criteriaScores: params.criteriaScores,
         fallbackRating: params.rating,
-        feedback: comment,
+        comment,
       });
     } catch (valErr: any) {
       const err: any = new Error(valErr?.message || 'Penilaian tidak valid.');
@@ -2973,11 +3218,10 @@ export class CallService {
     const existingMeta = parseMetaJson(row.metadataJson);
     const nextMeta = {
       ...existingMeta,
-      csatOverallScore: computed.overallScore,
-      csatCriteriaScores:
+      callOverallScore: computed.overallScore,
+      callCriteriaScores:
         Object.keys(computed.normalizedScores).length > 0 ? computed.normalizedScores : undefined,
-      csatProfileId: snapshot.profileId,
-      csatProfileName: snapshot.profileName,
+      callCriteriaDetails: computed.details.length > 0 ? computed.details : undefined,
     };
 
     await db
@@ -2990,60 +3234,6 @@ export class CallService {
         updatedAt: now,
       })
       .where(eq(callSessions.id, row.id));
-
-    const excluded = isCallExcludedFromMetrics({
-      convExclude: convRow?.excludeFromMetrics,
-      convIsGroup: convRow?.isGroup,
-      convExternalThreadId: convRow?.externalThreadId,
-      contactExclude: contactRow?.excludeFromMetrics,
-    });
-
-    if (!excluded && convRow) {
-      const criteriaScoresJson =
-        Object.keys(computed.normalizedScores).length > 0
-          ? JSON.stringify(computed.normalizedScores)
-          : null;
-      await db.insert(csatResponses).values({
-        id: crypto.randomUUID(),
-        companyId: row.companyId,
-        conversationId: row.conversationId,
-        contactId: row.contactId,
-        wahaSession: row.wahaSession || convRow.wahaSession || null,
-        assignedAgentId: row.assignedAgentId || convRow.assignedAgentId || null,
-        assignedAgentName: row.assignedAgentName || convRow.assignedAgentName || null,
-        token: `call_${row.id}_${crypto.randomBytes(6).toString('hex')}`,
-        triggerType: 'CALL_END',
-        profileId: snapshot.profileId,
-        profileName: snapshot.profileName,
-        snapshotJson: JSON.stringify(snapshot),
-        criteriaScoresJson,
-        rating: computed.rating,
-        overallScore: computed.overallScore,
-        feedback: comment,
-        conversationStartedAt:
-          convRow.sessionStartedAt || convRow.firstInboundAt || convRow.createdAt || row.startedAt,
-        conversationResolvedAt: convRow.resolvedAt || null,
-        sentAt: row.endedAt || now,
-        submittedAt: now,
-      });
-
-      await db
-        .update(conversations)
-        .set({
-          csatRating: computed.rating,
-          csatOverallScore: computed.overallScore,
-          csatFeedback: comment,
-          csatSubmittedAt: now,
-          updatedAt: now,
-        })
-        .where(eq(conversations.id, convRow.id));
-
-      liveEvents.emitForCompany(row.companyId, 'conversations:update', {
-        conversationId: convRow.id,
-        csatRating: computed.rating,
-        csatOverallScore: computed.overallScore,
-      });
-    }
 
     liveEvents.emitForCompany(row.companyId, 'calls:update', {
       action: 'feedback_submitted',
@@ -3164,6 +3354,20 @@ export class CallService {
         continue;
       }
 
+      const meta = parseMetaJson(r.metadataJson);
+      const rawOverall =
+        typeof meta.callOverallScore === 'number'
+          ? meta.callOverallScore
+          : typeof meta.csatOverallScore === 'number'
+            ? meta.csatOverallScore
+            : null;
+      const rawDetails = Array.isArray(meta.callCriteriaDetails)
+        ? meta.callCriteriaDetails.filter(
+            (d: any) =>
+              d && typeof d === 'object' && typeof d.key === 'string' && typeof d.score === 'number'
+          )
+        : [];
+
       assessedRows.push({
         id: r.id,
         channel: r.channel,
@@ -3175,6 +3379,8 @@ export class CallService {
         agentName: r.assignedAgentName,
         contactName: contact?.name || 'Pelanggan',
         feedbackRating: r.feedbackRating,
+        feedbackOverallScore: rawOverall,
+        criteriaDetails: rawDetails,
         feedbackComment: r.feedbackComment,
         feedbackSubmittedAt: r.feedbackSubmittedAt,
         startedAt: r.startedAt,

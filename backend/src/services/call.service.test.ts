@@ -6,7 +6,9 @@ import {
   buildCallAnalytics,
   callSignalHub,
   checkAndTouchWahaInboundCooldown,
+  computeCallFeedbackSubmission,
   DEFAULT_CALL_CONFIG,
+  DEFAULT_CALL_FEEDBACK_SURVEY,
   extractMetaPermissionReplies,
   extractMetaWebhookCallEvents,
   formatCallDuration,
@@ -111,6 +113,22 @@ test('sanitizeCallConfig clamps timeouts, preserves TURN credentials, and falls 
 
   const disabledAutoCsat = sanitizeCallConfig({ autoSendCsatOnCallEnd: false });
   assert.equal(disabledAutoCsat.autoSendCsatOnCallEnd, false);
+  assert.equal(cfg.feedbackSurvey.criteria.length, 3);
+
+  const customSurveyCfg = sanitizeCallConfig({
+    feedbackSurvey: {
+      greetingText: 'Nilai panggilan kami',
+      requireFeedbackOnLow: true,
+      criteria: [
+        { key: 'suara', label: 'Kejernihan Suara', required: true, isActive: true },
+        { key: '', label: '' },
+      ],
+    },
+  });
+  assert.equal(customSurveyCfg.feedbackSurvey.greetingText, 'Nilai panggilan kami');
+  assert.equal(customSurveyCfg.feedbackSurvey.requireFeedbackOnLow, true);
+  assert.equal(customSurveyCfg.feedbackSurvey.criteria.length, 1);
+  assert.equal(customSurveyCfg.feedbackSurvey.criteria[0].key, 'suara');
 
   assert.equal(
     buildPublicCallUrl('https://crm.example.com/call/', 'tok_abc'),
@@ -125,6 +143,90 @@ test('sanitizeCallConfig clamps timeouts, preserves TURN credentials, and falls 
     'Halo Budi, gabung Video Call: https://crm.example.com/call?token=1'
   );
   assert.equal(formatCallDuration(125), '02:05');
+});
+
+test('computeCallFeedbackSubmission validates required criteria, low-score feedback, and computes scores', () => {
+  assert.throws(
+    () =>
+      computeCallFeedbackSubmission({
+        survey: DEFAULT_CALL_FEEDBACK_SURVEY,
+        criteriaScores: { audio_video_quality: 5 },
+      }),
+    /wajib diisi/i
+  );
+
+  assert.throws(
+    () =>
+      computeCallFeedbackSubmission({
+        survey: { ...DEFAULT_CALL_FEEDBACK_SURVEY, requireFeedbackOnLow: true },
+        criteriaScores: { audio_video_quality: 1, agent_hospitality: 2 },
+        comment: '',
+      }),
+    /alasan penilaian/i
+  );
+
+  const res = computeCallFeedbackSubmission({
+    survey: DEFAULT_CALL_FEEDBACK_SURVEY,
+    criteriaScores: { audio_video_quality: 5, agent_hospitality: 4, solution_clarity: 5 },
+    comment: 'Jelas dan ramah',
+  });
+  assert.equal(res.overallScore, 4.7);
+  assert.equal(res.rating, 5);
+  assert.equal(res.details.length, 3);
+});
+
+test('buildCallAnalytics aggregates byMediaType and byCriteria accurately', () => {
+  const now = new Date();
+  const analytics = buildCallAnalytics([
+    {
+      id: 'c1',
+      channel: 'WHATSAPP',
+      mediaType: 'VOICE',
+      direction: 'INBOUND',
+      status: 'ENDED',
+      answeredAt: now,
+      durationSec: 120,
+      agentName: 'Rina',
+      contactName: 'Andi',
+      feedbackRating: 5,
+      feedbackOverallScore: 4.5,
+      criteriaDetails: [
+        { key: 'audio_video_quality', label: 'Kualitas Suara / Video', score: 5 },
+        { key: 'agent_hospitality', label: 'Keramahan Agen', score: 4 },
+      ],
+      feedbackComment: 'Bagus',
+      feedbackSubmittedAt: now,
+      startedAt: now,
+    },
+    {
+      id: 'c2',
+      channel: 'INSTAGRAM',
+      mediaType: 'VIDEO',
+      direction: 'OUTBOUND',
+      status: 'ENDED',
+      answeredAt: now,
+      durationSec: 180,
+      agentName: 'Rina',
+      contactName: 'Budi',
+      feedbackRating: 4,
+      feedbackOverallScore: 4,
+      criteriaDetails: [
+        { key: 'audio_video_quality', label: 'Kualitas Suara / Video', score: 3 },
+      ],
+      feedbackComment: null,
+      feedbackSubmittedAt: now,
+      startedAt: now,
+    },
+  ]);
+
+  assert.equal(analytics.byMediaType.VOICE.avgRating, 4.5);
+  assert.equal(analytics.byMediaType.VIDEO.avgRating, 4);
+  assert.equal(analytics.avgRating, 4.3);
+  assert.equal(analytics.byCriteria.length, 2);
+  const qualityCrit = analytics.byCriteria.find((c) => c.key === 'audio_video_quality');
+  assert.equal(qualityCrit?.avgScore, 4);
+  assert.equal(qualityCrit?.count, 2);
+  assert.equal(analytics.recentFeedback[0].criteriaDetails.length > 0, true);
 });
 
 test('extractMetaWebhookCallEvents and extractMetaPermissionReplies parse Cloud API payloads accurately', () => {

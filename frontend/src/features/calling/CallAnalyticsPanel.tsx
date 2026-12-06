@@ -134,7 +134,7 @@ export const CallAnalyticsPanel: React.FC<CallAnalyticsPanelProps> = ({
               </p>
             </div>
             <div className="rounded-lg border border-gray-200 p-3">
-              <p className="text-[11px] text-gray-500">Skor Pengalaman</p>
+              <p className="text-[11px] text-gray-500">Skor Penilaian Panggilan</p>
               {data.avgRating !== null ? (
                 <>
                   <p className="text-xl font-semibold text-gray-900 tabular-nums">
@@ -144,6 +144,13 @@ export const CallAnalyticsPanel: React.FC<CallAnalyticsPanelProps> = ({
                   <p className="text-[11px] text-gray-500 mt-0.5">
                     {data.feedbackCount} penilaian ({data.feedbackRate}% dari panggilan tersambung)
                   </p>
+                  {data.byMediaType && (
+                    <p className="text-[11px] text-gray-500 mt-0.5 tabular-nums">
+                      Suara: {data.byMediaType.VOICE.avgRating !== null ? `${data.byMediaType.VOICE.avgRating}/5` : '-'}
+                      {' · '}
+                      Video: {data.byMediaType.VIDEO.avgRating !== null ? `${data.byMediaType.VIDEO.avgRating}/5` : '-'}
+                    </p>
+                  )}
                 </>
               ) : (
                 <>
@@ -211,6 +218,34 @@ export const CallAnalyticsPanel: React.FC<CallAnalyticsPanelProps> = ({
             </div>
           </div>
 
+          {data.byCriteria && data.byCriteria.length > 0 && (
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold text-gray-800">Skor per Kriteria Panggilan</h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {data.byCriteria.map((crit) => (
+                  <div
+                    key={crit.key}
+                    className="rounded-lg border border-gray-200 p-2.5 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-medium text-gray-800 truncate">{crit.label}</span>
+                      <span className="font-semibold text-gray-900 tabular-nums shrink-0">
+                        {crit.avgScore} / 5
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded bg-gray-100 overflow-hidden">
+                      <div
+                        className="h-full bg-amber-400"
+                        style={{ width: `${Math.min(100, (crit.avgScore / 5) * 100)}%` }}
+                      />
+                    </div>
+                    <p className="text-[10px] text-gray-500">{crit.count} penilaian</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="space-y-2">
             <h4 className="text-xs font-semibold text-gray-800">Ulasan Pelanggan Terbaru</h4>
             {data.recentFeedback.length === 0 ? (
@@ -219,33 +254,58 @@ export const CallAnalyticsPanel: React.FC<CallAnalyticsPanelProps> = ({
               </p>
             ) : (
               <div className="divide-y divide-gray-100 border border-gray-200 rounded-lg">
-                {data.recentFeedback.map((fb) => (
-                  <div key={fb.id} className="px-3 py-2.5 space-y-1">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-xs font-semibold text-gray-900 truncate">{fb.contactName}</span>
-                        <span className="text-[10px] text-gray-500 shrink-0">
-                          {CHANNEL_LABELS[fb.channel] || fb.channel}
-                          {fb.agentName ? ` · ${fb.agentName}` : ''}
-                        </span>
+                {data.recentFeedback.map((fb) => {
+                  const score = fb.overallScore ?? fb.rating;
+                  return (
+                    <div key={fb.id} className="px-3 py-2.5 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-xs font-semibold text-gray-900 truncate">
+                            {fb.contactName}
+                          </span>
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-medium text-slate-700 shrink-0">
+                            {fb.mediaType === 'VIDEO' ? 'Video' : 'Suara'}
+                          </span>
+                          <span className="text-[10px] text-gray-500 shrink-0">
+                            {CHANNEL_LABELS[fb.channel] || fb.channel}
+                            {fb.agentName ? ` · ${fb.agentName}` : ''}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <RatingStars value={score} />
+                          <span className="text-[11px] font-semibold text-gray-700 tabular-nums">
+                            {score}
+                          </span>
+                          <span className="text-[10px] text-gray-400 font-mono">
+                            {new Date(fb.submittedAt).toLocaleString('id-ID', {
+                              day: '2-digit',
+                              month: 'short',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <RatingStars value={fb.rating} />
-                        <span className="text-[10px] text-gray-400 font-mono">
-                          {new Date(fb.submittedAt).toLocaleString('id-ID', {
-                            day: '2-digit',
-                            month: 'short',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
-                      </div>
+                      {fb.criteriaDetails && fb.criteriaDetails.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {fb.criteriaDetails.map((d) => (
+                            <span
+                              key={d.key}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-200/70 text-[10px] text-amber-900 tabular-nums"
+                            >
+                              {d.label}: {d.score}/5
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {fb.comment && (
+                        <p className="text-xs text-gray-600 leading-relaxed break-words">
+                          {fb.comment}
+                        </p>
+                      )}
                     </div>
-                    {fb.comment && (
-                      <p className="text-xs text-gray-600 leading-relaxed break-words">{fb.comment}</p>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

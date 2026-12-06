@@ -1501,6 +1501,25 @@ export interface CallIceServer {
   credential?: string;
 }
 
+export interface CallFeedbackCriterion {
+  key: string;
+  label: string;
+  description?: string;
+  required: boolean;
+  isActive: boolean;
+}
+
+export interface CallFeedbackSurveyConfig {
+  greetingText: string;
+  feedbackPlaceholder: string;
+  submitButtonText: string;
+  thankYouTitle: string;
+  thankYouMessage: string;
+  requireFeedbackOnLow: boolean;
+  scaleLabels: Record<string, string>;
+  criteria: CallFeedbackCriterion[];
+}
+
 export interface CallConfig {
   enabled: boolean;
   allowVideoCall: boolean;
@@ -1513,6 +1532,7 @@ export interface CallConfig {
   brandName?: string;
   publicBaseUrl: string;
   autoSendCsatOnCallEnd?: boolean;
+  feedbackSurvey?: CallFeedbackSurveyConfig;
   iceServers: CallIceServer[];
   cloudflareTurnTokenId?: string;
   cloudflareTurnApiToken?: string;
@@ -1658,11 +1678,7 @@ export interface PublicCallInfo {
   excludedFromMetrics?: boolean;
   feedbackSubmitted?: boolean;
   iceServers: CallIceServer[];
-  csatSurvey?: {
-    profileName: string;
-    texts: CsatTextConfig;
-    criteria: CsatCriterion[];
-  };
+  callSurvey?: CallFeedbackSurveyConfig;
 }
 
 export interface CallAnalyticsGroup {
@@ -1690,6 +1706,16 @@ export interface CallAnalytics {
   feedbackRate: number;
   avgRating: number | null;
   distribution: Record<number, number>;
+  byMediaType?: {
+    VOICE: CallAnalyticsGroup;
+    VIDEO: CallAnalyticsGroup;
+  };
+  byCriteria?: Array<{
+    key: string;
+    label: string;
+    avgScore: number;
+    count: number;
+  }>;
   byChannel: Array<CallAnalyticsGroup & { channel: string }>;
   byAgent: Array<CallAnalyticsGroup & { agentName: string }>;
   recentFeedback: Array<{
@@ -1699,6 +1725,8 @@ export interface CallAnalytics {
     mediaType: string;
     agentName?: string | null;
     rating: number;
+    overallScore?: number;
+    criteriaDetails?: Array<{ key: string; label: string; score: number }>;
     comment?: string | null;
     durationSec: number;
     submittedAt: string;

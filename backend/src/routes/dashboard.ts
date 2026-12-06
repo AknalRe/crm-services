@@ -1,5 +1,5 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { and, sql, desc, eq, gte, isNotNull, isNull, or } from 'drizzle-orm';
+import { and, sql, desc, eq, gte, isNotNull, isNull, ne, or } from 'drizzle-orm';
 import { db } from '../db';
 import { contacts, campaigns, campaignRecipients, conversations, csatResponses, chatMessages, channelAccounts, contactIdentities } from '../db/schema';
 import { formatCampaign, formatRecipient } from './broadcasts';
@@ -324,7 +324,13 @@ export default async function dashboardRouter(fastify: FastifyInstance) {
         db
           .select()
           .from(csatResponses)
-          .where(and(eq(csatResponses.companyId, companyId), isNotNull(csatResponses.rating))),
+          .where(
+            and(
+              eq(csatResponses.companyId, companyId),
+              isNotNull(csatResponses.rating),
+              ne(csatResponses.triggerType, 'CALL_END')
+            )
+          ),
         db
           .select({
             direction: chatMessages.direction,
@@ -1615,7 +1621,13 @@ export default async function dashboardRouter(fastify: FastifyInstance) {
           db
             .select()
             .from(csatResponses)
-            .where(and(eq(csatResponses.companyId, companyId), isNotNull(csatResponses.rating)))
+            .where(
+              and(
+                eq(csatResponses.companyId, companyId),
+                isNotNull(csatResponses.rating),
+                ne(csatResponses.triggerType, 'CALL_END')
+              )
+            )
             .orderBy(desc(csatResponses.submittedAt)),
           db
             .select({ conv: conversations, contact: contacts })
@@ -2065,7 +2077,13 @@ export default async function dashboardRouter(fastify: FastifyInstance) {
         const csatRows = await db
           .select()
           .from(csatResponses)
-          .where(and(eq(csatResponses.companyId, companyId), isNotNull(csatResponses.rating)));
+          .where(
+            and(
+              eq(csatResponses.companyId, companyId),
+              isNotNull(csatResponses.rating),
+              ne(csatResponses.triggerType, 'CALL_END')
+            )
+          );
         const map = new Map<
           string,
           {
@@ -2192,7 +2210,13 @@ export default async function dashboardRouter(fastify: FastifyInstance) {
       const allRatedCsat = await db
         .select()
         .from(csatResponses)
-        .where(and(eq(csatResponses.companyId, companyId), isNotNull(csatResponses.rating)))
+        .where(
+          and(
+            eq(csatResponses.companyId, companyId),
+            isNotNull(csatResponses.rating),
+            ne(csatResponses.triggerType, 'CALL_END')
+          )
+        )
         .orderBy(desc(csatResponses.submittedAt));
       const latestCsatByConv = new Map<string, CsatCriterionScoreDetail[]>();
       const convCriterionLabels = new Map<string, string>();

@@ -416,10 +416,10 @@ export const PublicCallPage: React.FC = () => {
     }
   }, [token, declining]);
 
-  const csatSurvey = info?.csatSurvey;
-  const csatCriteria = csatSurvey?.criteria || [];
-  const csatScaleLabels = csatSurvey?.texts?.scaleLabels || {};
-  const filledCriteriaScores = csatCriteria
+  const callSurvey = info?.callSurvey;
+  const callCriteria = callSurvey?.criteria || [];
+  const callScaleLabels = callSurvey?.scaleLabels || {};
+  const filledCriteriaScores = callCriteria
     .map((c) => criteriaScores[c.key])
     .filter((v): v is number => typeof v === 'number' && v >= 1 && v <= 5);
   const liveAverage =
@@ -428,18 +428,18 @@ export const PublicCallPage: React.FC = () => {
           (filledCriteriaScores.reduce((a, b) => a + b, 0) / filledCriteriaScores.length) * 10
         ) / 10
       : 0;
-  const hasRequiredCriteria = csatCriteria
+  const hasRequiredCriteria = callCriteria
     .filter((c) => c.required)
     .every((c) => typeof criteriaScores[c.key] === 'number' && criteriaScores[c.key] >= 1);
-  const effectiveScore = csatCriteria.length > 0 ? liveAverage : rating;
+  const effectiveScore = callCriteria.length > 0 ? liveAverage : rating;
   const requiresComment = Boolean(
-    csatSurvey?.texts?.requireFeedbackOnLow &&
+    callSurvey?.requireFeedbackOnLow &&
       effectiveScore > 0 &&
       effectiveScore <= 2 &&
       !comment.trim()
   );
   const canSubmitFeedback =
-    csatCriteria.length > 0
+    callCriteria.length > 0
       ? filledCriteriaScores.length > 0 && hasRequiredCriteria && !requiresComment
       : rating >= 1 && !requiresComment;
 
@@ -449,7 +449,7 @@ export const PublicCallPage: React.FC = () => {
     setFeedbackError(null);
     try {
       await api.submitPublicCallFeedback(token, {
-        criteriaScores: csatCriteria.length > 0 ? criteriaScores : undefined,
+        criteriaScores: callCriteria.length > 0 ? criteriaScores : undefined,
         rating: effectiveScore > 0 ? Math.round(effectiveScore) : rating,
         comment: comment.trim() || undefined,
       });
@@ -578,7 +578,7 @@ export const PublicCallPage: React.FC = () => {
 
     return (
       <div className="min-h-[100dvh] bg-slate-950 text-white flex items-center justify-center p-4 font-sans overflow-y-auto">
-        <div className="max-w-sm w-full bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
+        <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
           <div className="text-center space-y-2">
             <div className="w-12 h-12 rounded-full bg-slate-800 text-slate-300 mx-auto flex items-center justify-center">
               <PhoneOff className="w-6 h-6" />
@@ -597,17 +597,17 @@ export const PublicCallPage: React.FC = () => {
           {canRate && !feedbackSent && (
             <div className="space-y-3 border-t border-slate-800 pt-4">
               <p className="text-sm font-medium text-white text-center">
-                {csatSurvey?.texts?.greetingText || 'Bagaimana pengalaman Anda dalam panggilan ini?'}
+                {callSurvey?.greetingText || 'Bagaimana pengalaman Anda dalam panggilan ini?'}
               </p>
 
-              {csatCriteria.length > 0 ? (
+              {callCriteria.length > 0 ? (
                 <div className="space-y-3">
-                  {csatCriteria.map((crit) => {
+                  {callCriteria.map((crit) => {
                     const currentVal = criteriaScores[crit.key] || 0;
                     const hoveredVal = hoverScores[crit.key] || 0;
                     const shownVal = hoveredVal || currentVal;
                     const scaleLabel =
-                      shownVal > 0 ? csatScaleLabels[String(shownVal)] || ratingLabels[shownVal] : '';
+                      shownVal > 0 ? callScaleLabels[String(shownVal)] || ratingLabels[shownVal] : '';
                     return (
                       <div
                         key={crit.key}
@@ -711,7 +711,7 @@ export const PublicCallPage: React.FC = () => {
                   value={comment}
                   onChange={(e) => setComment(e.target.value)}
                   placeholder={
-                    csatSurvey?.texts?.feedbackPlaceholder ||
+                    callSurvey?.feedbackPlaceholder ||
                     'Ceritakan pengalaman Anda (opsional)'
                   }
                   className="w-full rounded-lg bg-slate-950 border border-slate-700 text-sm text-white placeholder:text-slate-500 p-3 focus:outline-none focus:border-emerald-500"
@@ -733,7 +733,7 @@ export const PublicCallPage: React.FC = () => {
               >
                 {sendingFeedback
                   ? 'Mengirim...'
-                  : csatSurvey?.texts?.submitButtonText || 'Kirim Penilaian'}
+                  : callSurvey?.submitButtonText || 'Kirim Penilaian'}
               </button>
             </div>
           )}
@@ -741,10 +741,10 @@ export const PublicCallPage: React.FC = () => {
           {feedbackSent && (
             <div className="text-center border-t border-slate-800 pt-4 space-y-1">
               <p className="text-sm font-medium text-emerald-300">
-                {csatSurvey?.texts?.thankYouTitle || 'Terima kasih, penilaian Anda sudah kami terima.'}
+                {callSurvey?.thankYouTitle || 'Terima kasih, penilaian Anda sudah kami terima.'}
               </p>
-              {csatSurvey?.texts?.thankYouMessage && (
-                <p className="text-xs text-slate-400">{csatSurvey.texts.thankYouMessage}</p>
+              {callSurvey?.thankYouMessage && (
+                <p className="text-xs text-slate-400">{callSurvey.thankYouMessage}</p>
               )}
             </div>
           )}
