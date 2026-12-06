@@ -87,7 +87,12 @@ export async function recordConversationActivity(params: {
 export async function sendCsatCtaForConversation(
   conv: typeof conversations.$inferSelect,
   contact: typeof contacts.$inferSelect,
-  opts: { session?: string; baseUrl?: string; customMessage?: string; triggerType?: 'MANUAL' | 'AUTO_RESOLVE' }
+  opts: {
+    session?: string;
+    baseUrl?: string;
+    customMessage?: string;
+    triggerType?: 'MANUAL' | 'AUTO_RESOLVE' | 'CALL_END';
+  }
 ) {
   const companyId = conv.companyId || getActiveCompanyId();
   const settings = await getCompanySettingMap(companyId);

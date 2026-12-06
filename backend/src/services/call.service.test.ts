@@ -101,12 +101,16 @@ test('sanitizeCallConfig clamps timeouts, preserves TURN credentials, and falls 
   });
 
   assert.equal(cfg.allowVideoCall, false);
+  assert.equal(cfg.autoSendCsatOnCallEnd, true);
   assert.equal(cfg.metaRingTimeoutSeconds, 30);
   assert.equal(cfg.guestLinkExpiryMinutes, 5);
   assert.equal(cfg.publicBaseUrl, 'https://crm.example.com');
   assert.equal(cfg.iceServers.length, 1);
   assert.equal(cfg.iceServers[0].urls, 'turn:turn.example.com:3478');
   assert.equal(cfg.iceServers[0].username, 'u1');
+
+  const disabledAutoCsat = sanitizeCallConfig({ autoSendCsatOnCallEnd: false });
+  assert.equal(disabledAutoCsat.autoSendCsatOnCallEnd, false);
 
   assert.equal(
     buildPublicCallUrl('https://crm.example.com/call/', 'tok_abc'),

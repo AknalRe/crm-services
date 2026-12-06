@@ -93,6 +93,8 @@ export const PublicCallPage: React.FC = () => {
   const [wasConnected, setWasConnected] = useState(false);
   const [rating, setRating] = useState(0);
   const [hoverRating, setHoverRating] = useState(0);
+  const [criteriaScores, setCriteriaScores] = useState<Record<string, number>>({});
+  const [hoverScores, setHoverScores] = useState<Record<string, number>>({});
   const [comment, setComment] = useState('');
   const [sendingFeedback, setSendingFeedback] = useState(false);
   const [feedbackSent, setFeedbackSent] = useState(false);
@@ -414,12 +416,43 @@ export const PublicCallPage: React.FC = () => {
     }
   }, [token, declining]);
 
+  const csatSurvey = info?.csatSurvey;
+  const csatCriteria = csatSurvey?.criteria || [];
+  const csatScaleLabels = csatSurvey?.texts?.scaleLabels || {};
+  const filledCriteriaScores = csatCriteria
+    .map((c) => criteriaScores[c.key])
+    .filter((v): v is number => typeof v === 'number' && v >= 1 && v <= 5);
+  const liveAverage =
+    filledCriteriaScores.length > 0
+      ? Math.round(
+          (filledCriteriaScores.reduce((a, b) => a + b, 0) / filledCriteriaScores.length) * 10
+        ) / 10
+      : 0;
+  const hasRequiredCriteria = csatCriteria
+    .filter((c) => c.required)
+    .every((c) => typeof criteriaScores[c.key] === 'number' && criteriaScores[c.key] >= 1);
+  const effectiveScore = csatCriteria.length > 0 ? liveAverage : rating;
+  const requiresComment = Boolean(
+    csatSurvey?.texts?.requireFeedbackOnLow &&
+      effectiveScore > 0 &&
+      effectiveScore <= 2 &&
+      !comment.trim()
+  );
+  const canSubmitFeedback =
+    csatCriteria.length > 0
+      ? filledCriteriaScores.length > 0 && hasRequiredCriteria && !requiresComment
+      : rating >= 1 && !requiresComment;
+
   const handleSendFeedback = async () => {
-    if (!token || rating < 1 || sendingFeedback) return;
+    if (!token || !canSubmitFeedback || sendingFeedback) return;
     setSendingFeedback(true);
     setFeedbackError(null);
     try {
-      await api.submitPublicCallFeedback(token, { rating, comment: comment.trim() || undefined });
+      await api.submitPublicCallFeedback(token, {
+        criteriaScores: csatCriteria.length > 0 ? criteriaScores : undefined,
+        rating: effectiveScore > 0 ? Math.round(effectiveScore) : rating,
+        comment: comment.trim() || undefined,
+      });
       setFeedbackSent(true);
     } catch (err: any) {
       setFeedbackError(
@@ -564,64 +597,156 @@ export const PublicCallPage: React.FC = () => {
           {canRate && !feedbackSent && (
             <div className="space-y-3 border-t border-slate-800 pt-4">
               <p className="text-sm font-medium text-white text-center">
-                Bagaimana pengalaman Anda dalam panggilan ini?
+                {csatSurvey?.texts?.greetingText || 'Bagaimana pengalaman Anda dalam panggilan ini?'}
               </p>
-              <div
-                className="flex items-center justify-center gap-1.5"
-                role="radiogroup"
-                aria-label="Nilai pengalaman panggilan"
-              >
-                {[1, 2, 3, 4, 5].map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    role="radio"
-                    aria-checked={rating === n}
-                    aria-label={`${n} bintang`}
-                    onMouseEnter={() => setHoverRating(n)}
-                    onMouseLeave={() => setHoverRating(0)}
-                    onClick={() => setRating(n)}
-                    className="h-11 w-11 inline-flex items-center justify-center rounded-lg hover:bg-slate-800 transition-colors"
+
+              {csatCriteria.length > 0 ? (
+                <div className="space-y-3">
+                  {csatCriteria.map((crit) => {
+                    const currentVal = criteriaScores[crit.key] || 0;
+                    const hoveredVal = hoverScores[crit.key] || 0;
+                    const shownVal = hoveredVal || currentVal;
+                    const scaleLabel =
+                      shownVal > 0 ? csatScaleLabels[String(shownVal)] || ratingLabels[shownVal] : '';
+                    return (
+                      <div
+                        key={crit.key}
+                        className="rounded-lg bg-slate-950/70 border border-slate-800 p-3 space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-semibold text-white">
+                              {crit.label}
+                              {crit.required && <span className="text-rose-400 ml-1">*</span>}
+                            </p>
+                            {crit.description && (
+                              <p className="text-[11px] text-slate-400 mt-0.5">{crit.description}</p>
+                            )}
+                          </div>
+                          {scaleLabel && (
+                            <span className="text-[11px] text-amber-300 font-medium shrink-0">
+                              {scaleLabel}
+                            </span>
+                          )}
+                        </div>
+                        <div
+                          className="flex items-center justify-center gap-1"
+                          role="radiogroup"
+                          aria-label={crit.label}
+                        >
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <button
+                              key={n}
+                              type="button"
+                              role="radio"
+                              aria-checked={currentVal === n}
+                              aria-label={`${crit.label} ${n} bintang`}
+                              onMouseEnter={() =>
+                                setHoverScores((prev) => ({ ...prev, [crit.key]: n }))
+                              }
+                              onMouseLeave={() =>
+                                setHoverScores((prev) => ({ ...prev, [crit.key]: 0 }))
+                              }
+                              onClick={() =>
+                                setCriteriaScores((prev) => ({ ...prev, [crit.key]: n }))
+                              }
+                              className="h-10 w-10 inline-flex items-center justify-center rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+                            >
+                              <Star
+                                className={`w-6 h-6 ${
+                                  n <= shownVal ? 'fill-amber-400 text-amber-400' : 'text-slate-600'
+                                }`}
+                              />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {liveAverage > 0 && (
+                    <p className="text-xs text-center text-slate-300">
+                      Rata-rata penilaian: <span className="font-semibold text-amber-300">{liveAverage} / 5</span>
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div
+                    className="flex items-center justify-center gap-1.5"
+                    role="radiogroup"
+                    aria-label="Nilai pengalaman panggilan"
                   >
-                    <Star
-                      className={`w-7 h-7 ${
-                        n <= shownRating
-                          ? 'fill-amber-400 text-amber-400'
-                          : 'text-slate-600'
-                      }`}
-                    />
-                  </button>
-                ))}
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        role="radio"
+                        aria-checked={rating === n}
+                        aria-label={`${n} bintang`}
+                        onMouseEnter={() => setHoverRating(n)}
+                        onMouseLeave={() => setHoverRating(0)}
+                        onClick={() => setRating(n)}
+                        className="h-11 w-11 inline-flex items-center justify-center rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+                      >
+                        <Star
+                          className={`w-7 h-7 ${
+                            n <= shownRating
+                              ? 'fill-amber-400 text-amber-400'
+                              : 'text-slate-600'
+                          }`}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-xs text-center text-slate-400 h-4">
+                    {shownRating > 0 ? ratingLabels[shownRating] : ''}
+                  </p>
+                </>
+              )}
+
+              <div>
+                <textarea
+                  rows={3}
+                  maxLength={500}
+                  value={comment}
+                  onChange={(e) => setComment(e.target.value)}
+                  placeholder={
+                    csatSurvey?.texts?.feedbackPlaceholder ||
+                    'Ceritakan pengalaman Anda (opsional)'
+                  }
+                  className="w-full rounded-lg bg-slate-950 border border-slate-700 text-sm text-white placeholder:text-slate-500 p-3 focus:outline-none focus:border-emerald-500"
+                />
+                {requiresComment && (
+                  <p className="text-[11px] text-amber-300 mt-1">
+                    Mohon tuliskan alasan penilaian Anda agar kami dapat memperbaikinya.
+                  </p>
+                )}
               </div>
-              <p className="text-xs text-center text-slate-400 h-4">
-                {shownRating > 0 ? ratingLabels[shownRating] : ''}
-              </p>
-              <textarea
-                rows={3}
-                maxLength={500}
-                value={comment}
-                onChange={(e) => setComment(e.target.value)}
-                placeholder="Ceritakan pengalaman Anda (opsional)"
-                className="w-full rounded-lg bg-slate-950 border border-slate-700 text-sm text-white placeholder:text-slate-500 p-3 focus:outline-none focus:border-emerald-500"
-              />
               {feedbackError && (
                 <p className="text-xs text-rose-300">{feedbackError}</p>
               )}
               <button
                 type="button"
-                disabled={rating < 1 || sendingFeedback}
+                disabled={!canSubmitFeedback || sendingFeedback}
                 onClick={() => void handleSendFeedback()}
-                className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors disabled:opacity-50"
+                className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
               >
-                {sendingFeedback ? 'Mengirim...' : 'Kirim Penilaian'}
+                {sendingFeedback
+                  ? 'Mengirim...'
+                  : csatSurvey?.texts?.submitButtonText || 'Kirim Penilaian'}
               </button>
             </div>
           )}
 
           {feedbackSent && (
-            <p className="text-sm text-center text-emerald-300 border-t border-slate-800 pt-4">
-              Terima kasih, penilaian Anda sudah kami terima.
-            </p>
+            <div className="text-center border-t border-slate-800 pt-4 space-y-1">
+              <p className="text-sm font-medium text-emerald-300">
+                {csatSurvey?.texts?.thankYouTitle || 'Terima kasih, penilaian Anda sudah kami terima.'}
+              </p>
+              {csatSurvey?.texts?.thankYouMessage && (
+                <p className="text-xs text-slate-400">{csatSurvey.texts.thankYouMessage}</p>
+              )}
+            </div>
           )}
 
           <p className="text-xs text-center text-slate-500">

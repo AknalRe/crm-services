@@ -1512,6 +1512,7 @@ export interface CallConfig {
   guestLinkExpiryMinutes: number;
   brandName?: string;
   publicBaseUrl: string;
+  autoSendCsatOnCallEnd?: boolean;
   iceServers: CallIceServer[];
   cloudflareTurnTokenId?: string;
   cloudflareTurnApiToken?: string;
@@ -1657,6 +1658,11 @@ export interface PublicCallInfo {
   excludedFromMetrics?: boolean;
   feedbackSubmitted?: boolean;
   iceServers: CallIceServer[];
+  csatSurvey?: {
+    profileName: string;
+    texts: CsatTextConfig;
+    criteria: CsatCriterion[];
+  };
 }
 
 export interface CallAnalyticsGroup {

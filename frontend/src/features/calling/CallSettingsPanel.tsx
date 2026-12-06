@@ -222,6 +222,22 @@ export const CallSettingsPanel: React.FC<CallSettingsPanelProps> = ({ canEdit })
               </span>
             </div>
           </label>
+
+          <label className="flex items-start gap-2.5 p-3 rounded-lg border border-gray-200 cursor-pointer">
+            <input
+              type="checkbox"
+              disabled={!canEdit || !form.enabled}
+              checked={form.autoSendCsatOnCallEnd !== false}
+              onChange={(e) => setForm({ ...form, autoSendCsatOnCallEnd: e.target.checked })}
+              className="mt-0.5 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+            />
+            <div>
+              <span className="font-semibold text-gray-900 block">Auto-Kirim CSAT Pasca-Panggilan</span>
+              <span className="text-[11px] text-gray-500">
+                Kirim tautan survei CSAT ke chat otomatis setelah panggilan WhatsApp Native selesai atau jika penilaian halaman panggilan belum diisi.
+              </span>
+            </div>
+          </label>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">

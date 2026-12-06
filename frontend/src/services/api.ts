@@ -2193,8 +2193,8 @@ export const api = {
   },
   submitPublicCallFeedback: async (
     token: string,
-    payload: { rating: number; comment?: string }
-  ): Promise<{ ok: boolean; alreadySubmitted: boolean }> => {
+    payload: { rating?: number; criteriaScores?: Record<string, number>; comment?: string }
+  ): Promise<{ ok: boolean; alreadySubmitted: boolean; rating?: number; overallScore?: number }> => {
     const res = await client.post(`/public/calls/${encodeURIComponent(token)}/feedback`, payload);
     return res.data.data;
   },

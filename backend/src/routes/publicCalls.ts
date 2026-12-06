@@ -211,13 +211,17 @@ export default async function publicCallsRouter(fastify: FastifyInstance) {
   });
 
   // Customer submits experience rating after the call
-  fastify.post<{ Params: { token: string }; Body: { rating?: number; comment?: string } }>(
+  fastify.post<{
+    Params: { token: string };
+    Body: { rating?: number; criteriaScores?: Record<string, number>; comment?: string };
+  }>(
     '/:token/feedback',
     async (req, reply) => {
       try {
         const data = await callService.submitGuestFeedback({
           token: req.params.token,
-          rating: Number(req.body?.rating),
+          rating: req.body?.rating !== undefined ? Number(req.body.rating) : undefined,
+          criteriaScores: req.body?.criteriaScores,
           comment: req.body?.comment,
         });
         return reply.send({ success: true, data });

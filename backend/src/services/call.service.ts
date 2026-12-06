@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { EventEmitter } from 'events';
 import axios from 'axios';
-import { and, desc, eq, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, or } from 'drizzle-orm';
 import { db } from '../db';
 import {
   callPermissions,
@@ -12,12 +12,19 @@ import {
   contactIdentities,
   contacts,
   conversations,
+  csatResponses,
 } from '../db/schema';
 import { config } from '../config';
 import { liveEvents } from './events.service';
 import { OmnichannelType, sendOutboundChannelMessage } from './channel.service';
-import { resolveWhatsAppTarget } from './csatSender.service';
-import { parseCsatSurveyConfig, resolveCsatProfileForConversation } from './csat.service';
+import { resolveWhatsAppTarget, sendCsatCtaForConversation } from './csatSender.service';
+import {
+  buildCsatSnapshot,
+  computeCsatSubmission,
+  parseCsatSurveyConfig,
+  renderCsatTexts,
+  resolveCsatProfileForConversation,
+} from './csat.service';
 import { fromWahaChatId, normalizePhoneNumber } from './phone.utils';
 import { getActiveCompanyId, getCompanySettingMap, upsertCompanySetting } from './tenantContext';
 import { isPrivateOrInternalUrl, wahaService } from './waha.service';
@@ -52,6 +59,7 @@ export interface CallConfig {
   guestLinkExpiryMinutes: number;
   brandName: string;
   publicBaseUrl: string;
+  autoSendCsatOnCallEnd: boolean;
   iceServers: CallIceServer[];
   cloudflareTurnTokenId?: string;
   cloudflareTurnApiToken?: string;
@@ -268,6 +276,7 @@ export const DEFAULT_CALL_CONFIG: CallConfig = {
   guestLinkExpiryMinutes: 20,
   brandName: '',
   publicBaseUrl: '',
+  autoSendCsatOnCallEnd: true,
   iceServers: DEFAULT_ICE_SERVERS,
 };
 
@@ -361,6 +370,10 @@ export function sanitizeCallConfig(raw: unknown): CallConfig {
     brandName: typeof obj.brandName === 'string' ? obj.brandName.trim() : '',
     publicBaseUrl:
       typeof obj.publicBaseUrl === 'string' ? obj.publicBaseUrl.trim().replace(/\/+$/, '') : '',
+    autoSendCsatOnCallEnd:
+      typeof obj.autoSendCsatOnCallEnd === 'boolean'
+        ? obj.autoSendCsatOnCallEnd
+        : DEFAULT_CALL_CONFIG.autoSendCsatOnCallEnd,
     iceServers: sanitizeIceServers(obj.iceServers),
     cloudflareTurnTokenId:
       typeof obj.cloudflareTurnTokenId === 'string' ? obj.cloudflareTurnTokenId.trim() : '',
@@ -2204,7 +2217,85 @@ export class CallService {
       action: 'ended',
       call: hydrated,
     });
+    if (finalStatus === 'ENDED' && Boolean(row.answeredAt)) {
+      this.maybeAutoSendPostCallCsat(updated);
+    }
     return hydrated;
+  }
+
+  private maybeAutoSendPostCallCsat(sessionRow: typeof callSessions.$inferSelect) {
+    if (sessionRow.status !== 'ENDED' || !sessionRow.answeredAt) return;
+
+    const dispatch = async () => {
+      try {
+        const callConfig = await this.getCallConfig(sessionRow.companyId);
+        if (!callConfig.autoSendCsatOnCallEnd) return;
+
+        const [freshCall] = await db
+          .select({ feedbackRating: callSessions.feedbackRating })
+          .from(callSessions)
+          .where(eq(callSessions.id, sessionRow.id))
+          .limit(1);
+        if (freshCall?.feedbackRating !== null && freshCall?.feedbackRating !== undefined) {
+          return;
+        }
+
+        const [conv] = await db
+          .select()
+          .from(conversations)
+          .where(eq(conversations.id, sessionRow.conversationId))
+          .limit(1);
+        const [contact] = await db
+          .select()
+          .from(contacts)
+          .where(eq(contacts.id, sessionRow.contactId))
+          .limit(1);
+        if (!conv || !contact) return;
+
+        if (
+          isCallExcludedFromMetrics({
+            convExclude: conv.excludeFromMetrics,
+            convIsGroup: conv.isGroup,
+            convExternalThreadId: conv.externalThreadId,
+            contactExclude: contact.excludeFromMetrics,
+          })
+        ) {
+          return;
+        }
+
+        const recentCutoff = new Date(Date.now() - 10 * 60 * 1000);
+        const [recentCsat] = await db
+          .select({ id: csatResponses.id })
+          .from(csatResponses)
+          .where(
+            and(
+              eq(csatResponses.conversationId, conv.id),
+              gte(csatResponses.sentAt, recentCutoff)
+            )
+          )
+          .limit(1);
+        if (recentCsat) return;
+
+        await sendCsatCtaForConversation(conv, contact, {
+          baseUrl: callConfig.publicBaseUrl || undefined,
+          triggerType: 'CALL_END',
+        });
+      } catch (err) {
+        console.warn('[call] auto-send post-call CSAT failed:', (err as Error)?.message || err);
+      }
+    };
+
+    if (sessionRow.provider === 'META_CLOUD') {
+      void dispatch();
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      void dispatch();
+    }, 45_000);
+    if (typeof timer.unref === 'function') {
+      timer.unref();
+    }
   }
 
   public async handleWahaInboundCall(params: {
@@ -2754,10 +2845,20 @@ export class CallService {
 
     const settings = await getCompanySettingMap(row.companyId);
     const callConfig = await this.getCallConfig(row.companyId);
+    const surveyConfig = parseCsatSurveyConfig(settings.csat_survey_config);
+    const matchedProfile = convRow
+      ? resolveCsatProfileForConversation(surveyConfig, convRow)
+      : surveyConfig.profiles.find((p) => p.isDefault) || surveyConfig.profiles[0];
+    const snapshot = buildCsatSnapshot(matchedProfile);
+    const contactDisplayName =
+      (isGroup ? convRow?.channelDisplayName : contactRow?.namaPanggilan) ||
+      contactRow?.namaLengkap ||
+      convRow?.channelDisplayName ||
+      'Pelanggan';
+    const renderedTexts = renderCsatTexts(snapshot.texts, contactDisplayName);
+
     let profileBrandName = '';
     if (convRow && settings.csat_survey_config) {
-      const surveyConfig = parseCsatSurveyConfig(settings.csat_survey_config);
-      const matchedProfile = resolveCsatProfileForConversation(surveyConfig, convRow);
       const candidate = String(matchedProfile?.texts?.brandName || '').trim();
       if (
         candidate &&
@@ -2778,11 +2879,7 @@ export class CallService {
       id: row.id,
       brandName: effectiveBrandName,
       agentName: row.assignedAgentName || 'Tim Layanan Pelanggan',
-      contactName:
-        (isGroup ? convRow?.channelDisplayName : contactRow?.namaPanggilan) ||
-        contactRow?.namaLengkap ||
-        convRow?.channelDisplayName ||
-        'Pelanggan',
+      contactName: contactDisplayName,
       isGroup,
       participantCount: participants.length,
       participants,
@@ -2799,18 +2896,23 @@ export class CallService {
       }),
       feedbackSubmitted: row.feedbackRating !== null && row.feedbackRating !== undefined,
       iceServers: callConfig.iceServers,
+      csatSurvey: {
+        profileName: snapshot.profileName,
+        texts: renderedTexts,
+        criteria: snapshot.criteria,
+      },
     };
   }
 
   public async submitGuestFeedback(params: {
     token: string;
-    rating: number;
+    rating?: number;
+    criteriaScores?: Record<string, unknown>;
     comment?: string | null;
   }) {
     const clean = String(params.token || '').trim();
-    const rating = Math.round(Number(params.rating));
-    if (!clean || !Number.isFinite(rating) || rating < 1 || rating > 5) {
-      const err: any = new Error('Nilai pengalaman harus antara 1 sampai 5 bintang.');
+    if (!clean) {
+      const err: any = new Error('Token panggilan tidak valid.');
       err.statusCode = 400;
       throw err;
     }
@@ -2834,24 +2936,127 @@ export class CallService {
       return { ok: true, alreadySubmitted: true };
     }
 
+    const [convRow] = await db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.id, row.conversationId))
+      .limit(1);
+    const [contactRow] = await db
+      .select({ excludeFromMetrics: contacts.excludeFromMetrics })
+      .from(contacts)
+      .where(eq(contacts.id, row.contactId))
+      .limit(1);
+
+    const settings = await getCompanySettingMap(row.companyId);
+    const surveyConfig = parseCsatSurveyConfig(settings.csat_survey_config);
+    const matchedProfile = convRow
+      ? resolveCsatProfileForConversation(surveyConfig, convRow)
+      : surveyConfig.profiles.find((p) => p.isDefault) || surveyConfig.profiles[0];
+    const snapshot = buildCsatSnapshot(matchedProfile);
+
     const comment = String(params.comment || '').trim().slice(0, 500) || null;
+    let computed: ReturnType<typeof computeCsatSubmission>;
+    try {
+      computed = computeCsatSubmission({
+        snapshot,
+        criteriaScores: params.criteriaScores,
+        fallbackRating: params.rating,
+        feedback: comment,
+      });
+    } catch (valErr: any) {
+      const err: any = new Error(valErr?.message || 'Penilaian tidak valid.');
+      err.statusCode = 400;
+      throw err;
+    }
+
     const now = new Date();
+    const existingMeta = parseMetaJson(row.metadataJson);
+    const nextMeta = {
+      ...existingMeta,
+      csatOverallScore: computed.overallScore,
+      csatCriteriaScores:
+        Object.keys(computed.normalizedScores).length > 0 ? computed.normalizedScores : undefined,
+      csatProfileId: snapshot.profileId,
+      csatProfileName: snapshot.profileName,
+    };
+
     await db
       .update(callSessions)
       .set({
-        feedbackRating: rating,
+        feedbackRating: computed.rating,
         feedbackComment: comment,
         feedbackSubmittedAt: now,
+        metadataJson: JSON.stringify(nextMeta),
         updatedAt: now,
       })
       .where(eq(callSessions.id, row.id));
 
+    const excluded = isCallExcludedFromMetrics({
+      convExclude: convRow?.excludeFromMetrics,
+      convIsGroup: convRow?.isGroup,
+      convExternalThreadId: convRow?.externalThreadId,
+      contactExclude: contactRow?.excludeFromMetrics,
+    });
+
+    if (!excluded && convRow) {
+      const criteriaScoresJson =
+        Object.keys(computed.normalizedScores).length > 0
+          ? JSON.stringify(computed.normalizedScores)
+          : null;
+      await db.insert(csatResponses).values({
+        id: crypto.randomUUID(),
+        companyId: row.companyId,
+        conversationId: row.conversationId,
+        contactId: row.contactId,
+        wahaSession: row.wahaSession || convRow.wahaSession || null,
+        assignedAgentId: row.assignedAgentId || convRow.assignedAgentId || null,
+        assignedAgentName: row.assignedAgentName || convRow.assignedAgentName || null,
+        token: `call_${row.id}_${crypto.randomBytes(6).toString('hex')}`,
+        triggerType: 'CALL_END',
+        profileId: snapshot.profileId,
+        profileName: snapshot.profileName,
+        snapshotJson: JSON.stringify(snapshot),
+        criteriaScoresJson,
+        rating: computed.rating,
+        overallScore: computed.overallScore,
+        feedback: comment,
+        conversationStartedAt:
+          convRow.sessionStartedAt || convRow.firstInboundAt || convRow.createdAt || row.startedAt,
+        conversationResolvedAt: convRow.resolvedAt || null,
+        sentAt: row.endedAt || now,
+        submittedAt: now,
+      });
+
+      await db
+        .update(conversations)
+        .set({
+          csatRating: computed.rating,
+          csatOverallScore: computed.overallScore,
+          csatFeedback: comment,
+          csatSubmittedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(conversations.id, convRow.id));
+
+      liveEvents.emitForCompany(row.companyId, 'conversations:update', {
+        conversationId: convRow.id,
+        csatRating: computed.rating,
+        csatOverallScore: computed.overallScore,
+      });
+    }
+
     liveEvents.emitForCompany(row.companyId, 'calls:update', {
       action: 'feedback_submitted',
       callId: row.id,
-      rating,
+      rating: computed.rating,
+      overallScore: computed.overallScore,
     });
-    return { ok: true, alreadySubmitted: false };
+    return {
+      ok: true,
+      alreadySubmitted: false,
+      rating: computed.rating,
+      overallScore: computed.overallScore,
+    };
   }
 
   public async getCallAnalytics(params: {
