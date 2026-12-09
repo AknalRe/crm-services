@@ -91,19 +91,44 @@ function maybeDisconnect() {
   }
 }
 
+export function disconnectLiveEvents(): void {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (eventSource) {
+    eventSource.close();
+    eventSource = null;
+  }
+}
+
+export function reconnectLiveEvents(): void {
+  disconnectLiveEvents();
+  if (activeSubscribers > 0) {
+    ensureConnected();
+  }
+}
+
 export function subscribeLiveEvent(eventType: LiveEventType, listener: LiveListener): () => void {
   let set = listeners.get(eventType);
   if (!set) {
     set = new Set();
     listeners.set(eventType, set);
   }
+  const alreadyPresent = set.has(listener);
   set.add(listener);
-  activeSubscribers += 1;
+  if (!alreadyPresent) {
+    activeSubscribers += 1;
+  }
   ensureConnected();
 
+  let disposed = false;
   return () => {
-    set?.delete(listener);
-    activeSubscribers = Math.max(0, activeSubscribers - 1);
+    if (disposed) return;
+    disposed = true;
+    if (set?.delete(listener)) {
+      activeSubscribers = Math.max(0, activeSubscribers - 1);
+    }
     maybeDisconnect();
   };
 }

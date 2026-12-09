@@ -402,7 +402,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   return (
     <div className="min-h-screen bg-[#FAFAFA] text-slate-900 antialiased overflow-x-clip">
       {/* Header */}
-      <header className="sticky top-0 z-30 bg-[#0D111C]/95 backdrop-blur-xs border-b border-white/10">
+      <header className="sticky top-0 z-30 bg-[#0D111C]/95 backdrop-blur-sm border-b border-white/10">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <a href="#" className="flex items-center gap-2.5 min-w-0">
             <ReneoCrmLogo className="w-7 h-7 shrink-0" />
@@ -440,7 +440,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               onClick={authenticated ? onEnterLogin : handleRegister}
-              className={`h-9 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors ${FOCUS_RING}`}
+              className={`h-10 sm:h-9 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors ${FOCUS_RING}`}
             >
               <span>{authenticated ? 'Buka Workspace' : 'Mulai Coba Gratis'}</span>
               <ArrowRight className="w-3.5 h-3.5" strokeWidth={2} />
@@ -567,7 +567,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         role="tab"
                         aria-selected={active}
                         onClick={() => setActiveHeroChannelId(ch.id)}
-                        className={`h-9 sm:h-7 px-3 sm:px-2.5 rounded-md text-xs sm:text-[11px] font-medium inline-flex items-center gap-1.5 shrink-0 transition-colors ${active
+                        className={`h-10 sm:h-7 px-3 sm:px-2.5 rounded-md text-xs sm:text-[11px] font-medium inline-flex items-center gap-1.5 shrink-0 transition-colors ${active
                             ? 'bg-[#1E2438] text-white'
                             : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
                           }`}
@@ -630,10 +630,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
 
                   <div className="space-y-2.5">
-                    <div className="bg-slate-100 text-slate-800 rounded-lg rounded-tl-xs px-3.5 py-2.5 text-[13px] leading-relaxed max-w-[90%]">
+                    <div className="bg-slate-100 text-slate-800 rounded-lg rounded-tl-sm px-3.5 py-2.5 text-[13px] leading-relaxed max-w-[90%]">
                       {activeHeroChannel.incoming}
                     </div>
-                    <div className="bg-[#2563EB] text-white rounded-lg rounded-tr-xs px-3.5 py-2.5 text-[13px] leading-relaxed ml-auto max-w-[90%]">
+                    <div className="bg-[#2563EB] text-white rounded-lg rounded-tr-sm px-3.5 py-2.5 text-[13px] leading-relaxed ml-auto max-w-[90%]">
                       {activeHeroChannel.outgoing}
                     </div>
                   </div>
@@ -909,8 +909,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <button
                     type="button"
                     onClick={() => setBillingPeriod('monthly')}
-                    className={`h-8 px-3 rounded-md text-xs font-semibold transition-colors ${billingPeriod === 'monthly'
-                        ? 'bg-white text-slate-900 shadow-xs'
+                    className={`h-10 sm:h-8 px-3 rounded-md text-xs font-semibold transition-colors ${billingPeriod === 'monthly'
+                        ? 'bg-white text-slate-900 shadow-sm'
                         : 'text-slate-600 hover:text-slate-900'
                       }`}
                   >
@@ -919,8 +919,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <button
                     type="button"
                     onClick={() => setBillingPeriod('annual')}
-                    className={`h-8 px-3 rounded-md text-xs font-semibold transition-colors ${billingPeriod === 'annual'
-                        ? 'bg-white text-slate-900 shadow-xs'
+                    className={`h-10 sm:h-8 px-3 rounded-md text-xs font-semibold transition-colors ${billingPeriod === 'annual'
+                        ? 'bg-white text-slate-900 shadow-sm'
                         : 'text-slate-600 hover:text-slate-900'
                       }`}
                   >
@@ -1013,7 +1013,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       key={plan.slug}
                       className={`rounded-lg border p-5 flex flex-col justify-between gap-6 bg-white ${
                         plan.highlighted
-                          ? 'border-slate-300 border-t-2 border-t-[#2563EB] shadow-xs'
+                          ? 'border-slate-300 border-t-2 border-t-[#2563EB] shadow-sm'
                           : 'border-slate-200'
                       }`}
                     >
@@ -1175,9 +1175,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           type="button"
                           aria-pressed={selected}
                           onClick={() => setInquiryType(opt.value)}
-                          className={`h-8 px-2.5 rounded text-xs font-semibold transition-colors cursor-pointer ${FOCUS_RING} ${
+                          className={`h-10 sm:h-8 px-2.5 rounded text-xs font-semibold transition-colors cursor-pointer ${FOCUS_RING} ${
                             selected
-                              ? 'bg-white text-slate-900 shadow-xs'
+                              ? 'bg-white text-slate-900 shadow-sm'
                               : 'text-slate-600 hover:text-slate-900'
                           }`}
                         >
@@ -1200,7 +1200,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       value={inquiryName}
                       onChange={(e) => setInquiryName(e.target.value)}
                       placeholder="Budi Santoso"
-                      className="w-full h-9 px-3 rounded-md border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/15 transition-colors"
+                      className="w-full h-11 sm:h-9 px-3 rounded-md border border-slate-300 bg-white text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/15 transition-colors"
                     />
                   </div>
                   <div className="space-y-1">
@@ -1214,7 +1214,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       value={inquiryPhone}
                       onChange={(e) => setInquiryPhone(e.target.value)}
                       placeholder="081234567890"
-                      className="w-full h-9 px-3 rounded-md border border-slate-300 bg-white text-sm font-mono text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/15 transition-colors"
+                      className="w-full h-11 sm:h-9 px-3 rounded-md border border-slate-300 bg-white text-base sm:text-sm font-mono text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/15 transition-colors"
                     />
                   </div>
                 </div>
@@ -1229,7 +1229,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     value={inquiryBusiness}
                     onChange={(e) => setInquiryBusiness(e.target.value)}
                     placeholder="Contoh: PT Maju Bersama"
-                    className="w-full h-9 px-3 rounded-md border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/15 transition-colors"
+                    className="w-full h-11 sm:h-9 px-3 rounded-md border border-slate-300 bg-white text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/15 transition-colors"
                   />
                 </div>
 
@@ -1244,7 +1244,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     value={inquiryMessage}
                     onChange={(e) => setInquiryMessage(e.target.value)}
                     placeholder="Jelaskan alur kerja, jumlah cabang, atau kebutuhan khusus usaha Anda..."
-                    className="w-full p-3 rounded-md border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/15 transition-colors"
+                    className="w-full p-3 rounded-md border border-slate-300 bg-white text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-600/15 transition-colors"
                   />
                 </div>
 

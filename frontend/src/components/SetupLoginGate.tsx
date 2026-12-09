@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/api';
+import { AuthStatus } from '../types';
 import { Button } from './ui/Button';
 import { useToast } from './ui/ToastProvider';
 import { ReneoCrmLogo } from './ReneoCrmLogo';
@@ -7,7 +8,7 @@ import { ReneoCrmLogo } from './ReneoCrmLogo';
 interface SetupLoginGateProps {
   initialized: boolean;
   initialMode?: 'login' | 'setup';
-  onAuthenticated: (user: { name: string; email: string }) => void;
+  onAuthenticated: (user: NonNullable<AuthStatus['user']>) => void;
   onBackToLanding?: () => void;
 }
 
@@ -45,7 +46,7 @@ export const SetupLoginGate: React.FC<SetupLoginGateProps> = ({
         toast.success('Berhasil masuk ke Reneo CRM.');
         onAuthenticated(res.user);
       } else {
-        let res: { user: { name: string; email: string } };
+        let res: { user: NonNullable<AuthStatus['user']> };
         if (initialized) {
           // Sistem sudah ada admin utama -> pendaftaran tenant perusahaan baru
           res = await api.registerCompany({
@@ -107,10 +108,10 @@ export const SetupLoginGate: React.FC<SetupLoginGateProps> = ({
           <button
             type="button"
             onClick={() => setMode('login')}
-            className={`flex-1 py-1.5 px-3 rounded-md transition-all text-center ${
+            className={`flex-1 min-h-[40px] py-2 px-3 rounded-md transition-all text-center ${
               mode === 'login'
                 ? 'bg-white text-gray-900 shadow-sm font-semibold'
-                : 'text-gray-500 hover:text-gray-800'
+                : 'text-gray-600 hover:text-gray-900'
             }`}
           >
             Masuk ke Akun
@@ -118,10 +119,10 @@ export const SetupLoginGate: React.FC<SetupLoginGateProps> = ({
           <button
             type="button"
             onClick={() => setMode('setup')}
-            className={`flex-1 py-1.5 px-3 rounded-md transition-all text-center ${
+            className={`flex-1 min-h-[40px] py-2 px-3 rounded-md transition-all text-center ${
               mode === 'setup'
                 ? 'bg-white text-gray-900 shadow-sm font-semibold'
-                : 'text-gray-500 hover:text-gray-800'
+                : 'text-gray-600 hover:text-gray-900'
             }`}
           >
             {initialized ? 'Daftar Baru' : 'Setup Awal'}
@@ -136,12 +137,12 @@ export const SetupLoginGate: React.FC<SetupLoginGateProps> = ({
               ? 'Daftar Perusahaan Baru'
               : 'Setup Awal Akun Reneo CRM'}
           </h1>
-          <p className="text-xs text-gray-500 mt-1 leading-relaxed">
+          <p className="text-sm sm:text-xs text-gray-600 mt-1 leading-relaxed">
             {mode === 'login'
               ? 'Masukkan email dan kata sandi akun admin atau staf CRM Anda untuk membuka ruang kerja.'
               : initialized
               ? 'Daftarkan nama usaha Anda untuk membuat ruang kerja Reneo CRM baru yang terpisah dan aman.'
-              : 'Buat akun pemilik/admin pertama untuk workspace CRM ini (terpisah dari akun login panel server).'}
+              : 'Buat akun pemilik atau admin pertama untuk mengelola ruang kerja bisnis Anda.'}
           </p>
         </div>
 
@@ -150,68 +151,72 @@ export const SetupLoginGate: React.FC<SetupLoginGateProps> = ({
             <>
               {initialized && (
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">
+                  <label htmlFor="auth-company-name" className="block text-xs font-medium text-gray-700 mb-1">
                     Nama Perusahaan / Bisnis
                   </label>
                   <input
+                    id="auth-company-name"
                     type="text"
                     required
                     placeholder="Mis. PT Maju Jaya"
                     value={companyName}
                     onChange={(e) => setCompanyName(e.target.value)}
-                    className="w-full h-9 px-3 bg-white border border-gray-200 rounded-md text-[13px] focus:outline-none focus:border-indigo-500"
+                    className="w-full h-11 px-3 bg-white border border-gray-200 rounded-md text-base sm:text-sm focus:outline-none focus:border-indigo-500"
                   />
                 </div>
               )}
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">
+                <label htmlFor="auth-admin-name" className="block text-xs font-medium text-gray-700 mb-1">
                   Nama Lengkap Admin
                 </label>
                 <input
+                  id="auth-admin-name"
                   type="text"
                   required
                   placeholder="Mis. Budi Santoso"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full h-9 px-3 bg-white border border-gray-200 rounded-md text-[13px] focus:outline-none focus:border-indigo-500"
+                  className="w-full h-11 px-3 bg-white border border-gray-200 rounded-md text-base sm:text-sm focus:outline-none focus:border-indigo-500"
                 />
               </div>
             </>
           )}
 
           <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">
+            <label htmlFor="auth-email" className="block text-xs font-medium text-gray-700 mb-1">
               Email Akun
             </label>
             <input
+              id="auth-email"
               type="email"
               required
               placeholder="admin@perusahaan.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full h-9 px-3 bg-white border border-gray-200 rounded-md text-[13px] focus:outline-none focus:border-indigo-500"
+              className="w-full h-11 px-3 bg-white border border-gray-200 rounded-md text-base sm:text-sm focus:outline-none focus:border-indigo-500"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">
+            <label htmlFor="auth-password" className="block text-xs font-medium text-gray-700 mb-1">
               Kata Sandi
             </label>
             <input
+              id="auth-password"
               type="password"
               required
               minLength={6}
               placeholder="Minimal 6 karakter"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full h-9 px-3 bg-white border border-gray-200 rounded-md text-[13px] focus:outline-none focus:border-indigo-500"
+              className="w-full h-11 px-3 bg-white border border-gray-200 rounded-md text-base sm:text-sm focus:outline-none focus:border-indigo-500"
             />
           </div>
 
           <Button
             type="submit"
             variant="primary"
-            className="w-full"
+            className="w-full min-h-[44px]"
             isLoading={submitting}
           >
             {mode === 'login'

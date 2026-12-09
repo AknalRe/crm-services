@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { assertSafeExternalUrl } from './urlGuard';
 import axios from 'axios';
 import { asc, desc, eq, and, ne, isNull, isNotNull, sql, inArray, lt } from 'drizzle-orm';
 import { db } from '../db';
@@ -271,6 +272,7 @@ export async function notifyAlertWebhook(
   }
   const summary = JSON.stringify(payload).slice(0, 300);
   try {
+    await assertSafeExternalUrl(webhookUrl);
     const res = await axios.post(
       webhookUrl,
       {
@@ -278,7 +280,7 @@ export async function notifyAlertWebhook(
         timestamp: new Date().toISOString(),
         ...payload,
       },
-      { timeout: 5000 }
+      { timeout: 5000, maxRedirects: 0 }
     );
     await db.insert(webhookDeliveries).values({
       id: crypto.randomUUID(),

@@ -145,6 +145,11 @@ export class WsMediaRelayClient {
     };
 
     ws.onclose = () => {
+      if (this.pingTimer) {
+        clearInterval(this.pingTimer);
+        this.pingTimer = null;
+      }
+      this.teardownCapture();
       if (!this.closed) {
         this.callbacks.onClosed?.();
       }
@@ -368,7 +373,7 @@ export class WsMediaRelayClient {
       const blob = new Blob([payload.slice()], { type: 'image/jpeg' });
       createImageBitmap(blob)
         .then((bmp) => {
-          if (this.closed) {
+          if (this.closed || this.remotePeers.get(pid) !== slot) {
             bmp.close();
             return;
           }

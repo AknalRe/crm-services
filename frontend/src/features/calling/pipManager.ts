@@ -338,7 +338,11 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
 
     peersToRender.forEach((tile) => {
       desiredKeys.add(tile.key);
-      let card = stage.querySelector(`[data-tile-key="${tile.key}"]`) as HTMLElement | null;
+      const escapedKey =
+        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(tile.key)
+          : tile.key.replace(/["\\]/g, '\\$&');
+      let card = stage.querySelector(`[data-tile-key="${escapedKey}"]`) as HTMLElement | null;
       if (!card) {
         card = doc.createElement('div');
         card.setAttribute('data-tile-key', tile.key);
@@ -663,6 +667,9 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
     setIsInPip(false);
   }, [closeFloatingWindow, stopCanvasPip]);
 
+  const exitPipRef = useRef(exitPip);
+  exitPipRef.current = exitPip;
+
   const togglePip = useCallback(async () => {
     if (
       isInPip ||
@@ -760,7 +767,12 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
     const acquire = async () => {
       if (released) return;
       try {
-        wakeLockRef.current = await (navigator as any).wakeLock.request('screen');
+        const lock = await (navigator as any).wakeLock.request('screen');
+        if (released) {
+          await lock?.release?.().catch(() => {});
+          return;
+        }
+        wakeLockRef.current = lock;
       } catch {
         // Wake lock denied or unsupported
       }
@@ -786,12 +798,18 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
     };
   }, [opts.active]);
 
-  // Cleanup PiP when call ends
+  // Cleanup PiP when call ends or component unmounts
   useEffect(() => {
     if (!opts.active) {
       void exitPip();
     }
   }, [opts.active, exitPip]);
+
+  useEffect(() => {
+    return () => {
+      void exitPipRef.current();
+    };
+  }, []);
 
   return {
     isPipSupported,

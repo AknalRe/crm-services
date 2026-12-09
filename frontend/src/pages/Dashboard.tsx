@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   Users,
   Send,
@@ -163,6 +163,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const toggleMobileSection = (key: string) =>
     setMobileSections((prev) => ({ ...prev, [key]: !prev[key] }));
   const [drilldown, setDrilldown] = useState<DrilldownModalState | null>(null);
+  const loadSeqRef = useRef(0);
+  const drilldownSeqRef = useRef(0);
 
   const openDrilldown = async (opts: {
     title: string;
@@ -174,6 +176,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     shortcutLabel?: string;
     searchQuery?: string;
   }) => {
+    const seq = ++drilldownSeqRef.current;
     const q = opts.searchQuery ?? '';
     setDrilldown({
       title: opts.title,
@@ -199,6 +202,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         session: selectedSession !== 'all' ? selectedSession : undefined,
         channel: selectedChannel !== 'all' ? selectedChannel : undefined,
       });
+      if (seq !== drilldownSeqRef.current) return;
       setDrilldown((prev) =>
         prev
           ? {
@@ -210,6 +214,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           : null
       );
     } catch (err: any) {
+      if (seq !== drilldownSeqRef.current) return;
       setDrilldown((prev) =>
         prev
           ? {
@@ -239,6 +244,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   };
 
   const loadData = useCallback(async (silent = false) => {
+    const seq = ++loadSeqRef.current;
     if (!silent) setIsRefreshing(true);
     try {
       const data = await api.getDashboardStats({
@@ -246,13 +252,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
         session: selectedSession !== 'all' ? selectedSession : undefined,
         channel: selectedChannel !== 'all' ? selectedChannel : undefined,
       });
+      if (seq !== loadSeqRef.current) return;
       setStats(data);
       setError(null);
     } catch (err: any) {
+      if (seq !== loadSeqRef.current) return;
       setError(err.response?.data?.error || err.message || 'Gagal memuat statistik dashboard');
     } finally {
-      setLoading(false);
-      setIsRefreshing(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, [period, selectedSession, selectedChannel]);
 
@@ -274,7 +284,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
     };
     document.addEventListener('visibilitychange', onVisible);
     const interval = window.setInterval(() => {
-      void loadData(true);
+      if (!document.hidden) {
+        void loadData(true);
+      }
     }, 30_000);
     return () => {
       unsubTracking();
@@ -494,7 +506,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     onClick={() => setPeriod(p.id)}
                     className={`h-8 sm:h-7 px-2.5 rounded text-xs font-medium whitespace-nowrap transition-colors ${
                       active
-                        ? 'bg-white text-indigo-700 shadow-xs font-semibold'
+                        ? 'bg-white text-indigo-700 shadow-sm font-semibold'
                         : 'text-gray-600 hover:text-gray-900'
                     }`}
                   >
@@ -1114,10 +1126,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         </button>
                       </div>
                       <div className="text-center leading-tight min-w-0 w-full">
-                        <span className="text-[9px] sm:text-[11px] font-medium text-gray-700 block truncate">
+                        <span className="text-[11px] font-medium text-gray-700 block truncate">
                           {day.label}
                         </span>
-                        <span className="text-[8px] sm:text-[9px] font-mono text-gray-400 tabular-nums block truncate">
+                        <span className="text-[11px] font-mono text-gray-400 tabular-nums block truncate">
                           {totalConv}/{day.broadcastSent}
                         </span>
                       </div>
@@ -1519,7 +1531,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                                 shortcutLabel: 'Buka Live Chat',
                               })
                             }
-                            className="flex flex-col justify-between p-3 rounded-lg border border-gray-200 bg-white hover:border-indigo-400 hover:shadow-xs transition-all text-left cursor-pointer group"
+                            className="flex flex-col justify-between p-3 rounded-lg border border-gray-200 bg-white hover:border-indigo-400 hover:shadow-sm transition-all text-left cursor-pointer group"
                           >
                             <div className="flex items-center justify-between gap-2 mb-2">
                               <span className={`px-2 py-0.5 rounded text-[11px] font-semibold border inline-flex items-center gap-1.5 ${info.badgeCls}`}>
@@ -3250,7 +3262,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
                                   key={s}
                                   className="px-2 py-1 rounded bg-white border border-gray-200 flex items-center justify-between"
                                 >
-                                  <span className="font-mono text-gray-600">{s}★</span>
+                                  <span className="font-mono text-gray-600 inline-flex items-center gap-0.5">
+                                    {s}
+                                    <Star className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" aria-hidden="true" />
+                                  </span>
                                   <span className="font-mono font-semibold text-gray-900">
                                     {crit.distribution?.[s] || 0}
                                   </span>
@@ -3272,21 +3287,31 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     Skor per Target Survei
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {convAnalytics.csatByProfile.map((prof) => (
-                      <div
-                        key={prof.profileId}
-                        onClick={() => {
-                          setShowCsatDetailsModal(false);
-                          void openDrilldown({
-                            title: `Respon CSAT Target: ${prof.profileName}`,
-                            subtitle: `Skor ${prof.average.toFixed(2)}/5 (${prof.count} penilaian)`,
-                            kind: 'csat',
-                            filter: 'profile',
-                            value: prof.profileId,
-                          });
-                        }}
-                        className="p-3 rounded-lg border border-gray-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/20 cursor-pointer space-y-2 transition-colors"
-                      >
+                    {convAnalytics.csatByProfile.map((prof) => {
+                      const openProfileDrilldown = () => {
+                        setShowCsatDetailsModal(false);
+                        void openDrilldown({
+                          title: `Respon CSAT Target: ${prof.profileName}`,
+                          subtitle: `Skor ${prof.average.toFixed(2)}/5 (${prof.count} penilaian)`,
+                          kind: 'csat',
+                          filter: 'profile',
+                          value: prof.profileId,
+                        });
+                      };
+                      return (
+                        <div
+                          key={prof.profileId}
+                          role="button"
+                          tabIndex={0}
+                          onClick={openProfileDrilldown}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              openProfileDrilldown();
+                            }
+                          }}
+                          className="p-3 rounded-lg border border-gray-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/20 cursor-pointer space-y-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                        >
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-semibold text-gray-900 truncate">{prof.profileName}</span>
                           <span className="font-mono font-bold text-indigo-700 shrink-0">
@@ -3306,7 +3331,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           </div>
                         )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}

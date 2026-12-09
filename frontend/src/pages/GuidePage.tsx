@@ -46,6 +46,7 @@ import { Button } from '../components/ui/Button';
 import { AuthStatus, SettingsSection } from '../types';
 import {
   buildGuidePath,
+  getLoginPath,
   normalizeGuideSectionId,
   parseGuideSectionFromPathname,
 } from '../services/paths';
@@ -117,7 +118,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
   const [copiedShareUrl, setCopiedShareUrl] = useState<string | null>(null);
 
   const handleCopy = (text: string) => {
-    navigator.clipboard.writeText(text);
+    navigator.clipboard?.writeText?.(text)?.catch(() => {});
     setCopiedSnippet(text);
     setTimeout(() => {
       setCopiedSnippet((prev) => (prev === text ? null : prev));
@@ -128,7 +129,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
     if (typeof window === 'undefined') return;
     const sharePath = buildGuidePath(window.location.pathname, secId);
     const fullUrl = `${window.location.origin}${sharePath}`;
-    navigator.clipboard.writeText(fullUrl);
+    navigator.clipboard?.writeText?.(fullUrl)?.catch(() => {});
     setCopiedShareUrl(secId);
     setTimeout(() => {
       setCopiedShareUrl((prev) => (prev === secId ? null : prev));
@@ -231,7 +232,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
 
             <div className="space-y-3">
               <h3 className="text-sm font-bold text-gray-900">Alur Kerja Harian Tim Layanan (SOP CS):</h3>
-              <div className="rounded-lg border border-gray-200 bg-white divide-y divide-gray-100 overflow-hidden shadow-2xs">
+              <div className="rounded-lg border border-gray-200 bg-white divide-y divide-gray-100 overflow-hidden shadow-sm">
                 <div className="p-3.5 sm:p-4 flex items-start gap-3">
                   <div className="w-6 h-6 rounded-md bg-blue-50 border border-blue-200 text-blue-700 font-mono text-xs font-bold flex items-center justify-center shrink-0">
                     01
@@ -287,8 +288,8 @@ export const GuidePage: React.FC<GuidePageProps> = ({
               <div className="space-y-1">
                 <div className="font-semibold text-amber-900">Catatan Keamanan &amp; Perangkat</div>
                 <p className="text-amber-800/90 leading-relaxed text-xs sm:text-sm">
-                  Sesi WhatsApp dikelola melalui mesin WAHA yang aman. Jangan membagikan tangkapan layar kode QR ke pihak lain.
-                  Ponsel utama WhatsApp disarankan tetap menyala dan terhubung ke koneksi internet stabil agar webhook real-time selalu sinkron.
+                  Sesi WhatsApp dikelola melalui koneksi perangkat yang aman. Jangan membagikan tangkapan layar kode QR ke pihak lain.
+                  Ponsel utama WhatsApp disarankan tetap menyala dan terhubung ke koneksi internet stabil agar pesan real-time selalu sinkron.
                 </p>
               </div>
             </div>
@@ -325,7 +326,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
 
             <div className="space-y-3">
               <h3 className="text-sm font-bold text-gray-900">Cara Mengelola Ruang Kerja Bisnis:</h3>
-              <div className="rounded-lg border border-gray-200 bg-white divide-y divide-gray-100 overflow-hidden shadow-2xs">
+              <div className="rounded-lg border border-gray-200 bg-white divide-y divide-gray-100 overflow-hidden shadow-sm">
                 <div className="p-3.5 flex items-start gap-3">
                   <span className="w-6 h-6 rounded-md bg-blue-50 border border-blue-200 text-blue-700 font-mono text-xs font-bold flex items-center justify-center shrink-0">1</span>
                   <div className="space-y-0.5">
@@ -380,15 +381,14 @@ export const GuidePage: React.FC<GuidePageProps> = ({
         id: 'whatsapp',
         category: 'KANAL KOMUNIKASI',
         order: '03',
-        title: 'Integrasi WhatsApp (WAHA) & Anti-Banned',
-        shortTitle: 'WhatsApp WAHA & Anti-Banned',
+        title: 'Integrasi WhatsApp & Anti-Banned',
+        shortTitle: 'WhatsApp & Anti-Banned',
         badge: 'Utama',
         icon: Phone,
         summary:
-          'Langkah menghubungkan nomor WhatsApp via QR Code WAHA, restart sesi, serta panduan keamanan agar nomor tidak terblokir.',
+          'Langkah menghubungkan nomor WhatsApp via QR Code, restart sesi, serta panduan keamanan agar nomor tidak terblokir.',
         keywords: [
           'whatsapp',
-          'waha',
           'qr code',
           'scan qr',
           'anti banned',
@@ -404,7 +404,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
             <div className="space-y-3">
               <h3 className="text-sm font-bold text-gray-900">Cara Menghubungkan Nomor WhatsApp:</h3>
               <ol className="list-decimal pl-5 space-y-2 text-xs sm:text-sm text-gray-700 leading-relaxed">
-                <li>Buka menu <strong>Integrasi &amp; Kanal &gt; WhatsApp (WAHA)</strong> di sidebar.</li>
+                <li>Buka menu <strong>Integrasi &amp; Kanal &gt; WhatsApp</strong> di sidebar.</li>
                 <li>Klik tombol <strong>Pindai QR WhatsApp</strong>. Sistem akan menyiapkan sesi aman.</li>
                 <li>Buka aplikasi WhatsApp di smartphone Anda &gt; menu <strong>Pengaturan</strong> &gt; <strong>Perangkat Tertaut (Linked Devices)</strong>.</li>
                 <li>Pilih <strong>Tautkan Perangkat</strong> dan arahkan kamera ke kode QR di layar Reneo CRM.</li>
@@ -412,24 +412,24 @@ export const GuidePage: React.FC<GuidePageProps> = ({
               </ol>
             </div>
 
-            <div className="p-4 rounded-lg bg-white border border-gray-200 space-y-3 shadow-2xs">
+            <div className="p-4 rounded-lg bg-white border border-gray-200 space-y-3 shadow-sm">
               <h4 className="text-xs sm:text-sm font-bold text-gray-900">
                 Protokol Standar Keamanan Anti-Banned WhatsApp
               </h4>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-gray-700">
-                <div className="p-3 rounded-md bg-gray-50 border border-gray-200 space-y-1">
+                <div className="p-3 rounded-md bg-gray-50 space-y-1">
                   <div className="font-semibold text-gray-900">1. Gunakan Nomor yang Matang</div>
                   <p className="text-gray-600 leading-relaxed">Hindari nomor baru aktif langsung dipakai siaran ratusan pesan. Gunakan nomor bisnis yang sudah memiliki interaksi chat organik sebelumnya.</p>
                 </div>
-                <div className="p-3 rounded-md bg-gray-50 border border-gray-200 space-y-1">
+                <div className="p-3 rounded-md bg-gray-50 space-y-1">
                   <div className="font-semibold text-gray-900">2. Jeda Pengiriman Dinamis</div>
                   <p className="text-gray-600 leading-relaxed">Di modul siaran, selalu aktifkan jeda minimal 5–10 detik antar pesan dan jeda istirahat (batch interval 30–60 detik per 10–20 pesan).</p>
                 </div>
-                <div className="p-3 rounded-md bg-gray-50 border border-gray-200 space-y-1">
+                <div className="p-3 rounded-md bg-gray-50 space-y-1">
                   <div className="font-semibold text-gray-900">3. Gunakan Variabel Personalisasi</div>
                   <p className="text-gray-600 leading-relaxed">Selalu sertakan variabel <code className="font-mono text-blue-700 font-semibold">{'{nama_panggilan}'}</code> agar teks pesan memiliki variasi karakter dan tidak dianggap spam.</p>
                 </div>
-                <div className="p-3 rounded-md bg-gray-50 border border-gray-200 space-y-1">
+                <div className="p-3 rounded-md bg-gray-50 space-y-1">
                   <div className="font-semibold text-gray-900">4. Kirim ke Kontak Relevan</div>
                   <p className="text-gray-600 leading-relaxed">Gunakan segmentasi Tag untuk memilah penerima siaran sesuai minat produk agar pelanggan tidak menandai (report) nomor sebagai spam.</p>
                 </div>
@@ -443,7 +443,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
               </div>
               <p className="text-slate-600 leading-relaxed">
                 Jika status berubah menjadi <code className="font-mono bg-white px-1 py-0.5 rounded border border-gray-200">STOPPED</code> atau <code className="font-mono bg-white px-1 py-0.5 rounded border border-gray-200">FAILED</code>,
-                cukup klik tombol <strong>Restart Sesi WAHA</strong> di pengaturan WhatsApp. Anda tidak perlu memindai ulang QR selama sesi tautan di ponsel belum dikeluarkan.
+                cukup klik tombol <strong>Restart Sesi WhatsApp</strong> di pengaturan WhatsApp. Anda tidak perlu memindai ulang QR selama sesi tautan di ponsel belum dikeluarkan.
               </p>
             </div>
           </div>
@@ -479,7 +479,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
             </p>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              <div className="p-4 rounded-lg bg-white border border-gray-200 space-y-2 shadow-2xs">
+              <div className="p-4 rounded-lg bg-white border border-gray-200 space-y-2 shadow-sm">
                 <div className="flex items-center gap-2">
                   <div className="w-7 h-7 rounded-md bg-pink-50 border border-pink-200 text-pink-600 flex items-center justify-center font-bold text-xs">
                     IG
@@ -495,7 +495,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
                 </ul>
               </div>
 
-              <div className="p-4 rounded-lg bg-white border border-gray-200 space-y-2 shadow-2xs">
+              <div className="p-4 rounded-lg bg-white border border-gray-200 space-y-2 shadow-sm">
                 <div className="flex items-center gap-2">
                   <div className="w-7 h-7 rounded-md bg-sky-50 border border-sky-200 text-sky-600 flex items-center justify-center font-bold text-xs">
                     TG
@@ -507,7 +507,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
                 </p>
                 <ul className="list-disc pl-4 space-y-1 text-xs text-gray-600">
                   <li>Buat bot baru melalui <code className="font-mono bg-gray-100 px-1 py-0.5 rounded">@BotFather</code> di Telegram.</li>
-                  <li>Salin HTTP API Token ke kolom konfigurasi Telegram di Reneo CRM.</li>
+                  <li>Salin kode bot (token akses) yang diberikan ke kolom konfigurasi Telegram di Reneo CRM.</li>
                   <li>Pesan pengguna bot otomatis masuk ke antrean Live Chat.</li>
                 </ul>
               </div>
@@ -546,7 +546,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
               kelompok usaha, dan label segmen (tag).
             </p>
 
-            <div className="rounded-lg border border-gray-200 bg-white overflow-hidden shadow-2xs space-y-3 p-4">
+            <div className="rounded-lg border border-gray-200 bg-white overflow-hidden shadow-sm space-y-3 p-4">
               <h4 className="text-xs sm:text-sm font-bold text-gray-900 flex items-center gap-2">
                 <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
                 Format Kolom Impor Data Massal (Excel / CSV)
@@ -688,21 +688,21 @@ export const GuidePage: React.FC<GuidePageProps> = ({
             </p>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-2xs">
+              <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-sm">
                 <div className="font-semibold text-gray-900 text-xs sm:text-sm">1. Penugasan Staf CS</div>
                 <p className="text-xs text-gray-600 leading-relaxed">
                   Pilih nama staf pada dropdown <strong>Penanggung Jawab</strong> di bagian atas chat. Staf hanya melihat
                   percakapan miliknya jika filter "Milik Saya" diaktifkan.
                 </p>
               </div>
-              <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-2xs">
+              <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-sm">
                 <div className="font-semibold text-gray-900 text-xs sm:text-sm">2. Catatan Internal (Kuning)</div>
                 <p className="text-xs text-gray-600 leading-relaxed">
                   Tulis catatan koordinasi di tab Catatan Internal (misalnya info nomor resi atau riwayat klaim).
                   Pesan ini <strong>hanya terlihat oleh tim internal</strong> dan tidak terkirim ke pelanggan.
                 </p>
               </div>
-              <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-2xs">
+              <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-sm">
                 <div className="font-semibold text-gray-900 text-xs sm:text-sm">3. Balasan Cepat (Quick Reply)</div>
                 <p className="text-xs text-gray-600 leading-relaxed">
                   Ketik shortcut <code className="font-mono bg-gray-100 px-1 py-0.5 rounded text-[11px]">/rek</code> atau klik ikon petir untuk menyisipkan pesan template yang sudah didaftarkan sebelumnya.
@@ -753,7 +753,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
               secara terencana dengan mekanisme keamanan anti-blokir.
             </p>
 
-            <div className="rounded-lg border border-gray-200 bg-white p-4 space-y-3 shadow-2xs">
+            <div className="rounded-lg border border-gray-200 bg-white p-4 space-y-3 shadow-sm">
               <h4 className="text-xs sm:text-sm font-bold text-gray-900">Variabel Dinamis yang Didukung:</h4>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 {[
@@ -763,7 +763,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
                 ].map((v) => (
                   <div
                     key={v.code}
-                    className="p-2.5 rounded-md bg-slate-900 border border-slate-800 text-white flex items-center justify-between gap-2 shadow-2xs"
+                    className="p-2.5 rounded-md bg-slate-900 border border-slate-800 text-white flex items-center justify-between gap-2 shadow-sm"
                   >
                     <div className="min-w-0">
                       <div className="font-mono text-xs font-bold text-blue-400">{v.code}</div>
@@ -824,7 +824,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
         content: (
           <div className="space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              <div className="p-4 rounded-lg bg-white border border-gray-200 space-y-2 shadow-2xs">
+              <div className="p-4 rounded-lg bg-white border border-gray-200 space-y-2 shadow-sm">
                 <div className="flex items-center gap-2">
                   <Clock className="w-4 h-4 text-blue-600 shrink-0" />
                   <h4 className="text-xs sm:text-sm font-bold text-gray-900">Auto-Reply &amp; Jam Operasional</h4>
@@ -839,7 +839,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
                 </ul>
               </div>
 
-              <div className="p-4 rounded-lg bg-white border border-gray-200 space-y-2 shadow-2xs">
+              <div className="p-4 rounded-lg bg-white border border-gray-200 space-y-2 shadow-sm">
                 <div className="flex items-center gap-2">
                   <Cake className="w-4 h-4 text-pink-600 shrink-0" />
                   <h4 className="text-xs sm:text-sm font-bold text-gray-900">Otomasi Ucapan Ulang Tahun</h4>
@@ -887,7 +887,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
             </p>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1.5 shadow-2xs">
+              <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1.5 shadow-sm">
                 <div className="font-semibold text-gray-900 text-xs sm:text-sm">Mode Copilot (Rekomendasi Balasan)</div>
                 <p className="text-xs text-gray-600 leading-relaxed">
                   AI menyiapkan draft jawaban di dalam kolom chat live. Staf CS dapat meninjau, mengedit sedikit,
@@ -895,7 +895,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
                 </p>
               </div>
 
-              <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1.5 shadow-2xs">
+              <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1.5 shadow-sm">
                 <div className="font-semibold text-gray-900 text-xs sm:text-sm">Menambahkan Knowledge Book</div>
                 <p className="text-xs text-gray-600 leading-relaxed">
                   Buka tab <strong>Knowledge Books</strong> di menu Agent AI. Masukkan teks informasi produk, daftar FAQ,
@@ -933,21 +933,21 @@ export const GuidePage: React.FC<GuidePageProps> = ({
             </p>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-2xs">
+              <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-sm">
                 <div className="font-semibold text-gray-900 text-xs sm:text-sm">Jadwal Post &amp; Story</div>
                 <p className="text-xs text-gray-600 leading-relaxed">
                   Unggah gambar/video promosi, tulis caption, lalu tetapkan tanggal dan jam tayang. Sistem akan otomatis
                   mempublikasikan ke kanal yang dipilih saat waktunya tiba.
                 </p>
               </div>
-              <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-2xs">
+              <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-sm">
                 <div className="font-semibold text-gray-900 text-xs sm:text-sm">Ide Konten AI</div>
                 <p className="text-xs text-gray-600 leading-relaxed">
                   Gunakan generator ide konten untuk merumuskan sudut pandang edukasi, promo diskon, atau soft-selling
                   yang relevan dengan produk Anda.
                 </p>
               </div>
-              <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-2xs">
+              <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-sm">
                 <div className="font-semibold text-gray-900 text-xs sm:text-sm">Galeri Media Terpusat</div>
                 <p className="text-xs text-gray-600 leading-relaxed">
                   Simpan aset foto produk, logo, dan flyer resmi per ruang kerja bisnis sehingga seluruh staf CS dapat
@@ -987,7 +987,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
             </p>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              <div className="p-4 rounded-lg bg-white border border-gray-200 space-y-2 shadow-2xs">
+              <div className="p-4 rounded-lg bg-white border border-gray-200 space-y-2 shadow-sm">
                 <div className="font-bold text-gray-900 text-xs sm:text-sm flex items-center gap-2">
                   <Clock className="w-4 h-4 text-blue-600 shrink-0" />
                   Target SLA (First Response Time)
@@ -998,7 +998,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
                 </p>
               </div>
 
-              <div className="p-4 rounded-lg bg-white border border-gray-200 space-y-2 shadow-2xs">
+              <div className="p-4 rounded-lg bg-white border border-gray-200 space-y-2 shadow-sm">
                 <div className="font-bold text-gray-900 text-xs sm:text-sm flex items-center gap-2">
                   <Star className="w-4 h-4 text-amber-500 shrink-0" />
                   Survei CSAT (Customer Satisfaction)
@@ -1016,8 +1016,8 @@ export const GuidePage: React.FC<GuidePageProps> = ({
         id: 'team-rbac',
         category: 'KUALITAS & SISTEM',
         order: '12',
-        title: 'Tim, Peran Hak Akses (RBAC) & Kehadiran',
-        shortTitle: 'Tim & Hak Akses (RBAC)',
+        title: 'Tim, Pembagian Hak Akses & Kehadiran',
+        shortTitle: 'Tim & Hak Akses',
         badge: 'Manajemen Staf',
         icon: UserCheck,
         summary:
@@ -1025,7 +1025,6 @@ export const GuidePage: React.FC<GuidePageProps> = ({
         keywords: [
           'tim',
           'agen',
-          'rbac',
           'hak akses',
           'admin',
           'supervisor',
@@ -1037,9 +1036,9 @@ export const GuidePage: React.FC<GuidePageProps> = ({
         tabTarget: { tab: 'settings', section: 'agents', label: 'Buka Manajemen Tim' },
         content: (
           <div className="space-y-6">
-            <div className="rounded-lg border border-gray-200 bg-white overflow-hidden shadow-2xs">
+            <div className="rounded-lg border border-gray-200 bg-white overflow-hidden shadow-sm">
               <div className="p-3 bg-gray-50 border-b border-gray-200 font-semibold text-xs text-gray-900">
-                Peran &amp; Pembatasan Wewenang (RBAC):
+                Peran &amp; Pembatasan Wewenang Tim:
               </div>
               <div className="divide-y divide-gray-100 text-xs">
                 <div className="p-3.5 flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-4">
@@ -1100,7 +1099,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
         ],
         content: (
           <div className="space-y-6">
-            <div className="rounded-lg border border-gray-200 bg-white overflow-hidden shadow-2xs space-y-3 p-4">
+            <div className="rounded-lg border border-gray-200 bg-white overflow-hidden shadow-sm space-y-3 p-4">
               <h4 className="text-xs sm:text-sm font-bold text-gray-900">Perbandingan Paket Lisensi Reneo CRM:</h4>
               <div className="sm:hidden space-y-2.5">
                 {[
@@ -1108,7 +1107,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
                     tier: 'Starter',
                     items: [
                       'Batas Kuota: 1.000 kontak',
-                      'WhatsApp WAHA & Siaran Langsung',
+                      'WhatsApp & Siaran Langsung',
                       'Live Chat CRM: 1 staf',
                     ],
                   },
@@ -1124,12 +1123,12 @@ export const GuidePage: React.FC<GuidePageProps> = ({
                     tier: 'Enterprise Suite',
                     items: [
                       'Kuota Kontak: Tanpa Batas',
-                      'Siaran Prioritas Antrean + RBAC Lanjut',
+                      'Siaran Prioritas Antrean + Hak Akses Lanjut',
                       'Lengkap (Agent AI, Omnichannel, SLA/CSAT, Story WA)',
                     ],
                   },
                 ].map((planCard) => (
-                  <div key={planCard.tier} className="p-3 rounded-md bg-gray-50 border border-gray-200 space-y-1.5 text-xs">
+                  <div key={planCard.tier} className="p-3 rounded-md bg-gray-50 space-y-1.5 text-xs">
                     <div className="font-bold text-gray-900">{planCard.tier}</div>
                     <ul className="list-disc pl-4 space-y-1 text-gray-600">
                       {planCard.items.map((it) => (
@@ -1157,7 +1156,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
                       <td className="py-2.5 px-3 font-semibold text-blue-700">Tanpa Batas</td>
                     </tr>
                     <tr>
-                      <td className="py-2.5 px-3 font-medium text-gray-900">WhatsApp WAHA &amp; Siaran</td>
+                      <td className="py-2.5 px-3 font-medium text-gray-900">WhatsApp &amp; Siaran</td>
                       <td className="py-2.5 px-3">Siaran Langsung</td>
                       <td className="py-2.5 px-3">Langsung &amp; Terjadwal</td>
                       <td className="py-2.5 px-3">Prioritas Antrean</td>
@@ -1166,7 +1165,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
                       <td className="py-2.5 px-3 font-medium text-gray-900">Live Chat CRM &amp; Multi-Agen</td>
                       <td className="py-2.5 px-3 text-gray-400">1 staf</td>
                       <td className="py-2.5 px-3 font-semibold text-emerald-700">Lengkap (Tim CS)</td>
-                      <td className="py-2.5 px-3 font-semibold text-emerald-700">Lengkap + RBAC Lanjut</td>
+                      <td className="py-2.5 px-3 font-semibold text-emerald-700">Lengkap + Hak Akses Lanjut</td>
                     </tr>
                     <tr>
                       <td className="py-2.5 px-3 font-medium text-gray-900">SLA, Routing &amp; CSAT</td>
@@ -1211,7 +1210,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
         badge: 'Bantuan',
         icon: HelpCircle,
         summary:
-          'Solusi kendala teknis yang sering ditemui: QR code tidak muncul, pesan tertunda, kuota kontak penuh, dan webhook terputus.',
+          'Solusi kendala yang sering ditemui: QR code tidak muncul, pesan tertunda, kuota kontak penuh, dan koneksi pesan terputus.',
         keywords: [
           'faq',
           'tanya jawab',
@@ -1224,18 +1223,18 @@ export const GuidePage: React.FC<GuidePageProps> = ({
         ],
         content: (
           <div className="space-y-3">
-            <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-2xs">
+            <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-sm">
               <h4 className="text-xs sm:text-sm font-bold text-gray-900 flex items-center gap-1.5">
                 <HelpCircle className="w-4 h-4 text-blue-600 shrink-0" />
                 <span>Kenapa status WhatsApp sering kembali ke STOPPED atau FAILED?</span>
               </h4>
               <p className="text-xs text-gray-600 leading-relaxed sm:pl-5">
                 Periksa koneksi internet pada ponsel utama WhatsApp. Jika ponsel mati atau kehabisan baterai,
-                server WAHA tidak dapat menerima webhook masuk. Nyalakan ponsel Anda, lalu klik tombol <strong>Restart Sesi WAHA</strong> di pengaturan WhatsApp.
+                sistem tidak dapat menerima pesan masuk secara real-time. Nyalakan ponsel Anda, lalu klik tombol <strong>Restart Sesi WhatsApp</strong> di pengaturan WhatsApp.
               </p>
             </div>
 
-            <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-2xs">
+            <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-sm">
               <h4 className="text-xs sm:text-sm font-bold text-gray-900 flex items-center gap-1.5">
                 <HelpCircle className="w-4 h-4 text-blue-600 shrink-0" />
                 <span>Kenapa pengiriman siaran berjalan berurutan dan tidak langsung terkirim serentak?</span>
@@ -1246,7 +1245,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
               </p>
             </div>
 
-            <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-2xs">
+            <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-sm">
               <h4 className="text-xs sm:text-sm font-bold text-gray-900 flex items-center gap-1.5">
                 <HelpCircle className="w-4 h-4 text-blue-600 shrink-0" />
                 <span>Kontak baru tidak bertambah saat ada pesan masuk?</span>
@@ -1258,7 +1257,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
               </p>
             </div>
 
-            <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-2xs">
+            <div className="p-3.5 rounded-lg bg-white border border-gray-200 space-y-1 shadow-sm">
               <h4 className="text-xs sm:text-sm font-bold text-gray-900 flex items-center gap-1.5">
                 <HelpCircle className="w-4 h-4 text-blue-600 shrink-0" />
                 <span>Apakah pesan yang dikirim lewat Reneo CRM tetap muncul di aplikasi WhatsApp HP?</span>
@@ -1400,8 +1399,8 @@ export const GuidePage: React.FC<GuidePageProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari panduan (mis. WAHA, impor, anti-banned, CSAT)..."
-              className="w-full h-9 pl-8 pr-10 text-xs bg-gray-50 border border-gray-200 rounded-md text-gray-800 placeholder-gray-500 focus:outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition-colors"
+              placeholder="Cari panduan (mis. WhatsApp, impor, anti-banned, CSAT)..."
+              className="w-full h-9 pl-8 pr-10 text-base sm:text-xs bg-gray-50 border border-gray-200 rounded-md text-gray-800 placeholder-gray-500 focus:outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition-colors"
             />
             {searchQuery ? (
               <button
@@ -1455,7 +1454,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
               variant="primary"
               size="sm"
               onClick={() => {
-                window.location.href = '/login';
+                window.location.href = getLoginPath(window.location.pathname);
               }}
               className="min-h-[38px] sm:min-h-[32px]"
             >
@@ -1490,7 +1489,7 @@ export const GuidePage: React.FC<GuidePageProps> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Cari topik panduan..."
-            className="w-full h-10 pl-8 pr-9 text-xs bg-gray-50 border border-gray-200 rounded-md text-gray-800 placeholder-gray-500 focus:outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+            className="w-full h-10 pl-8 pr-9 text-base sm:text-xs bg-gray-50 border border-gray-200 rounded-md text-gray-800 placeholder-gray-500 focus:outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
           />
           {searchQuery && (
             <button

@@ -5,6 +5,7 @@ import { FeedPostItem } from '../types';
 import { Button } from '../components/ui/Button';
 import { useToast } from '../components/ui/ToastProvider';
 import { LoadingState, EmptyState } from '../components/ui/StateBlocks';
+import { sanitizeSafeUrl } from '../lib/url';
 
 export const SocialFeed: React.FC = () => {
   const toast = useToast();
@@ -121,16 +122,20 @@ export const SocialFeed: React.FC = () => {
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
-                  {item.permalink && (
-                    <a
-                      href={item.permalink}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-[11px] text-indigo-600 hover:underline inline-flex items-center gap-1"
-                    >
-                      Buka <ExternalLink className="w-3 h-3" />
-                    </a>
-                  )}
+                  {(() => {
+                    const safePermalink = sanitizeSafeUrl(item.permalink, { allowRelative: false });
+                    if (!safePermalink) return null;
+                    return (
+                      <a
+                        href={safePermalink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[11px] text-indigo-600 hover:underline inline-flex items-center gap-1"
+                      >
+                        Buka <ExternalLink className="w-3 h-3" />
+                      </a>
+                    );
+                  })()}
                   <Button
                     type="button"
                     variant="secondary"

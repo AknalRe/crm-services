@@ -430,7 +430,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
               {/* Translucent Top Call Header Overlay (WhatsApp-style) */}
               <div className="absolute top-0 inset-x-0 z-30 px-3.5 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-6 bg-gradient-to-b from-black/80 via-black/45 to-transparent flex items-start justify-between gap-2 pointer-events-none">
                 <div className="flex items-center gap-2.5 min-w-0 pointer-events-auto">
-                  <div className="w-9 h-9 rounded-full bg-white/15 border border-white/20 text-white font-semibold text-xs flex items-center justify-center shrink-0 backdrop-blur-xs">
+                  <div className="w-9 h-9 rounded-full bg-white/15 border border-white/20 text-white font-semibold text-xs flex items-center justify-center shrink-0 backdrop-blur-sm">
                     {isGroup ? (
                       <Users className="w-4 h-4" />
                     ) : (
@@ -458,7 +458,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                       <span className="text-white/40">•</span>
                       <span className="truncate text-[10px] text-slate-300">{channelText}</span>
                       {isRecording && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-full bg-rose-600/90 text-white text-[9px] font-mono font-semibold">
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-rose-600/90 text-white text-[9px] font-mono font-semibold">
                           <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                           <span>REC {formatTimer(recordingSec)}</span>
                         </span>
@@ -472,8 +472,9 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     <button
                       type="button"
                       onClick={() => void copyGuestLink()}
-                      className="h-8 w-8 rounded-full bg-black/45 hover:bg-black/70 text-white border border-white/15 inline-flex items-center justify-center backdrop-blur-xs transition-colors"
+                      className="h-8 w-8 rounded-full bg-black/45 hover:bg-black/70 text-white border border-white/15 inline-flex items-center justify-center backdrop-blur-sm transition-colors"
                       title="Salin tautan ruang panggilan"
+                      aria-label="Salin tautan ruang panggilan"
                     >
                       <Copy className="w-3.5 h-3.5" />
                     </button>
@@ -482,12 +483,13 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     <button
                       type="button"
                       onClick={() => void handleTogglePip()}
-                      className={`h-8 w-8 rounded-full border inline-flex items-center justify-center backdrop-blur-xs transition-colors ${
+                      className={`h-8 w-8 rounded-full border inline-flex items-center justify-center backdrop-blur-sm transition-colors ${
                         isInPip
                           ? 'bg-emerald-600 border-emerald-400 text-white'
                           : 'bg-black/45 hover:bg-black/70 border-white/15 text-white'
                       }`}
                       title="Pop-out jendela mengambang (potrait)"
+                      aria-label="Pop-out jendela mengambang"
                     >
                       <PictureInPicture2 className="w-3.5 h-3.5" />
                     </button>
@@ -495,8 +497,9 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                   <button
                     type="button"
                     onClick={onToggleExpand}
-                    className="h-8 w-8 rounded-full bg-black/45 hover:bg-black/70 text-white border border-white/15 inline-flex items-center justify-center backdrop-blur-xs transition-colors"
+                    className="h-8 w-8 rounded-full bg-black/45 hover:bg-black/70 text-white border border-white/15 inline-flex items-center justify-center backdrop-blur-sm transition-colors"
                     title="Perkecil ke popup melayang"
+                    aria-label="Perkecil tampilan panggilan"
                   >
                     <Minimize2 className="w-3.5 h-3.5" />
                   </button>
@@ -669,6 +672,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                       type="button"
                       onClick={() => void handleTogglePip()}
                       title="Pop-out keluar browser (potrait)"
+                      aria-label="Pop-out keluar browser"
                       className={`h-6 w-6 rounded-full inline-flex items-center justify-center transition-colors ${
                         isInPip ? 'bg-emerald-600 text-white' : 'bg-black/50 hover:bg-black/75 text-white'
                       }`}
@@ -680,6 +684,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     type="button"
                     onClick={onToggleExpand}
                     title="Perbesar tampilan panggilan"
+                    aria-label="Perbesar tampilan panggilan"
                     className="h-6 w-6 rounded-full bg-black/50 hover:bg-black/75 text-white inline-flex items-center justify-center transition-colors"
                   >
                     <Maximize2 className="w-3 h-3" />
@@ -705,6 +710,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                   type="button"
                   onClick={onToggleMute}
                   title={isMuted ? 'Nyalakan mikrofon' : 'Bisukan mikrofon'}
+                  aria-label={isMuted ? 'Nyalakan mikrofon' : 'Bisukan mikrofon'}
                   className={`h-8 w-8 rounded-full inline-flex items-center justify-center transition-colors ${
                     isMuted ? 'bg-white text-slate-900' : 'bg-white/15 hover:bg-white/25 text-white'
                   }`}
@@ -716,6 +722,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     type="button"
                     onClick={onToggleVideo}
                     title={isVideoOn ? 'Matikan kamera' : 'Aktifkan kamera'}
+                    aria-label={isVideoOn ? 'Matikan kamera' : 'Aktifkan kamera'}
                     className={`h-8 w-8 rounded-full inline-flex items-center justify-center transition-colors ${
                       isVideoOn ? 'bg-white/20 text-white' : 'bg-white/15 hover:bg-white/25 text-slate-300'
                     }`}
@@ -729,6 +736,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     disabled={isUploadingRecording}
                     onClick={onToggleRecording}
                     title={isRecording ? 'Hentikan rekaman' : 'Rekam panggilan'}
+                    aria-label={isRecording ? 'Hentikan rekaman' : 'Rekam panggilan'}
                     className={`h-8 w-8 rounded-full inline-flex items-center justify-center transition-colors disabled:opacity-60 ${
                       isRecording
                         ? 'bg-rose-600/35 text-rose-200 animate-pulse'
@@ -746,6 +754,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                   type="button"
                   onClick={onEnd}
                   title="Akhiri panggilan"
+                  aria-label="Akhiri panggilan"
                   className="h-8 w-8 rounded-full bg-rose-600 hover:bg-rose-500 text-white inline-flex items-center justify-center transition-colors"
                 >
                   <PhoneOff className="w-3.5 h-3.5" />
@@ -779,6 +788,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                       type="button"
                       onClick={() => void handleTogglePip()}
                       title="Pop-out keluar browser (potrait)"
+                      aria-label="Pop-out keluar browser"
                       className={`h-6 w-6 rounded-full inline-flex items-center justify-center transition-colors ${
                         isInPip ? 'bg-emerald-600 text-white' : 'bg-white/10 hover:bg-white/20 text-white'
                       }`}
@@ -790,6 +800,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     type="button"
                     onClick={onToggleExpand}
                     title="Perbesar tampilan panggilan"
+                    aria-label="Perbesar tampilan panggilan"
                     className="h-6 w-6 rounded-full bg-white/10 hover:bg-white/20 text-white inline-flex items-center justify-center transition-colors"
                   >
                     <Maximize2 className="w-3 h-3" />
@@ -814,6 +825,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                   type="button"
                   onClick={onToggleMute}
                   title={isMuted ? 'Nyalakan mikrofon' : 'Bisukan mikrofon'}
+                  aria-label={isMuted ? 'Nyalakan mikrofon' : 'Bisukan mikrofon'}
                   className={`h-8 w-8 rounded-full inline-flex items-center justify-center transition-colors ${
                     isMuted ? 'bg-white text-slate-900' : 'bg-white/10 hover:bg-white/20 text-white'
                   }`}
@@ -825,6 +837,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     type="button"
                     onClick={onToggleVideo}
                     title={isVideoOn ? 'Matikan kamera' : 'Aktifkan kamera'}
+                    aria-label={isVideoOn ? 'Matikan kamera' : 'Aktifkan kamera'}
                     className={`h-8 w-8 rounded-full inline-flex items-center justify-center transition-colors ${
                       isVideoOn ? 'bg-white/20 text-white' : 'bg-white/10 hover:bg-white/20 text-slate-300'
                     }`}
@@ -838,6 +851,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     disabled={isUploadingRecording}
                     onClick={onToggleRecording}
                     title={isRecording ? 'Hentikan rekaman' : 'Rekam panggilan'}
+                    aria-label={isRecording ? 'Hentikan rekaman' : 'Rekam panggilan'}
                     className={`h-8 w-8 rounded-full inline-flex items-center justify-center transition-colors disabled:opacity-60 ${
                       isRecording
                         ? 'bg-rose-600/35 text-rose-200 animate-pulse'
@@ -855,6 +869,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                   type="button"
                   onClick={onEnd}
                   title="Akhiri panggilan"
+                  aria-label="Akhiri panggilan"
                   className="h-8 w-8 rounded-full bg-rose-600 hover:bg-rose-500 text-white inline-flex items-center justify-center transition-colors"
                 >
                   <PhoneOff className="w-3.5 h-3.5" />

@@ -6,6 +6,7 @@ import {
   AiKnowledgeBookPreset,
   AiKnowledgeItem,
 } from '../../types';
+import { sanitizeSafeUrl } from '../../lib/url';
 import { Button } from '../ui/Button';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { EmptyState } from '../ui/StateBlocks';
@@ -16,6 +17,7 @@ interface AiKnowledgeBooksPanelProps {
   bookPresets: AiKnowledgeBookPreset[];
   knowledge: AiKnowledgeItem[];
   onRefreshKnowledge: () => Promise<void>;
+  readOnly?: boolean;
 }
 
 const SOURCE_LABELS: Record<AiKnowledgeBook['sourceType'], string> = {
@@ -31,6 +33,7 @@ export const AiKnowledgeBooksPanel: React.FC<AiKnowledgeBooksPanelProps> = ({
   bookPresets,
   knowledge,
   onRefreshKnowledge,
+  readOnly = false,
 }) => {
   const toast = useToast();
   const [selectedBookId, setSelectedBookId] = useState<string>('ALL');
@@ -251,61 +254,69 @@ export const AiKnowledgeBooksPanel: React.FC<AiKnowledgeBooksPanelProps> = ({
 
   const ungroupedCount = knowledge.filter((k) => !k.bookId).length;
 
+  const safeSelectedBookSourceUrl = selectedBook?.sourceUrl
+    ? sanitizeSafeUrl(selectedBook.sourceUrl, { allowRelative: false })
+    : null;
+
   return (
     <div className="space-y-4">
       <div className="bg-white rounded-lg border border-gray-200 p-4 flex flex-wrap items-center justify-between gap-2.5">
         <div>
           <h2 className="text-sm font-semibold text-gray-900">Knowledge Book (Buku Pengetahuan AI)</h2>
-          <p className="text-[11px] text-gray-500 mt-0.5">
-            Buat buku pengetahuan sendiri, sinkronkan dari Katalog Produk, atau install dari paket template, URL web, dan dokumen Markdown.
+          <p className="text-xs text-gray-500 mt-0.5">
+            {readOnly
+              ? 'Lihat daftar buku pengetahuan, SOP, dan materi referensi yang digunakan Agent AI.'
+              : 'Buat buku pengetahuan sendiri, sinkronkan dari Katalog Produk, atau install dari paket template, URL web, dan dokumen Markdown.'}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant={installMode === 'NEW_BOOK' ? 'primary' : 'secondary'}
-            size="sm"
-            onClick={() => setInstallMode((m) => (m === 'NEW_BOOK' ? 'NONE' : 'NEW_BOOK'))}
-          >
-            Buat Buku Baru
-          </Button>
-          <Button
-            type="button"
-            variant={installMode === 'PRESET' ? 'primary' : 'secondary'}
-            size="sm"
-            onClick={() => setInstallMode((m) => (m === 'PRESET' ? 'NONE' : 'PRESET'))}
-          >
-            Install Paket ({bookPresets.length})
-          </Button>
-          <Button
-            type="button"
-            variant={installMode === 'URL' ? 'primary' : 'secondary'}
-            size="sm"
-            onClick={() => setInstallMode((m) => (m === 'URL' ? 'NONE' : 'URL'))}
-          >
-            Install dari URL
-          </Button>
-          <Button
-            type="button"
-            variant={installMode === 'MARKDOWN' ? 'primary' : 'secondary'}
-            size="sm"
-            onClick={() => setInstallMode((m) => (m === 'MARKDOWN' ? 'NONE' : 'MARKDOWN'))}
-          >
-            Impor Markdown
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            isLoading={busyAction === 'sync-catalog'}
-            onClick={() => void handleSyncCatalogBook()}
-          >
-            Sinkron Katalog Produk
-          </Button>
-        </div>
+        {!readOnly && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant={installMode === 'NEW_BOOK' ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => setInstallMode((m) => (m === 'NEW_BOOK' ? 'NONE' : 'NEW_BOOK'))}
+            >
+              Buat Buku Baru
+            </Button>
+            <Button
+              type="button"
+              variant={installMode === 'PRESET' ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => setInstallMode((m) => (m === 'PRESET' ? 'NONE' : 'PRESET'))}
+            >
+              Install Paket ({bookPresets.length})
+            </Button>
+            <Button
+              type="button"
+              variant={installMode === 'URL' ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => setInstallMode((m) => (m === 'URL' ? 'NONE' : 'URL'))}
+            >
+              Install dari URL
+            </Button>
+            <Button
+              type="button"
+              variant={installMode === 'MARKDOWN' ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => setInstallMode((m) => (m === 'MARKDOWN' ? 'NONE' : 'MARKDOWN'))}
+            >
+              Impor Markdown
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              isLoading={busyAction === 'sync-catalog'}
+              onClick={() => void handleSyncCatalogBook()}
+            >
+              Sinkron Katalog Produk
+            </Button>
+          </div>
+        )}
       </div>
 
-      {installMode === 'NEW_BOOK' && (
+      {!readOnly && installMode === 'NEW_BOOK' && (
         <form
           onSubmit={handleCreateBook}
           className="bg-white rounded-lg border border-gray-200 p-4 space-y-3"
@@ -350,37 +361,38 @@ export const AiKnowledgeBooksPanel: React.FC<AiKnowledgeBooksPanelProps> = ({
         </form>
       )}
 
-      {installMode === 'PRESET' && (
-        <div className="bg-white rounded-lg border border-gray-200 p-4 space-y-3">
-          <div className="flex items-center justify-between">
+      {!readOnly && installMode === 'PRESET' && (
+        <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
+          <div className="px-4 py-3 border-b border-gray-200 flex items-center justify-between">
             <h3 className="text-xs font-semibold text-gray-900">Katalog Knowledge Book Siap Install</h3>
             <button
               type="button"
               onClick={() => setInstallMode('NONE')}
-              className="text-[11px] text-gray-500 hover:text-gray-800"
+              className="text-xs text-gray-500 hover:text-gray-800"
             >
               Tutup
             </button>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="divide-y divide-gray-200">
             {bookPresets.map((preset) => (
               <div
                 key={preset.id}
-                className="rounded-md border border-gray-200 p-3.5 flex flex-col justify-between gap-3 bg-gray-50/50"
+                className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-gray-50/70"
               >
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-semibold text-gray-900">{preset.title}</span>
-                    <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-semibold">
+                    <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[11px] font-semibold">
                       {preset.chapters.length} bab
                     </span>
                   </div>
-                  <p className="text-[11px] text-gray-600 leading-relaxed">{preset.description}</p>
+                  <p className="text-xs text-gray-600 leading-relaxed">{preset.description}</p>
                 </div>
                 <Button
                   type="button"
                   variant="primary"
                   size="sm"
+                  className="shrink-0 self-start sm:self-auto"
                   isLoading={busyAction === `preset:${preset.id}`}
                   onClick={() => void handleInstallPreset(preset.id)}
                 >
@@ -392,7 +404,7 @@ export const AiKnowledgeBooksPanel: React.FC<AiKnowledgeBooksPanelProps> = ({
         </div>
       )}
 
-      {installMode === 'URL' && (
+      {!readOnly && installMode === 'URL' && (
         <form
           onSubmit={handleInstallUrl}
           className="bg-white rounded-lg border border-gray-200 p-4 space-y-3"
@@ -428,7 +440,7 @@ export const AiKnowledgeBooksPanel: React.FC<AiKnowledgeBooksPanelProps> = ({
         </form>
       )}
 
-      {installMode === 'MARKDOWN' && (
+      {!readOnly && installMode === 'MARKDOWN' && (
         <form
           onSubmit={handleInstallMarkdown}
           className="bg-white rounded-lg border border-gray-200 p-4 space-y-3"
@@ -510,18 +522,18 @@ export const AiKnowledgeBooksPanel: React.FC<AiKnowledgeBooksPanelProps> = ({
           )}
 
           {books.length === 0 ? (
-            <p className="text-[11px] text-gray-500 py-2">
+            <p className="text-xs text-gray-500 py-2">
               Belum ada Knowledge Book. Buat buku baru atau install paket siap pakai di atas.
             </p>
           ) : (
-            <div className="space-y-2 pt-1">
+            <div className="divide-y divide-gray-200 border border-gray-200 rounded-md overflow-hidden mt-1">
               {books.map((book) => {
                 const isSelected = selectedBookId === book.id;
                 return (
                   <div
                     key={book.id}
-                    className={`rounded-md border p-2.5 space-y-1.5 transition-colors ${
-                      isSelected ? 'border-indigo-300 bg-indigo-50/50' : 'border-gray-200 bg-white'
+                    className={`p-2.5 space-y-1.5 transition-colors ${
+                      isSelected ? 'bg-indigo-50/60' : 'bg-white hover:bg-gray-50/60'
                     } ${book.isActive ? '' : 'opacity-65'}`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -539,16 +551,19 @@ export const AiKnowledgeBooksPanel: React.FC<AiKnowledgeBooksPanelProps> = ({
                           </div>
                         )}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteBookTarget(book)}
-                        title="Hapus Buku"
-                        className="p-1 text-gray-400 hover:text-rose-600 rounded shrink-0"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {!readOnly && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteBookTarget(book)}
+                          aria-label={`Hapus buku ${book.title}`}
+                          title="Hapus Buku"
+                          className="p-1.5 text-gray-500 hover:text-rose-600 rounded shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
-                    <div className="flex items-center justify-between gap-2 pt-1 text-[10px]">
+                    <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
                       <div className="flex items-center gap-1.5">
                         <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 font-medium">
                           {SOURCE_LABELS[book.sourceType] || book.sourceType}
@@ -559,7 +574,7 @@ export const AiKnowledgeBooksPanel: React.FC<AiKnowledgeBooksPanelProps> = ({
                       </div>
                       <button
                         type="button"
-                        disabled={busyAction === `toggle-book:${book.id}`}
+                        disabled={readOnly || busyAction === `toggle-book:${book.id}`}
                         onClick={() => void handleToggleBook(book)}
                         className={`px-2 py-0.5 rounded font-medium border ${
                           book.isActive
@@ -587,65 +602,67 @@ export const AiKnowledgeBooksPanel: React.FC<AiKnowledgeBooksPanelProps> = ({
                     ? 'Materi Lepas (Tanpa Buku)'
                     : `Semua Bab & Materi (${visibleItems.length})`}
               </h3>
-              {selectedBook?.sourceUrl && (
+              {safeSelectedBookSourceUrl && (
                 <a
-                  href={selectedBook.sourceUrl}
+                  href={safeSelectedBookSourceUrl}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="text-[11px] text-indigo-600 hover:underline break-all"
                 >
-                  {selectedBook.sourceUrl}
+                  {safeSelectedBookSourceUrl}
                 </a>
               )}
             </div>
           </div>
 
-          <form onSubmit={handleAddKb} className="space-y-2.5 pb-3 border-b border-gray-100">
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-              <input
-                type="text"
+          {!readOnly && (
+            <form onSubmit={handleAddKb} className="space-y-2.5 pb-3 border-b border-gray-100">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                <input
+                  type="text"
+                  required
+                  placeholder={
+                    selectedBook
+                      ? `Tambah bab baru ke "${selectedBook.title}"...`
+                      : 'Judul bab / materi FAQ / kebijakan...'
+                  }
+                  value={kbTitle}
+                  onChange={(e) => setKbTitle(e.target.value)}
+                  className="sm:col-span-8 h-9 px-3 bg-white border border-gray-200 rounded-md text-xs"
+                />
+                <select
+                  value={kbCategory}
+                  onChange={(e) => setKbCategory(e.target.value as any)}
+                  className="sm:col-span-4 h-9 px-2.5 bg-white border border-gray-200 rounded-md text-xs"
+                >
+                  <option value="FAQ">FAQ</option>
+                  <option value="CATALOG">Katalog Produk</option>
+                  <option value="POLICY">Kebijakan</option>
+                  <option value="WEB">Halaman Web</option>
+                </select>
+              </div>
+              <textarea
+                rows={2}
                 required
-                placeholder={
-                  selectedBook
-                    ? `Tambah bab baru ke "${selectedBook.title}"...`
-                    : 'Judul bab / materi FAQ / kebijakan...'
-                }
-                value={kbTitle}
-                onChange={(e) => setKbTitle(e.target.value)}
-                className="sm:col-span-8 h-9 px-3 bg-white border border-gray-200 rounded-md text-xs"
+                placeholder="Isi materi atau jawaban..."
+                value={kbContent}
+                onChange={(e) => setKbContent(e.target.value)}
+                className="w-full p-2.5 bg-white border border-gray-200 rounded-md text-xs"
               />
-              <select
-                value={kbCategory}
-                onChange={(e) => setKbCategory(e.target.value as any)}
-                className="sm:col-span-4 h-9 px-2.5 bg-white border border-gray-200 rounded-md text-xs"
-              >
-                <option value="FAQ">FAQ</option>
-                <option value="CATALOG">Katalog Produk</option>
-                <option value="POLICY">Kebijakan</option>
-                <option value="WEB">Halaman Web</option>
-              </select>
-            </div>
-            <textarea
-              rows={2}
-              required
-              placeholder="Isi materi atau jawaban..."
-              value={kbContent}
-              onChange={(e) => setKbContent(e.target.value)}
-              className="w-full p-2.5 bg-white border border-gray-200 rounded-md text-xs"
-            />
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="url"
-                placeholder="URL Referensi (opsional)"
-                value={kbUrl}
-                onChange={(e) => setKbUrl(e.target.value)}
-                className="w-full flex-none sm:flex-1 h-9 px-3 bg-white border border-gray-200 rounded-md text-xs"
-              />
-              <Button type="submit" variant="primary" size="sm" isLoading={savingKb}>
-                Tambah Materi
-              </Button>
-            </div>
-          </form>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="url"
+                  placeholder="URL Referensi (opsional)"
+                  value={kbUrl}
+                  onChange={(e) => setKbUrl(e.target.value)}
+                  className="w-full flex-none sm:flex-1 h-9 px-3 bg-white border border-gray-200 rounded-md text-xs"
+                />
+                <Button type="submit" variant="primary" size="sm" isLoading={savingKb}>
+                  Tambah Materi
+                </Button>
+              </div>
+            </form>
+          )}
 
           {visibleItems.length === 0 ? (
             <EmptyState
@@ -665,11 +682,11 @@ export const AiKnowledgeBooksPanel: React.FC<AiKnowledgeBooksPanelProps> = ({
                   >
                     <div className="space-y-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-50 text-indigo-700">
+                        <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-indigo-50 text-indigo-700">
                           {k.category}
                         </span>
                         {parentBook && selectedBookId === 'ALL' && (
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-700">
+                          <span className="px-1.5 py-0.5 rounded text-[11px] font-medium bg-gray-100 text-gray-700">
                             {parentBook.title}
                           </span>
                         )}
@@ -677,28 +694,31 @@ export const AiKnowledgeBooksPanel: React.FC<AiKnowledgeBooksPanelProps> = ({
                       </div>
                       <p className="text-xs text-gray-600 whitespace-pre-wrap">{k.content}</p>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        disabled={busyAction === `toggle-item:${k.id}`}
-                        onClick={() => void handleToggleItem(k)}
-                        className={`px-2 py-0.5 rounded text-[10px] font-medium border ${
-                          k.isActive
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-gray-100 text-gray-600 border-gray-200'
-                        }`}
-                      >
-                        {k.isActive ? 'Aktif' : 'Nonaktif'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteItemTarget(k)}
-                        className="p-1 text-gray-400 hover:text-rose-600 rounded"
-                        title="Hapus"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    {!readOnly && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busyAction === `toggle-item:${k.id}`}
+                          onClick={() => void handleToggleItem(k)}
+                          className={`px-2 py-0.5 rounded text-[11px] font-medium border ${
+                            k.isActive
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-gray-100 text-gray-600 border-gray-200'
+                          }`}
+                        >
+                          {k.isActive ? 'Aktif' : 'Nonaktif'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteItemTarget(k)}
+                          className="p-1.5 text-gray-500 hover:text-rose-600 rounded"
+                          aria-label={`Hapus materi ${k.title}`}
+                          title="Hapus"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}

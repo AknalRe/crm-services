@@ -34,7 +34,7 @@ export const PublicChannelConnectPage: React.FC = () => {
 
   useEffect(() => {
     if (!token) {
-      setError('Token koneksi channel tidak ditemukan di URL.');
+      setError('Tautan koneksi tidak lengkap atau rusak. Silakan minta tautan baru kepada admin tim Anda.');
       setLoading(false);
       return;
     }
@@ -192,39 +192,48 @@ export const PublicChannelConnectPage: React.FC = () => {
             ) : (
               <form onSubmit={handleSubmitTelegram} className="space-y-3">
                 <div>
-                  <label className="block font-medium text-gray-700 mb-1">Nama Tampilan Bot</label>
+                  <label htmlFor="connect-bot-name" className="block font-medium text-gray-700 mb-1">
+                    Nama Tampilan Bot
+                  </label>
                   <input
+                    id="connect-bot-name"
                     type="text"
                     required
                     placeholder="Mis. CS Toko Resmi"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    className="w-full h-9 px-3 bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:border-indigo-500"
+                    className="w-full h-10 sm:h-9 px-3 text-base sm:text-sm bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                   />
                 </div>
                 <div>
-                  <label className="block font-medium text-gray-700 mb-1">Username Bot Telegram</label>
+                  <label htmlFor="connect-bot-username" className="block font-medium text-gray-700 mb-1">
+                    Username Bot Telegram
+                  </label>
                   <input
+                    id="connect-bot-username"
                     type="text"
                     required
                     placeholder="Mis. tokoresmi_bot"
                     value={accountId}
                     onChange={(e) => setAccountId(e.target.value)}
-                    className="w-full h-9 px-3 bg-gray-50 border border-gray-200 rounded-lg font-mono focus:outline-none focus:border-indigo-500"
+                    className="w-full h-10 sm:h-9 px-3 text-base sm:text-sm bg-gray-50 border border-gray-200 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                   />
                 </div>
                 <div>
-                  <label className="block font-medium text-gray-700 mb-1">Token Bot dari @BotFather</label>
+                  <label htmlFor="connect-bot-token" className="block font-medium text-gray-700 mb-1">
+                    Kode Bot dari @BotFather
+                  </label>
                   <input
+                    id="connect-bot-token"
                     type="password"
                     required
-                    placeholder="Tempel token bot..."
+                    placeholder="Tempel kode bot..."
                     value={accessToken}
                     onChange={(e) => setAccessToken(e.target.value)}
-                    className="w-full h-9 px-3 bg-gray-50 border border-gray-200 rounded-lg font-mono focus:outline-none focus:border-indigo-500"
+                    className="w-full h-10 sm:h-9 px-3 text-base sm:text-sm bg-gray-50 border border-gray-200 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                   />
                 </div>
-                <Button type="submit" variant="primary" size="md" isLoading={submitting} className="w-full">
+                <Button type="submit" variant="primary" size="md" isLoading={submitting} className="w-full min-h-[44px]">
                   Hubungkan Telegram
                 </Button>
               </form>

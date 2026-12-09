@@ -6,6 +6,16 @@ Setiap perubahan UI, copy, maupun landing page wajib mengikuti skill `anti-slop`
 - **Landing page / halaman publik**: bebas jargon/kode teknis internal (`PostgreSQL`, `Redis`, `WAHA`, `@g.us`, `self-hosted`, `Docker`, `SSE`, `HttpOnly`, `RBAC`, `MCP`, `endpoint API`), gunakan bahasa manfaat bisnis yang jelas, mobile-first, dan ukuran teks nyaman dibaca.
 - Sebelum rilis, jalankan `npm test && npm run build` di `backend/` dan `npm run build` di `frontend/`.
 
+## Workspace Skills Terpasang
+
+Gunakan skill yang relevan di `.agents/skills/` sebelum mengerjakan tugas terkait:
+
+- **UI & Anti-Slop**: [anti-slop](.agents/skills/anti-slop/SKILL.md) & [design-ui-audit](.agents/skills/design-ui-audit/SKILL.md)
+- **Chat UI & Formatter**: [chat-ui-patterns](.agents/skills/chat-ui-patterns/SKILL.md)
+- **Keamanan & Multi-Tenant**: [multi-tenant-security](.agents/skills/multi-tenant-security/SKILL.md)
+- **Pengujian Backend**: [omnichannel-ai-testing](.agents/skills/omnichannel-ai-testing/SKILL.md)
+- **Rilis, Docker & SemVer**: [release-semver](.agents/skills/release-semver/SKILL.md)
+
 ## Aturan Versioning & Rilis (SemVer)
 
 - Gunakan **Semantic Versioning (`MAJOR.MINOR.PATCH`)** dengan tertib:

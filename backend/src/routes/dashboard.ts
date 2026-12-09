@@ -1953,7 +1953,8 @@ export default async function dashboardRouter(fastify: FastifyInstance) {
       const channelFilter = req.query?.channel && req.query.channel !== 'all' ? req.query.channel.trim().toUpperCase() : null;
 
       const escapeCsv = (val: unknown): string => {
-        const s = val === null || val === undefined ? '' : String(val);
+        let s = val === null || val === undefined ? '' : String(val);
+        if (typeof val === 'string' && /^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
         if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
         return s;
       };

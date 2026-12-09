@@ -105,8 +105,12 @@ export const LicenseActivationScreen: React.FC<LicenseActivationScreenProps> = (
     setSyncing(true);
     try {
       const updated = await api.syncLicense();
-      if (!updated.isExpired && updated.status === 'ACTIVE') {
-        toast.success('Lisensi aktif ditemukan dan berhasil disinkronkan.');
+      if (!updated.isExpired && (updated.status === 'ACTIVE' || updated.status === 'TRIAL')) {
+        toast.success(
+          updated.status === 'TRIAL'
+            ? 'Lisensi masa coba (Trial) aktif ditemukan dan berhasil disinkronkan.'
+            : 'Lisensi aktif ditemukan dan berhasil disinkronkan.'
+        );
         onLicenseUpdated();
       } else {
         toast.info('Belum ada lisensi aktif di akun Reneo Anda. Silakan pilih paket terlebih dahulu.');

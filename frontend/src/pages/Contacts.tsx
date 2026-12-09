@@ -1424,7 +1424,7 @@ export const Contacts: React.FC<ContactsProps> = ({
 
                         <td className="py-3 px-4 text-right">
                           {(canEditContact || canDeleteContact) ? (
-                            <div className="inline-flex items-center rounded-md border border-gray-200 bg-white divide-x divide-gray-200 overflow-hidden shadow-xs">
+                            <div className="inline-flex items-center rounded-md border border-gray-200 bg-white divide-x divide-gray-200 overflow-hidden shadow-sm">
                               {canEditContact && (
                                 <button
                                   type="button"

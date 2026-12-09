@@ -38,13 +38,15 @@ export function getAppRootPath(pathname: string): string {
 }
 
 export function getRelativeSubpath(pathname: string): string {
-  const root = getAppRootPath(pathname);
+  const raw = pathname || '/';
+  const root = getAppRootPath(raw);
   if (root === '/') {
-    return (pathname || '/').replace(/^\/+/, '').replace(/\/+$/, '');
+    return raw.replace(/^\/+/, '').replace(/\/+$/, '');
   }
-  const stripped = (pathname || '/').startsWith(root)
-    ? pathname.slice(root.length)
-    : (pathname || '/').replace(/^\/+/, '');
+  const normalized = raw.endsWith('/') ? raw : `${raw}/`;
+  const stripped = normalized.startsWith(root)
+    ? normalized.slice(root.length)
+    : raw.replace(/^\/+/, '');
   return stripped.replace(/^\/+/, '').replace(/\/+$/, '');
 }
 
@@ -73,7 +75,11 @@ export function extractCallTokenFromLocation(pathname: string, search: string): 
   const rel = getRelativeSubpath(pathname);
   const segs = rel.split('/').filter(Boolean);
   if (segs[0]?.toLowerCase() === 'call' && segs[1]) {
-    return decodeURIComponent(segs[1]).trim();
+    try {
+      return decodeURIComponent(segs[1]).trim();
+    } catch {
+      return segs[1].trim();
+    }
   }
   return '';
 }

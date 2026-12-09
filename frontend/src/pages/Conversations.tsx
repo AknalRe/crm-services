@@ -121,6 +121,8 @@ import {
   PeekCacheMap,
 } from '../components/ConversationPeekPreview';
 import { hasPerm } from '../lib/permissions';
+import { sanitizeSafeUrl } from '../lib/url';
+import { formatChatMessage } from '../lib/formatChatMessage';
 
 const CHANNEL_META: Record<OmnichannelType, { label: string; short: string; cls: string; dot: string }> = {
   WHATSAPP: { label: 'WhatsApp', short: 'WA', cls: 'bg-slate-50 text-slate-700 border-slate-200', dot: 'bg-emerald-500' },
@@ -175,18 +177,23 @@ import { useToast } from '../components/ui/ToastProvider';
 import { LoadingState, EmptyState, ErrorState } from '../components/ui/StateBlocks';
 
 function resolveMediaUrl(url?: string | null): string {
-  if (!url) return '';
-  if (url.startsWith('data:') || url.startsWith('blob:')) return url;
+  const safe = sanitizeSafeUrl(url, {
+    allowRelative: true,
+    allowDataMedia: true,
+    allowBlob: true,
+  });
+  if (!safe) return '';
+  if (safe.startsWith('data:') || safe.startsWith('blob:')) return safe;
   const apiBase =
     typeof window !== 'undefined' ? getApiBaseUrl(window.location.pathname) : './api';
-  if (url.startsWith('/api/files/') || url.startsWith('/files/')) {
-    return `${apiBase}/conversations/media-proxy?url=${encodeURIComponent(url)}`;
+  if (safe.startsWith('/api/files/') || safe.startsWith('/files/')) {
+    return `${apiBase}/conversations/media-proxy?url=${encodeURIComponent(safe)}`;
   }
-  if (url.startsWith('/api/')) return `${apiBase}${url.slice('/api'.length)}`;
-  if (url.startsWith('/')) return url;
-  if (/^https?:\/\//i.test(url)) {
+  if (safe.startsWith('/api/')) return `${apiBase}${safe.slice('/api'.length)}`;
+  if (safe.startsWith('/')) return safe;
+  if (/^https?:\/\//i.test(safe)) {
     try {
-      const parsed = new URL(url);
+      const parsed = new URL(safe);
       const host = parsed.hostname.toLowerCase();
       if (
         parsed.pathname.startsWith('/api/files/') ||
@@ -195,14 +202,14 @@ function resolveMediaUrl(url?: string | null): string {
         host === '127.0.0.1' ||
         host === '0.0.0.0'
       ) {
-        return `${apiBase}/conversations/media-proxy?url=${encodeURIComponent(url)}`;
+        return `${apiBase}/conversations/media-proxy?url=${encodeURIComponent(safe)}`;
       }
-      return url;
+      return safe;
     } catch {
-      return `${apiBase}/conversations/media-proxy?url=${encodeURIComponent(url)}`;
+      return '';
     }
   }
-  return url;
+  return '';
 }
 
 const FALLBACK_EXT_MIME: Record<string, string> = {
@@ -521,74 +528,9 @@ function renderTextWithClickableLinks(
 ): React.ReactNode {
   if (!text) return null;
   const mentionByToken = buildMentionLookupMap(mentionedContacts);
-  const protectedNodes: React.ReactNode[] = [];
-  let keyCounter = 0;
 
-  const pushProtected = (node: React.ReactNode) => {
-    const idx = protectedNodes.length;
-    protectedNodes.push(node);
-    return `\uE000${idx}\uE001`;
-  };
-
-  // 1. Extract fenced code blocks (```...```) first so contents are rendered verbatim
-  const withBlocksReplaced = text.replace(/```([\s\S]*?)```/g, (_m, codeBody) => {
-    const trimmed = String(codeBody).replace(/^\n|\n$/g, '');
-    return pushProtected(
-      <code
-        key={`cb-${keyCounter++}`}
-        className="block my-1 px-2.5 py-1.5 rounded bg-gray-100/95 border border-gray-200 font-mono text-[12px] text-gray-900 whitespace-pre-wrap break-all"
-      >
-        {trimmed}
-      </code>
-    );
-  });
-
-  // 2. Extract inline monospace (`...`)
-  const withInlineCodeReplaced = withBlocksReplaced.replace(/`([^`\n]+)`/g, (_m, codeSpan) =>
-    pushProtected(
-      <code
-        key={`ic-${keyCounter++}`}
-        className="px-1 py-[1px] rounded bg-gray-100 border border-gray-200/80 font-mono text-[12px] text-rose-700 break-all"
-      >
-        {codeSpan}
-      </code>
-    )
-  );
-
-  // 3. Extract URLs, emails, and @mentions BEFORE italic/bold/strike so URLs/emails with _ or @ are never split or treated as mentions
-  const tokenized = withInlineCodeReplaced.replace(
-    /(https?:\/\/[^\s<>\uE000\uE001]+|\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b|(?<![a-zA-Z0-9._%+-])@(?:\+?\d{6,20}|[a-zA-Z0-9](?:[a-zA-Z0-9_.-]*[a-zA-Z0-9])?))/gi,
-    (part) => {
-      if (/^https?:\/\//i.test(part)) {
-        const clean = part.replace(/[.,);!?*_~]+$/, '');
-        const trailing = part.slice(clean.length);
-        return (
-          pushProtected(
-            <a
-              key={`url-${keyCounter++}`}
-              href={clean}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline text-indigo-700 hover:text-indigo-900 break-all font-medium"
-            >
-              {clean}
-            </a>
-          ) + trailing
-        );
-      }
-
-      if (!part.startsWith('@') && part.includes('@')) {
-        return pushProtected(
-          <a
-            key={`mail-${keyCounter++}`}
-            href={`mailto:${part}`}
-            className="underline text-indigo-700 hover:text-indigo-900 break-all font-medium"
-          >
-            {part}
-          </a>
-        );
-      }
-
+  return formatChatMessage(text, {
+    renderMention: (part, keyPrefix) => {
       const rawTarget = part.slice(1);
       const cleanTarget = rawTarget.replace(/^\+/, '');
       const cleanPhone = cleanTarget.replace(/\D/g, '');
@@ -619,9 +561,9 @@ function renderTextWithClickableLinks(
         'inline font-semibold text-indigo-700 bg-indigo-50/95 border border-indigo-200/80 rounded px-1 py-[1px] hover:bg-indigo-100 hover:text-indigo-800 transition-colors';
 
       if (canOpen) {
-        return pushProtected(
+        return (
           <button
-            key={`m-${keyCounter++}`}
+            key={keyPrefix}
             type="button"
             onClick={(e) => {
               e.stopPropagation();
@@ -641,138 +583,16 @@ function renderTextWithClickableLinks(
         );
       }
 
-      return pushProtected(
+      return (
         <span
-          key={`m-${keyCounter++}`}
+          key={keyPrefix}
           className={pillCls}
           title={`Mention: @${cleanTarget}${matchedName !== cleanTarget ? ` (${matchedName})` : ''}`}
         >
           @{matchedName}
         </span>
       );
-    }
-  );
-
-  // Expand placeholders \uE000idx\uE001 inside a leaf string
-  const expandPlaceholders = (segment: string): React.ReactNode => {
-    const segParts = segment.split(/(\uE000\d+\uE001)/g);
-    return segParts.map((sp, i) => {
-      const m = /^\uE000(\d+)\uE001$/.exec(sp);
-      if (m) {
-        return <React.Fragment key={`p-${i}-${m[1]}`}>{protectedNodes[Number(m[1])]}</React.Fragment>;
-      }
-      return sp ? <React.Fragment key={`t-${i}`}>{sp}</React.Fragment> : null;
-    });
-  };
-
-  // Recursive WhatsApp inline formatter (*bold*, _italic_, ~strikethrough~)
-  const formatInlineWa = (segment: string, depth = 0): React.ReactNode => {
-    if (!segment || depth > 4) return expandPlaceholders(segment);
-
-    const patterns: Array<{
-      type: 'bold' | 'italic' | 'strike';
-      regex: RegExp;
-    }> = [
-      {
-        type: 'bold',
-        regex: /(^|[\s([>~_])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?=$|[\s.,!?;:)\]<~_])/,
-      },
-      {
-        type: 'italic',
-        regex: /(^|[\s([>*~])_([^\s_](?:[^_\n]*[^\s_])?)_(?=$|[\s.,!?;:)\]<*~])/,
-      },
-      {
-        type: 'strike',
-        regex: /(^|[\s([>*_])~([^\s~](?:[^~\n]*[^\s~])?)~(?=$|[\s.,!?;:)\]<*_])/,
-      },
-    ];
-
-    let bestMatch: {
-      type: 'bold' | 'italic' | 'strike';
-      index: number;
-      prefix: string;
-      inner: string;
-      fullLength: number;
-    } | null = null;
-
-    for (const p of patterns) {
-      const m = p.regex.exec(segment);
-      if (m && m[2]) {
-        const idx = m.index;
-        if (!bestMatch || idx < bestMatch.index) {
-          bestMatch = {
-            type: p.type,
-            index: idx,
-            prefix: m[1],
-            inner: m[2],
-            fullLength: m[0].length,
-          };
-        }
-      }
-    }
-
-    if (!bestMatch) return expandPlaceholders(segment);
-
-    const before = segment.slice(0, bestMatch.index) + bestMatch.prefix;
-    const after = segment.slice(bestMatch.index + bestMatch.fullLength);
-    const innerNode = formatInlineWa(bestMatch.inner, depth + 1);
-
-    const wrapped =
-      bestMatch.type === 'bold' ? (
-        <strong key={`wa-${keyCounter++}`} className="font-semibold">
-          {innerNode}
-        </strong>
-      ) : bestMatch.type === 'italic' ? (
-        <em key={`wa-${keyCounter++}`} className="italic">
-          {innerNode}
-        </em>
-      ) : (
-        <del key={`wa-${keyCounter++}`} className="line-through text-gray-500">
-          {innerNode}
-        </del>
-      );
-
-    return (
-      <>
-        {before ? expandPlaceholders(before) : null}
-        {wrapped}
-        {after ? formatInlineWa(after, depth) : null}
-      </>
-    );
-  };
-
-  // Line-level handling (> blockquote lines preserved cleanly alongside normal lines)
-  const lines = tokenized.split('\n');
-  if (lines.length === 1) {
-    const qm = /^>\s?(.*)$/.exec(lines[0]);
-    if (qm) {
-      return (
-        <div className="border-l-2 border-indigo-400/75 pl-2 text-gray-700/90 italic">
-          {formatInlineWa(qm[1])}
-        </div>
-      );
-    }
-    return formatInlineWa(lines[0]);
-  }
-
-  return lines.map((line, lIdx) => {
-    const qm = /^>\s?(.*)$/.exec(line);
-    if (qm) {
-      return (
-        <div
-          key={`ln-${lIdx}`}
-          className="border-l-2 border-indigo-400/75 pl-2 my-0.5 text-gray-700/90 italic"
-        >
-          {formatInlineWa(qm[1])}
-        </div>
-      );
-    }
-    return (
-      <React.Fragment key={`ln-${lIdx}`}>
-        {lIdx > 0 && !/^>\s?/.test(lines[lIdx - 1]) ? '\n' : null}
-        {formatInlineWa(line)}
-      </React.Fragment>
-    );
+    },
   });
 }
 
@@ -952,6 +772,7 @@ interface ConversationsProps {
   onOpenContact?: (target: ClickableMentionTarget) => void;
   onOpenPlans?: () => void;
   onOpenSettings?: (section: 'quick_replies' | 'products' | 'labels') => void;
+  onOpenAiAgent?: () => void;
 }
 
 const CONTACT_PANEL_KEY = 'crm_livechat_contact_panel';
@@ -982,6 +803,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
   onOpenContact,
   onOpenPlans,
   onOpenSettings,
+  onOpenAiAgent,
 }) => {
   const toast = useToast();
   const canManageMaster =
@@ -1034,11 +856,16 @@ export const Conversations: React.FC<ConversationsProps> = ({
     try {
       setLoadingAiStatus(true);
       const data = await api.getConversationAiStatus(convId);
+      if (activeConvIdRef.current !== convId) return;
       setConvAiStatus(data);
     } catch {
-      setConvAiStatus(null);
+      if (activeConvIdRef.current === convId) {
+        setConvAiStatus(null);
+      }
     } finally {
-      setLoadingAiStatus(false);
+      if (activeConvIdRef.current === convId) {
+        setLoadingAiStatus(false);
+      }
     }
   }, []);
 
@@ -1928,7 +1755,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
       unsubSla();
       unsubCsat();
     };
-  }, [isLiveChatUnlocked]);
+  }, [isLiveChatUnlocked, fetchConversations, toast]);
 
   useEffect(() => {
     if (!selectedConversation) return;
@@ -1955,17 +1782,28 @@ export const Conversations: React.FC<ConversationsProps> = ({
     setLoadingParticipants(true);
     try {
       const res = await api.getConversationParticipants(convId, sync);
+      if (activeConvIdRef.current !== convId) return;
       setParticipantsData(res);
     } catch {
-      setParticipantsData(null);
+      if (activeConvIdRef.current === convId) {
+        setParticipantsData(null);
+      }
     } finally {
-      setLoadingParticipants(false);
+      if (activeConvIdRef.current === convId) {
+        setLoadingParticipants(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     if (isLiveChatUnlocked && selectedConversation) {
       setMessages([]);
+      setReplyingToMessage(null);
+      setInputText('');
+      setPendingAttachments([]);
+      setEditingMessageTarget(null);
+      setDeleteMessageTarget(null);
+      setReceiptInfoTarget(null);
       loadedMsgsConvIdRef.current = '';
       lastAutoScrollRef.current = { convId: '', lastMsgId: null };
       pendingInitialScrollRef.current = true;
@@ -1985,6 +1823,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
         setParticipantsData(null);
       }
       const convId = selectedConversation.id;
+      const convSessionAtOpen = selectedConversation.wahaSession || undefined;
       const unsub = subscribeLiveEvent('conversations:update', () => {
         void fetchMessages(convId, true);
         void fetchConvAiStatus(convId);
@@ -2011,7 +1850,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
         }
         if (st.active && st.convId === convId) {
           st.active = false;
-          void api.sendConversationTyping(convId, false, selectedSession || undefined).catch(() => {});
+          void api.sendConversationTyping(convId, false, convSessionAtOpen).catch(() => {});
         }
       };
     }
@@ -2118,12 +1957,16 @@ export const Conversations: React.FC<ConversationsProps> = ({
       lastAutoScrollRef.current = { convId, lastMsgId };
       if (messages.length > 0) {
         scrollToBottom('auto');
-        requestAnimationFrame(() => scrollToBottom('auto'));
-        window.setTimeout(() => {
+        const rafId = requestAnimationFrame(() => scrollToBottom('auto'));
+        const timerId = window.setTimeout(() => {
           if (activeConvIdRef.current === convId && isAtBottomRef.current) {
             scrollToBottom('auto');
           }
         }, 90);
+        return () => {
+          cancelAnimationFrame(rafId);
+          window.clearTimeout(timerId);
+        };
       }
       return;
     }
@@ -2457,7 +2300,8 @@ export const Conversations: React.FC<ConversationsProps> = ({
     if (!pending || selectedConversation?.id !== pending.conversationId) return;
     if (messages.some((m) => m.id === pending.messageId)) {
       pendingAssetJumpRef.current = null;
-      setTimeout(() => handleJumpToMessage(pending.messageId), 120);
+      const timerId = window.setTimeout(() => handleJumpToMessage(pending.messageId), 120);
+      return () => window.clearTimeout(timerId);
     }
   }, [messages, selectedConversation?.id]);
 
@@ -3225,6 +3069,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
   const handleSendLinkMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isLiveChatUnlocked || !selectedConversation || sending) return;
+    const targetConvId = selectedConversation.id;
     const cleanUrl = linkUrl.trim();
     if (!/^https?:\/\/\S+$/i.test(cleanUrl)) {
       toast.error('URL wajib valid dan diawali http:// atau https://');
@@ -3232,7 +3077,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
     }
     setSending(true);
     try {
-      const newMsg = await api.sendConversationMessage(selectedConversation.id, {
+      const newMsg = await api.sendConversationMessage(targetConvId, {
         messageKind: 'LINK_PREVIEW',
         session: selectedSession || undefined,
         replyToMessageId: replyingToMessage?.id,
@@ -3249,8 +3094,10 @@ export const Conversations: React.FC<ConversationsProps> = ({
           highQuality: true,
         },
       });
-      setMessages((prev) => [...prev, newMsg]);
-      setReplyingToMessage(null);
+      if (activeConvIdRef.current === targetConvId) {
+        setMessages((prev) => [...prev, newMsg]);
+        setReplyingToMessage(null);
+      }
       setShowLinkComposer(false);
       setLinkUrl('');
       setLinkTitle('');
@@ -3276,6 +3123,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
   const handleSendInteractiveMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isLiveChatUnlocked || !selectedConversation || sending) return;
+    const targetConvId = selectedConversation.id;
     setSending(true);
     try {
       let newMsg: ChatMessage;
@@ -3287,7 +3135,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
           setSending(false);
           return;
         }
-        newMsg = await api.sendConversationMessage(selectedConversation.id, {
+        newMsg = await api.sendConversationMessage(targetConvId, {
           messageKind: 'POLL',
           session: selectedSession || undefined,
           replyToMessageId: replyingToMessage?.id,
@@ -3314,7 +3162,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
           setSending(false);
           return;
         }
-        newMsg = await api.sendConversationMessage(selectedConversation.id, {
+        newMsg = await api.sendConversationMessage(targetConvId, {
           messageKind: 'BUTTONS',
           session: selectedSession || undefined,
           replyToMessageId: replyingToMessage?.id,
@@ -3327,8 +3175,10 @@ export const Conversations: React.FC<ConversationsProps> = ({
           },
         });
       }
-      setMessages((prev) => [...prev, newMsg]);
-      setReplyingToMessage(null);
+      if (activeConvIdRef.current === targetConvId) {
+        setMessages((prev) => [...prev, newMsg]);
+        setReplyingToMessage(null);
+      }
       setShowInteractiveComposer(false);
       if (interactiveTab === 'POLL') {
         setPollQuestion('');
@@ -3357,6 +3207,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isLiveChatUnlocked || !selectedConversation || sending) return;
+    const targetConvId = selectedConversation.id;
     const rawText = inputText.trim();
 
     if (composerMode === 'NOTE') {
@@ -3364,9 +3215,11 @@ export const Conversations: React.FC<ConversationsProps> = ({
       const noteText = isCurrentConversationGroup ? rawText : interpolateMessageVariables(rawText);
       setSending(true);
       try {
-        const noteMsg = await api.addConversationNote(selectedConversation.id, noteText);
-        setInputText('');
-        setMessages((prev) => [...prev, noteMsg]);
+        const noteMsg = await api.addConversationNote(targetConvId, noteText);
+        if (activeConvIdRef.current === targetConvId) {
+          setInputText('');
+          setMessages((prev) => [...prev, noteMsg]);
+        }
         toast.success('Catatan internal disimpan');
       } catch (err: any) {
         toast.error(err.response?.data?.error || 'Gagal menyimpan catatan');
@@ -3378,7 +3231,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
 
     if (!rawText && pendingAttachments.length === 0) return;
     const text = isCurrentConversationGroup ? rawText : interpolateMessageVariables(rawText);
-    stopOutboundTyping(selectedConversation.id);
+    stopOutboundTyping(targetConvId);
     setSending(true);
     try {
       const textMentions = Array.from(text.matchAll(/@\+?(\d{6,20})/g)).map((m) => {
@@ -3389,25 +3242,27 @@ export const Conversations: React.FC<ConversationsProps> = ({
       });
 
       if (pendingAttachments.length === 0) {
-        const newMsg = await api.sendConversationMessage(selectedConversation.id, {
+        const newMsg = await api.sendConversationMessage(targetConvId, {
           body: text,
           session: selectedSession || undefined,
           replyToMessageId: replyingToMessage?.id,
           mentions: textMentions.length > 0 ? textMentions : undefined,
         });
-        setMessages((prev) => [...prev, newMsg]);
+        if (activeConvIdRef.current === targetConvId) {
+          setMessages((prev) => [...prev, newMsg]);
+        }
         if (newMsg.status === 'FAILED' || newMsg.ackStatus < 0) {
           toast.error(newMsg.errorMessage || 'Gagal mengirim pesan WhatsApp');
         }
       } else {
-        const total = pendingAttachments.length;
-        const sentList: ChatMessage[] = [];
+        const snapshot = [...pendingAttachments];
+        const total = snapshot.length;
         for (let idx = 0; idx < total; idx++) {
-          const item = pendingAttachments[idx];
+          const item = snapshot[idx];
           const isFirst = idx === 0;
           const msgCaption = isFirst ? text : '';
           setSendingProgress({ current: idx + 1, total });
-          const newMsg = await api.sendConversationMessage(selectedConversation.id, {
+          const newMsg = await api.sendConversationMessage(targetConvId, {
             body: msgCaption,
             session: selectedSession || undefined,
             mediaBase64: item.base64,
@@ -3419,18 +3274,22 @@ export const Conversations: React.FC<ConversationsProps> = ({
             asDocument: item.asDocument,
             isHd: !item.asDocument && item.kind === 'image' && isHdMode,
           });
-          sentList.push(newMsg);
+          if (activeConvIdRef.current === targetConvId) {
+            setMessages((prev) => [...prev, newMsg]);
+            setPendingAttachments((prev) => prev.filter((p) => p.id !== item.id));
+          }
           if (newMsg.status === 'FAILED' || newMsg.ackStatus < 0) {
             toast.error(newMsg.errorMessage || `Gagal mengirim ${item.name}`);
           }
         }
-        setMessages((prev) => [...prev, ...sentList]);
       }
 
-      setInputText('');
-      setPendingAttachments([]);
+      if (activeConvIdRef.current === targetConvId) {
+        setInputText('');
+        setPendingAttachments([]);
+        setReplyingToMessage(null);
+      }
       setSendingProgress(null);
-      setReplyingToMessage(null);
       setShowEmojiPicker(false);
       setShowMentionPicker(false);
       setMentionFilter('');
@@ -3940,9 +3799,10 @@ export const Conversations: React.FC<ConversationsProps> = ({
 
   const handleSendSharedContact = async (c: Contact) => {
     if (!isLiveChatUnlocked || !selectedConversation || sending || !c.nomor_whatsapp) return;
+    const targetConvId = selectedConversation.id;
     setSending(true);
     try {
-      const newMsg = await api.sendConversationMessage(selectedConversation.id, {
+      const newMsg = await api.sendConversationMessage(targetConvId, {
         messageKind: 'CONTACT',
         session: selectedSession || undefined,
         replyToMessageId: replyingToMessage?.id,
@@ -3954,9 +3814,11 @@ export const Conversations: React.FC<ConversationsProps> = ({
           },
         ],
       });
-      setMessages((prev) => [...prev, newMsg]);
+      if (activeConvIdRef.current === targetConvId) {
+        setMessages((prev) => [...prev, newMsg]);
+        setReplyingToMessage(null);
+      }
       setShowContactSharePicker(false);
-      setReplyingToMessage(null);
       if (newMsg.status === 'FAILED' || newMsg.ackStatus < 0) {
         toast.error(newMsg.errorMessage || 'Gagal membagikan kontak');
       }
@@ -5115,7 +4977,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                 onClick={() => setStatusFilter(st)}
                 className={`py-1 rounded font-medium transition-colors cursor-pointer ${
                   statusFilter === st
-                    ? 'bg-white text-indigo-700 shadow-2xs font-semibold'
+                    ? 'bg-white text-indigo-700 shadow-sm font-semibold'
                     : 'text-gray-600 hover:text-gray-900'
                 }`}
               >
@@ -5179,7 +5041,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                   onClick={() => setChatTypeFilter(ct.id)}
                   className={`py-1 rounded font-medium transition-colors truncate px-0.5 cursor-pointer ${
                     chatTypeFilter === ct.id
-                      ? 'bg-white text-indigo-700 shadow-2xs font-semibold'
+                      ? 'bg-white text-indigo-700 shadow-sm font-semibold'
                       : 'text-gray-600 hover:text-gray-900'
                   }`}
                 >
@@ -5525,14 +5387,14 @@ export const Conversations: React.FC<ConversationsProps> = ({
                               {isMentionedMe && (
                                 <span
                                   title="Anda disebut dalam percakapan ini"
-                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full font-bold bg-amber-100 text-amber-800 border border-amber-300 text-[9px] shrink-0"
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full font-bold bg-amber-100 text-amber-800 border border-amber-300 text-[9px] shrink-0"
                                 >
                                   <AtSign className="w-2.5 h-2.5 text-amber-600" />
                                   <span>Disebut</span>
                                 </span>
                               )}
                               {conv.unreadCount > 0 && (
-                                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-indigo-600 text-white tabular-nums">
+                                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-600 text-white tabular-nums">
                                   {conv.unreadCount}
                                 </span>
                               )}
@@ -5697,7 +5559,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                               setLabelFilter((prev) => (prev.toLowerCase() === lbl.toLowerCase() ? 'ALL' : lbl));
                             }}
                             title={`Label: #${lbl} (Klik untuk ${isFiltered ? 'lepas filter' : 'filter obrolan ini'})`}
-                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium border shrink-0 transition-all hover:scale-102 cursor-pointer shadow-2xs ${
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium border shrink-0 transition-all hover:scale-102 cursor-pointer shadow-sm ${
                               style.badge
                             } ${isFiltered ? 'ring-1.5 ring-indigo-500 font-bold' : ''}`}
                           >
@@ -5758,41 +5620,55 @@ export const Conversations: React.FC<ConversationsProps> = ({
                       setSelectedConversation(null);
                       setShowMobileChatActions(false);
                     }}
+                    aria-label="Kembali ke Daftar Obrolan"
                     title="Kembali ke Daftar Obrolan"
-                    className="md:hidden p-1.5 -ml-1 rounded-md text-gray-600 hover:bg-gray-100 shrink-0"
+                    className="md:hidden h-9 w-9 -ml-1 rounded-md text-gray-600 hover:bg-gray-100 inline-flex items-center justify-center shrink-0"
                   >
                     <ArrowLeft className="w-4 h-4" />
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => toggleContactPanel(true)}
-                    title="Klik untuk membuka Detail Kontak & Opsi Percakapan"
-                    className="flex items-center gap-2 min-w-0 flex-1 text-left rounded-md hover:bg-gray-50/80 p-0.5 -m-0.5 transition-colors"
-                  >
-                    <ContactAvatar
-                      url={selectedConversation.contact?.profile_picture_url}
-                      label={getConversationDisplayTitle(selectedConversation)}
-                      className="w-8 h-8 rounded-md bg-slate-700 text-white font-semibold text-xs"
-                      onClick={(e) => {
-                        if (selectedConversation.contact?.profile_picture_url) {
-                          e.stopPropagation();
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    {selectedConversation.contact?.profile_picture_url ? (
+                      <button
+                        type="button"
+                        onClick={() =>
                           handleOpenAvatarLightbox(
-                            selectedConversation.contact.profile_picture_url,
+                            selectedConversation.contact!.profile_picture_url!,
                             getConversationDisplayTitle(selectedConversation)
-                          );
+                          )
                         }
-                      }}
-                      title={selectedConversation.contact?.profile_picture_url ? "Klik untuk melihat foto profil lebih jelas" : undefined}
-                    />
+                        aria-label="Lihat foto profil lebih jelas"
+                        title="Klik untuk melihat foto profil lebih jelas"
+                        className="rounded-md shrink-0 cursor-pointer"
+                      >
+                        <ContactAvatar
+                          url={selectedConversation.contact?.profile_picture_url}
+                          label={getConversationDisplayTitle(selectedConversation)}
+                          className="w-8 h-8 rounded-md bg-slate-700 text-white font-semibold text-xs"
+                        />
+                      </button>
+                    ) : (
+                      <ContactAvatar
+                        url={selectedConversation.contact?.profile_picture_url}
+                        label={getConversationDisplayTitle(selectedConversation)}
+                        className="w-8 h-8 rounded-md bg-slate-700 text-white font-semibold text-xs shrink-0"
+                      />
+                    )}
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <h4 className="font-semibold text-gray-900 text-xs sm:text-[13px] truncate">
-                          {getConversationDisplayTitle(selectedConversation)}
-                        </h4>
-                        {!selectedConversation.isGroup && (
-                          <VerifiedMetaBadge contact={selectedConversation.contact} />
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => toggleContactPanel(true)}
+                          title="Klik untuk membuka Detail Kontak & Opsi Percakapan"
+                          className="min-w-0 text-left rounded hover:bg-gray-50/80 px-0.5 -mx-0.5 transition-colors flex items-center gap-1.5"
+                        >
+                          <h4 className="font-semibold text-gray-900 text-xs sm:text-[13px] truncate">
+                            {getConversationDisplayTitle(selectedConversation)}
+                          </h4>
+                          {!selectedConversation.isGroup && (
+                            <VerifiedMetaBadge contact={selectedConversation.contact} />
+                          )}
+                        </button>
                         {(() => {
                           const headerSessionOrAccount =
                             ch === 'WHATSAPP'
@@ -5807,7 +5683,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                                   ? `${channelMeta.label} • ${headerSessionOrAccount}`
                                   : channelMeta.label
                               }
-                              className={`hidden sm:inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-medium border shrink-0 max-w-[180px] ${
+                              className={`hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium border shrink-0 max-w-[180px] ${
                                 ch === 'WHATSAPP' && selectedConversation.wahaSession
                                   ? getWahaSessionBadgeClass(selectedConversation.wahaSession, sessions, channelMeta.cls)
                                   : channelMeta.cls
@@ -5828,12 +5704,12 @@ export const Conversations: React.FC<ConversationsProps> = ({
                           );
                         })()}
                         {selectedConversation.excludeFromMetrics ? (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[9px] font-medium bg-slate-50 text-slate-600 border border-slate-200 shrink-0">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-medium bg-slate-50 text-slate-600 border border-slate-200 shrink-0">
                             <EyeOff className="w-2.5 h-2.5 text-slate-400" />
                             <span className="hidden sm:inline">Non-Penilaian</span>
                           </span>
                         ) : !selectedConversation.isGroup ? (
-                          <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[9px] font-medium bg-white text-slate-700 border border-slate-200 shrink-0">
+                          <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-medium bg-white text-slate-700 border border-slate-200 shrink-0">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
                             Dinilai
                           </span>
@@ -5846,7 +5722,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                               toggleContactPanel(true);
                             }}
                             title={`Status Agent AI: ${convAiStatus.statusLabel} (${convAiStatus.aiName}). Klik untuk kelola di panel samping.`}
-                            className={`hidden sm:inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[9px] font-medium border shrink-0 transition-colors cursor-pointer ${
+                            className={`hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-medium border shrink-0 transition-colors cursor-pointer ${
                               convAiStatus.status === 'ACTIVE'
                                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
                                 : convAiStatus.status === 'ESCALATED'
@@ -5865,7 +5741,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                           return (
                             <span
                               key={lbl}
-                              className={`hidden md:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium border shrink-0 shadow-2xs ${style.badge}`}
+                              className={`hidden md:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium border shrink-0 shadow-sm ${style.badge}`}
                             >
                               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${style.dot}`} />
                               #{lbl}
@@ -5891,7 +5767,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                             return (
                               <span
                                 title="Jendela balas 24 jam Meta telah berakhir."
-                                className="hidden lg:inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 shrink-0 whitespace-nowrap"
+                                className="hidden lg:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 shrink-0 whitespace-nowrap"
                               >
                                 <Clock className="w-2.5 h-2.5" />
                                 Jendela 24j Berakhir
@@ -5903,7 +5779,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                           return (
                             <span
                               title="Sisa waktu jendela balas 24 jam Meta"
-                              className={`hidden lg:inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-mono font-semibold border shrink-0 whitespace-nowrap ${
+                              className={`hidden lg:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold border shrink-0 whitespace-nowrap ${
                                 hrs < 4
                                   ? 'bg-amber-50 text-amber-700 border-amber-200'
                                   : 'bg-sky-50 text-sky-700 border-sky-200'
@@ -5915,7 +5791,12 @@ export const Conversations: React.FC<ConversationsProps> = ({
                           );
                         })()}
                       </div>
-                      <div className="text-[11px] text-gray-500 truncate flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleContactPanel(true)}
+                        title="Klik untuk membuka Detail Kontak & Opsi Percakapan"
+                        className="text-[11px] text-gray-500 truncate flex items-center gap-1.5 text-left hover:text-gray-800 max-w-full"
+                      >
                         {activePresence ? (
                           <span className="inline-flex items-center gap-1 text-emerald-600 font-medium shrink-0">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
@@ -5970,9 +5851,9 @@ export const Conversations: React.FC<ConversationsProps> = ({
                             • {selectedConversation.assignedAgentName}
                           </span>
                         )}
-                      </div>
+                      </button>
                     </div>
-                  </button>
+                  </div>
                 </div>
 
                 {/* Compact Desktop Inline Controls (lg+) */}
@@ -6039,7 +5920,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                           ? 'Status Percakapan'
                           : 'Role Anda tidak memiliki izin mengubah status percakapan'
                       }
-                      className={`h-7 px-2 rounded-md text-[11px] font-medium border focus:outline-none shrink-0 disabled:opacity-70 disabled:cursor-not-allowed ${
+                      className={`h-7 px-2 rounded-md text-[11px] font-medium border focus:outline-none focus:ring-2 focus:ring-indigo-500 shrink-0 disabled:opacity-70 disabled:cursor-not-allowed ${
                         selectedConversation.status === 'RESOLVED'
                           ? 'bg-white text-emerald-700 border-emerald-300'
                           : selectedConversation.status === 'PENDING'
@@ -6584,7 +6465,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
             >
             {floatingDateLabel && messages.length > 0 && !loadingMessages && (
               <div className="sticky top-1 z-20 w-full flex justify-center pointer-events-none pb-1">
-                <span className="inline-flex items-center px-3 py-0.5 rounded-full bg-white/95 backdrop-blur-sm border border-gray-200 shadow-2xs text-[11px] font-medium text-gray-700">
+                <span className="inline-flex items-center px-3 py-0.5 rounded-full bg-white/95 backdrop-blur-sm border border-gray-200 shadow-sm text-[11px] font-medium text-gray-700">
                   {floatingDateLabel}
                 </span>
               </div>
@@ -6598,7 +6479,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                     type="button"
                     disabled={loadingOlderMessages}
                     onClick={() => void loadOlderMessages()}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/90 hover:bg-white border border-gray-200 text-[11px] font-medium text-gray-600 hover:text-indigo-700 shadow-2xs transition-colors cursor-pointer disabled:opacity-60"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/90 hover:bg-white border border-gray-200 text-[11px] font-medium text-gray-600 hover:text-indigo-700 shadow-sm transition-colors cursor-pointer disabled:opacity-60"
                   >
                     {loadingOlderMessages ? (
                       <>
@@ -6808,7 +6689,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                 const isGroupInbound = Boolean(selectedConversation.isGroup && !isOutbound && !isCsat);
                 const dateDividerNode = showDateDivider ? (
                   <div className="flex justify-center py-1">
-                    <span className="inline-flex items-center px-3 py-0.5 rounded-full bg-white/90 border border-gray-200 text-[11px] font-medium text-gray-600 shadow-2xs">
+                    <span className="inline-flex items-center px-3 py-0.5 rounded-full bg-white/90 border border-gray-200 text-[11px] font-medium text-gray-600 shadow-sm">
                       {msgDateLabel}
                     </span>
                   </div>
@@ -6846,7 +6727,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                         {formatDividerTime(startBanner.timestamp)}
                       </span>
                       {startBanner.isActive && (
-                        <span className="px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-900 font-semibold text-[9px]">
+                        <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 font-semibold text-[9px]">
                           Sesi Berjalan
                         </span>
                       )}
@@ -6878,7 +6759,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                           Batas Selesai Sesi #{number} • {formatDividerTime(endTime)}
                         </span>
                         {scoreVal ? (
-                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 font-mono font-semibold">
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-mono font-semibold">
                             <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-500" />
                             {Number(scoreVal).toFixed(1).replace(/\.0$/, '')}/5
                           </span>
@@ -6928,7 +6809,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                         className="flex justify-center py-1"
                       >
                         <div
-                          className={`flex flex-col gap-2 px-3 py-2 rounded-lg border text-xs shadow-2xs max-w-[92%] sm:max-w-md ${
+                          className={`flex flex-col gap-2 px-3 py-2 rounded-lg border text-xs shadow-sm max-w-[92%] sm:max-w-md ${
                             isMissedOrFailed
                               ? 'bg-rose-50 border-rose-200 text-rose-800'
                               : callStatus === 'ACTIVE'
@@ -7057,7 +6938,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                         }}
                         className="flex justify-center py-0.5"
                       >
-                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 border border-gray-200/90 text-[11px] text-gray-600 shadow-2xs max-w-[92%]">
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 border border-gray-200/90 text-[11px] text-gray-600 shadow-sm max-w-[92%]">
                           <Clock className="w-3 h-3 text-indigo-500 shrink-0" />
                           <span className="truncate">
                             <strong className="font-semibold text-gray-800">{actorLabel}</strong>{' '}
@@ -7172,7 +7053,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                             <ContactAvatar
                               url={avatarUrl}
                               label={senderDisplayName}
-                              className={`w-7 h-7 rounded-full text-white font-semibold text-[10px] shadow-2xs ${getParticipantAvatarBgClass(
+                              className={`w-7 h-7 rounded-full text-white font-semibold text-[10px] shadow-sm ${getParticipantAvatarBgClass(
                                 colorSeed
                               )}`}
                               title={`${senderDisplayName} (klik untuk info kontak)`}
@@ -7268,7 +7149,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                         )}
                         <div className={`w-full flex items-center gap-1 ${isOutbound ? 'flex-row-reverse' : 'flex-row'}`}>
                         <div
-                          className={`flex-1 min-w-0 rounded-lg px-3 py-2 text-[13px] sm:text-sm border leading-snug space-y-1 shadow-2xs ${
+                          className={`flex-1 min-w-0 rounded-lg px-3 py-2 text-[13px] sm:text-sm border leading-snug space-y-1 shadow-sm ${
                             isCsatHighlighted ? 'ring-2 ring-amber-400' : ''
                           } ${
                             isRevoked
@@ -7419,7 +7300,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                                 <span className="font-semibold text-slate-800 truncate max-w-[180px]">
                                   {msg.senderName || msgMeta?.actorName || 'Tim CS'}
                                 </span>
-                                <span className="px-1 py-0.2 rounded bg-white border border-slate-200 text-[9px] font-mono text-slate-600 shrink-0">
+                                <span className="px-1 py-0.5 rounded bg-white border border-slate-200 text-[9px] font-mono text-slate-600 shrink-0">
                                   CRM
                                 </span>
                               </div>
@@ -7495,7 +7376,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                                 src={resolveMediaUrl(msg.mediaUrl)}
                                 alt={msg.mediaName || 'Stiker WhatsApp'}
                                 loading="lazy"
-                                className="w-28 h-28 sm:w-36 sm:h-36 object-contain drop-shadow-xs"
+                                className="w-28 h-28 sm:w-36 sm:h-36 object-contain drop-shadow-sm"
                               />
                             </button>
                             <button
@@ -7538,7 +7419,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                               {msgMeta?.isHd && (
                                 <span
                                   title="Foto Kualitas Tinggi (HD)"
-                                  className="absolute top-1.5 left-1.5 px-1 py-0.2 rounded bg-black/60 text-white font-bold text-[9px] tracking-wider uppercase pointer-events-none"
+                                  className="absolute top-1.5 left-1.5 px-1 py-0.5 rounded bg-black/60 text-white font-bold text-[9px] tracking-wider uppercase pointer-events-none"
                                 >
                                   HD
                                 </span>
@@ -7577,7 +7458,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                                   })
                                 }
                                 title="Perbesar Video"
-                                className="absolute top-2 right-2 px-2 py-1 rounded-md bg-black/70 hover:bg-black/85 text-white text-[10px] font-semibold inline-flex items-center gap-1 shadow-sm backdrop-blur-xs transition-colors"
+                                className="absolute top-2 right-2 px-2 py-1 rounded-md bg-black/70 hover:bg-black/85 text-white text-[10px] font-semibold inline-flex items-center gap-1 shadow-sm backdrop-blur-sm transition-colors"
                               >
                                 <Maximize2 className="w-3 h-3" />
                                 <span>Perbesar</span>
@@ -7722,14 +7603,14 @@ export const Conversations: React.FC<ConversationsProps> = ({
                                   </div>
                                 )}
                                 <a
-                                  href={meta.linkPreview.url}
+                                  href={sanitizeSafeUrl(meta.linkPreview.url, { allowRelative: false }) || undefined}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="block rounded-md border border-indigo-200/80 bg-white/90 hover:bg-white p-2.5 transition-colors space-y-1"
                                 >
                                   {meta.linkPreview.imageUrl && (
                                     <img
-                                      src={meta.linkPreview.imageUrl}
+                                      src={resolveMediaUrl(meta.linkPreview.imageUrl)}
                                       alt={meta.linkPreview.title || 'Preview tautan'}
                                       className="w-full max-h-36 object-cover rounded border border-gray-100 mb-1.5"
                                     />
@@ -7815,8 +7696,12 @@ export const Conversations: React.FC<ConversationsProps> = ({
                           }
                           if (meta?.kind === 'LOCATION' && meta.location) {
                             const loc = meta.location;
+                            const lat = Number(loc.latitude);
+                            const lng = Number(loc.longitude);
+                            const hasCoords = Number.isFinite(lat) && Number.isFinite(lng);
                             const mapsUrl =
-                              loc.url || `https://www.google.com/maps?q=${loc.latitude},${loc.longitude}`;
+                              sanitizeSafeUrl(loc.url, { allowRelative: false }) ||
+                              (hasCoords ? `https://www.google.com/maps?q=${lat},${lng}` : undefined);
                             return (
                               <div className="rounded-md border border-emerald-200/80 bg-white/95 p-2.5 space-y-1.5">
                                 <div className="flex items-start justify-between gap-2">
@@ -7837,7 +7722,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                                   <div className="text-[11px] text-gray-600 break-words">{loc.address}</div>
                                 )}
                                 <div className="text-[10px] font-mono text-gray-500">
-                                  {loc.latitude.toFixed(6)}, {loc.longitude.toFixed(6)}
+                                  {hasCoords ? `${lat.toFixed(6)}, ${lng.toFixed(6)}` : 'Koordinat tidak tersedia'}
                                 </div>
                                 <a
                                   href={mapsUrl}
@@ -8437,7 +8322,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                       Batas Mulai Sesi #{trailingStartBanner.number} •{' '}
                       {formatDividerTime(trailingStartBanner.timestamp)}
                     </span>
-                    <span className="px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-900 font-semibold text-[9px]">
+                    <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 font-semibold text-[9px]">
                       Sesi Berjalan
                     </span>
                   </span>
@@ -8492,7 +8377,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
               return (
                 <>
                   <div className="flex justify-start my-1">
-                    <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg rounded-tl-xs bg-white border border-gray-200 text-xs text-gray-600 shadow-2xs">
+                    <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg rounded-tl-sm bg-white border border-gray-200 text-xs text-gray-600 shadow-sm">
                       <div className="flex items-center -space-x-1.5 shrink-0">
                         {avatars.map((av) => (
                           <ContactAvatar
@@ -8516,7 +8401,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
             })()}
             {aiTypingByConvId[selectedConversation.id] && (
               <div className="flex justify-end my-1.5">
-                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg rounded-tr-xs bg-indigo-50 border border-indigo-200 text-xs text-indigo-700 shadow-2xs">
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg rounded-tr-sm bg-indigo-50 border border-indigo-200 text-xs text-indigo-700 shadow-sm">
                   <Bot className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                   <span className="font-medium">
                     {aiTypingByConvId[selectedConversation.id].aiName || 'Agent AI'} sedang menyusun balasan...
@@ -8578,7 +8463,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                     <button
                       type="button"
                       onClick={() => scrollToBottom('smooth')}
-                      className="absolute bottom-3 left-4 z-20 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/95 hover:bg-white text-emerald-700 text-xs font-semibold shadow-md border border-emerald-200 backdrop-blur-xs transition-all cursor-pointer max-w-[calc(100%-2rem)]"
+                      className="absolute bottom-3 left-4 z-20 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/95 hover:bg-white text-emerald-700 text-xs font-semibold shadow-md border border-emerald-200 backdrop-blur-sm transition-all cursor-pointer max-w-[calc(100%-2rem)]"
                     >
                       <div className="flex items-center -space-x-1.5 shrink-0">
                         {avatars.map((av) => (
@@ -8708,7 +8593,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                         }
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border transition-colors cursor-pointer ${
                           isHdMode
-                            ? 'bg-emerald-600 text-white border-emerald-700 shadow-2xs'
+                            ? 'bg-emerald-600 text-white border-emerald-700 shadow-sm'
                             : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'
                         }`}
                       >
@@ -8720,7 +8605,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                       </button>
                     )}
                     {pendingAttachments.some((a) => a.asDocument) && (
-                      <span className="text-[10px] px-1.5 py-0.2 rounded bg-gray-100 text-gray-600 border border-gray-200">
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 border border-gray-200">
                         Mode Berkas Dokumen (Tanpa Pratinjau Foto)
                       </span>
                     )}
@@ -8769,7 +8654,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                   {pendingAttachments.map((item, idx) => (
                     <div
                       key={item.id}
-                      className="relative shrink-0 flex items-center gap-2 p-1.5 rounded-md bg-white border border-indigo-200/90 shadow-2xs max-w-[210px]"
+                      className="relative shrink-0 flex items-center gap-2 p-1.5 rounded-md bg-white border border-indigo-200/90 shadow-sm max-w-[210px]"
                     >
                       {item.kind === 'image' && !item.asDocument && (item.base64 || item.previewUrl) ? (
                         <div className="relative w-10 h-10 rounded overflow-hidden border border-gray-200 shrink-0">
@@ -8835,7 +8720,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                         onClick={() => setEmojiPickerTab('EMOJI')}
                         className={`px-2.5 py-1 rounded font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                           emojiPickerTab === 'EMOJI'
-                            ? 'bg-white text-indigo-700 shadow-2xs font-semibold'
+                            ? 'bg-white text-indigo-700 shadow-sm font-semibold'
                             : 'text-gray-600 hover:text-gray-900'
                         }`}
                       >
@@ -8847,7 +8732,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                         onClick={() => setEmojiPickerTab('STICKER')}
                         className={`px-2.5 py-1 rounded font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                           emojiPickerTab === 'STICKER'
-                            ? 'bg-white text-violet-700 shadow-2xs font-semibold'
+                            ? 'bg-white text-violet-700 shadow-sm font-semibold'
                             : 'text-gray-600 hover:text-gray-900'
                         }`}
                       >
@@ -8882,6 +8767,8 @@ export const Conversations: React.FC<ConversationsProps> = ({
                           <button
                             type="button"
                             onClick={() => setEmojiSearch('')}
+                            aria-label="Hapus pencarian emotikon"
+                            title="Hapus pencarian emotikon"
                             className="absolute right-1.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700"
                           >
                             <X className="w-3 h-3" />
@@ -9072,7 +8959,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                                         }
                                       }}
                                       title="Favoritkan ke Koleksi Stiker"
-                                      className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-white border border-gray-200 text-gray-500 hover:text-indigo-600 shadow-xs inline-flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
+                                      className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-white border border-gray-200 text-gray-500 hover:text-indigo-600 shadow-sm inline-flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
                                     >
                                       <BookmarkPlus className="w-3 h-3" />
                                     </button>
@@ -9117,7 +9004,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                                       type="button"
                                       onClick={() => void handleDeleteSavedSticker(st.id)}
                                       title="Hapus stiker dari favorit"
-                                      className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-white border border-gray-200 text-gray-400 hover:text-red-600 shadow-xs inline-flex items-center justify-center cursor-pointer"
+                                      className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-white border border-gray-200 text-gray-400 hover:text-red-600 shadow-sm inline-flex items-center justify-center cursor-pointer"
                                     >
                                       <X className="w-2.5 h-2.5" />
                                     </button>
@@ -9435,6 +9322,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                           onClick={() => void handleDeleteCanned(item.id)}
                           className="p-1 text-gray-400 hover:text-red-600 shrink-0"
                           title="Hapus Template"
+                          aria-label={`Hapus Template ${item.title || item.shortCode}`}
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
@@ -9720,7 +9608,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                         onClick={() => setInteractiveTab('BUTTONS')}
                         className={`px-2 py-0.5 rounded font-medium ${
                           interactiveTab === 'BUTTONS'
-                            ? 'bg-white text-indigo-700 shadow-2xs'
+                            ? 'bg-white text-indigo-700 shadow-sm'
                             : 'text-gray-600'
                         }`}
                       >
@@ -9731,7 +9619,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                         onClick={() => setInteractiveTab('POLL')}
                         className={`px-2 py-0.5 rounded font-medium ${
                           interactiveTab === 'POLL'
-                            ? 'bg-white text-indigo-700 shadow-2xs'
+                            ? 'bg-white text-indigo-700 shadow-sm'
                             : 'text-gray-600'
                         }`}
                       >
@@ -9833,6 +9721,8 @@ export const Conversations: React.FC<ConversationsProps> = ({
                                   onClick={() =>
                                     setBtnItems((prev) => prev.filter((_, i) => i !== idx))
                                   }
+                                  aria-label={`Hapus tombol ${idx + 1}`}
+                                  title={`Hapus tombol ${idx + 1}`}
                                   className="p-1 text-gray-400 hover:text-red-600"
                                 >
                                   <Trash2 className="w-3 h-3" />
@@ -9943,6 +9833,8 @@ export const Conversations: React.FC<ConversationsProps> = ({
                                 onClick={() =>
                                   setPollOptions((prev) => prev.filter((_, i) => i !== idx))
                                 }
+                                aria-label={`Hapus opsi polling ${idx + 1}`}
+                                title={`Hapus opsi polling ${idx + 1}`}
                                 className="p-1 text-gray-400 hover:text-red-600"
                               >
                                 <Trash2 className="w-3 h-3" />
@@ -10301,7 +10193,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                             type="button"
                             onClick={() => applyTextFormat('variable', ' {nama_panggilan} ')}
                             title="Sisipkan {nama_panggilan}"
-                            className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 shadow-xs"
+                            className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 shadow-sm"
                           >
                             {'{nama_panggilan}'}
                           </button>
@@ -10309,7 +10201,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                             type="button"
                             onClick={() => applyTextFormat('variable', ' {nama_lengkap} ')}
                             title="Sisipkan {nama_lengkap}"
-                            className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 shadow-xs"
+                            className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 shadow-sm"
                           >
                             {'{nama_lengkap}'}
                           </button>
@@ -10317,7 +10209,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                             type="button"
                             onClick={() => applyTextFormat('variable', ' {nomor_whatsapp} ')}
                             title="Sisipkan {nomor_whatsapp}"
-                            className="hidden md:inline px-1.5 py-0.5 text-[10px] font-mono rounded bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 shadow-xs"
+                            className="hidden md:inline px-1.5 py-0.5 text-[10px] font-mono rounded bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 shadow-sm"
                           >
                             {'{nomor_whatsapp}'}
                           </button>
@@ -10325,7 +10217,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                             type="button"
                             onClick={() => applyTextFormat('variable', ' {alamat} ')}
                             title="Sisipkan {alamat}"
-                            className="hidden lg:inline px-1.5 py-0.5 text-[10px] font-mono rounded bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 shadow-xs"
+                            className="hidden lg:inline px-1.5 py-0.5 text-[10px] font-mono rounded bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 shadow-sm"
                           >
                             {'{alamat}'}
                           </button>
@@ -10377,12 +10269,12 @@ export const Conversations: React.FC<ConversationsProps> = ({
                     }
                   }}
                   onBlur={() => stopOutboundTyping(selectedConversation.id)}
-                  className={`w-full min-w-0 min-h-[66px] sm:min-h-[76px] max-h-[180px] px-3 py-2 text-[13px] leading-5 placeholder-gray-400 focus:outline-none resize-none bg-transparent ${
+                  className={`w-full min-w-0 min-h-[66px] sm:min-h-[76px] max-h-[180px] px-3 py-2 text-base sm:text-sm leading-5 placeholder-gray-400 focus:outline-none resize-none bg-transparent ${
                     composerMode === 'NOTE' ? 'text-amber-950' : 'text-gray-900'
                   }`}
                 />
                 <div
-                  className={`flex items-center justify-between gap-2 px-2 py-1.5 border-t ${
+                  className={`flex items-center justify-between gap-2 px-2 py-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] border-t ${
                     composerMode === 'NOTE'
                       ? 'border-amber-200/80 bg-amber-50/80'
                       : 'border-gray-100 bg-gray-50/70'
@@ -10393,6 +10285,8 @@ export const Conversations: React.FC<ConversationsProps> = ({
                       type="button"
                       onClick={() => setShowComposerTools((v) => !v)}
                       title="Buka Pintasan Alat Pesan (Emotikon, Stiker, Template, Produk, Lokasi, Kontak, Tautan, Tombol)"
+                      aria-label={showComposerTools ? 'Tutup Pintasan Alat Pesan' : 'Buka Pintasan Alat Pesan'}
+                      aria-expanded={showComposerTools}
                       className={`h-8 w-8 rounded-md border inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                         showComposerTools || composerMode === 'NOTE'
                           ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
@@ -10407,6 +10301,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                           type="button"
                           onClick={() => imageInputRef.current?.click()}
                           title="Kirim Foto / Video (Mendukung HD & Multi-Foto)"
+                          aria-label="Kirim Foto atau Video"
                           className="hidden sm:inline-flex h-8 w-8 rounded-md border border-gray-200 bg-white hover:bg-gray-100 text-slate-600 items-center justify-center shrink-0 transition-colors cursor-pointer"
                         >
                           <ImageIcon className="w-4 h-4" />
@@ -10415,6 +10310,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                           type="button"
                           onClick={() => docInputRef.current?.click()}
                           title="Kirim Dokumen / Berkas (Tanpa Pratinjau Foto Langsung)"
+                          aria-label="Kirim Dokumen atau Berkas"
                           className="hidden sm:inline-flex h-8 w-8 rounded-md border border-gray-200 bg-white hover:bg-gray-100 text-slate-600 items-center justify-center shrink-0 transition-colors cursor-pointer"
                         >
                           <Paperclip className="w-4 h-4" />
@@ -10423,6 +10319,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                           type="button"
                           onClick={() => handleOpenMediaLibraryModal('CHAT_ATTACHMENT')}
                           title="Pilih Foto, Video, atau Dokumen dari Galeri"
+                          aria-label="Pilih Media dari Galeri"
                           className="hidden sm:inline-flex h-8 w-8 rounded-md border border-gray-200 bg-white hover:bg-gray-100 text-slate-600 items-center justify-center shrink-0 transition-colors cursor-pointer"
                         >
                           <FolderOpen className="w-4 h-4" />
@@ -10444,7 +10341,12 @@ export const Conversations: React.FC<ConversationsProps> = ({
                           >
                             <MessageSquare className="w-3 h-3 shrink-0" />
                             <span className="sm:hidden">Balas</span>
-                            <span className="hidden sm:inline">Balas WA</span>
+                            <span className="hidden sm:inline">
+                              Balas{' '}
+                              {CHANNEL_META[
+                                ((selectedConversation.channel || 'WHATSAPP').toUpperCase()) as OmnichannelType
+                              ]?.short || 'Chat'}
+                            </span>
                           </button>
                           <button
                             type="button"
@@ -10520,7 +10422,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                 onClick={() => setRightPanelTab('profile')}
                 className={`h-7 px-2.5 rounded-md text-[11px] font-semibold transition-colors truncate ${
                   rightPanelTab === 'profile'
-                    ? 'bg-white text-indigo-700 shadow-2xs'
+                    ? 'bg-white text-indigo-700 shadow-sm'
                     : 'text-gray-600 hover:text-gray-900'
                 }`}
               >
@@ -10531,7 +10433,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                 onClick={() => setRightPanelTab('media')}
                 className={`h-7 px-2.5 rounded-md text-[11px] font-semibold transition-colors inline-flex items-center gap-1 truncate ${
                   rightPanelTab === 'media'
-                    ? 'bg-white text-indigo-700 shadow-2xs'
+                    ? 'bg-white text-indigo-700 shadow-sm'
                     : 'text-gray-600 hover:text-gray-900'
                 }`}
               >
@@ -10543,6 +10445,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
               type="button"
               onClick={() => toggleContactPanel(false)}
               title="Tutup Panel Samping"
+              aria-label="Tutup Panel Samping"
               className="p-1.5 -mr-1 rounded-md hover:bg-gray-100 text-gray-500 shrink-0"
             >
               <X className="w-4 h-4" />
@@ -10961,12 +10864,15 @@ export const Conversations: React.FC<ConversationsProps> = ({
                           <span>Jeda Balasan AI (Ambil Alih Manual)</span>
                         </button>
                       ) : null}
-                      <a
-                        href="/ai-agent"
-                        className="block text-center text-[10px] text-gray-500 hover:text-indigo-600 transition-colors pt-0.5"
-                      >
-                        Buka Pengaturan Agent AI →
-                      </a>
+                      {onOpenAiAgent && (
+                        <button
+                          type="button"
+                          onClick={onOpenAiAgent}
+                          className="block w-full text-center text-[10px] text-gray-500 hover:text-indigo-600 transition-colors pt-0.5 cursor-pointer"
+                        >
+                          Buka Pengaturan Agent AI →
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -11060,7 +10966,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                                 <div className="font-medium text-gray-900 truncate flex items-center gap-1">
                                   <span className="truncate">{part.contactName || part.name || (part.phone ? `+${part.phone}` : part.jid)}</span>
                                   {part.role !== 'member' && (
-                                    <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 shrink-0">
+                                    <span className="px-1 py-0.5 rounded text-[9px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 shrink-0">
                                       {part.role === 'superadmin' ? 'Owner' : 'Admin'}
                                     </span>
                                   )}
@@ -11200,7 +11106,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                       return (
                         <span
                           key={lbl}
-                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-medium border shadow-2xs ${style.badge}`}
+                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-medium border shadow-sm ${style.badge}`}
                         >
                           <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${style.dot}`} />
                           #{lbl}
@@ -11617,6 +11523,8 @@ export const Conversations: React.FC<ConversationsProps> = ({
               <button
                 type="button"
                 onClick={() => setShowMergeModal(false)}
+                aria-label="Tutup dialog gabung kontak"
+                title="Tutup"
                 className="p-1 text-gray-400 hover:text-gray-700 rounded"
               >
                 <X className="w-4 h-4" />
@@ -11697,6 +11605,8 @@ export const Conversations: React.FC<ConversationsProps> = ({
               <button
                 type="button"
                 onClick={() => setShowNewChatModal(false)}
+                aria-label="Tutup dialog chat baru"
+                title="Tutup"
                 className="p-1 text-gray-400 hover:text-gray-700 rounded"
               >
                 <X className="w-4 h-4" />
@@ -11956,6 +11866,8 @@ export const Conversations: React.FC<ConversationsProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowParticipantsModal(false)}
+                  aria-label="Tutup daftar peserta grup"
+                  title="Tutup"
                   className="p-1 text-gray-500 hover:text-gray-800 rounded"
                 >
                   <X className="w-4 h-4" />
@@ -12079,6 +11991,8 @@ export const Conversations: React.FC<ConversationsProps> = ({
                 type="button"
                 disabled={savingGroupInfo || loadingGroupInvite || addingMember}
                 onClick={() => setShowGroupManageModal(false)}
+                aria-label="Tutup kelola grup"
+                title="Tutup"
                 className="p-1 rounded text-gray-400 hover:text-gray-700 disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
@@ -12591,6 +12505,8 @@ export const Conversations: React.FC<ConversationsProps> = ({
                 type="button"
                 disabled={deletingMessageScope !== null}
                 onClick={() => setDeleteMessageTarget(null)}
+                aria-label="Tutup dialog hapus pesan"
+                title="Tutup"
                 className="p-1 text-gray-400 hover:text-gray-700 rounded disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
@@ -13055,6 +12971,8 @@ export const Conversations: React.FC<ConversationsProps> = ({
                 type="button"
                 disabled={forwardingSending}
                 onClick={() => setForwardingMessage(null)}
+                aria-label="Tutup dialog teruskan pesan"
+                title="Tutup"
                 className="p-1 rounded text-gray-400 hover:text-gray-700"
               >
                 <X className="w-4 h-4" />
@@ -13166,7 +13084,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
               type="button"
               disabled={submittingPin}
               onClick={() => void handleConfirmPinMessage()}
-              className="px-3.5 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium inline-flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+              className="px-3.5 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium inline-flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
             >
               <Pin className="w-3.5 h-3.5" />
               <span>{submittingPin ? 'Menyematkan...' : 'Sematkan Pesan'}</span>
@@ -13213,7 +13131,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                   onClick={() => setPinDurationSeconds(opt.seconds)}
                   className={`flex items-start gap-3 p-2.5 rounded-lg border transition-all cursor-pointer ${
                     pinDurationSeconds === opt.seconds
-                      ? 'border-indigo-500 bg-indigo-50/70 shadow-2xs'
+                      ? 'border-indigo-500 bg-indigo-50/70 shadow-sm'
                       : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50/50'
                   }`}
                 >
@@ -13229,7 +13147,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-semibold text-gray-900">{opt.label}</span>
                       {opt.seconds === 604800 && (
-                        <span className="px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-700 text-[9px] font-medium">
+                        <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[9px] font-medium">
                           Rekomendasi
                         </span>
                       )}
@@ -13287,7 +13205,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                 type="button"
                 disabled={openingContactId === 'modal_contact'}
                 onClick={() => void handleStartDirectChatFromModal()}
-                className="px-3.5 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors disabled:opacity-50 cursor-pointer"
+                className="px-3.5 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
               >
                 <MessageSquare className="w-3.5 h-3.5" />
                 <span>
@@ -13307,7 +13225,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
               <ContactAvatar
                 url={modalContactData?.profile_picture_url || selectedContactModalTarget?.avatarUrl}
                 label={modalContactData?.nama_lengkap || selectedContactModalTarget?.name || 'Kontak'}
-                className="w-14 h-14 rounded-full bg-indigo-50 text-indigo-700 font-bold text-lg mx-auto mb-2 border-2 border-indigo-200 shadow-2xs"
+                className="w-14 h-14 rounded-full bg-indigo-50 text-indigo-700 font-bold text-lg mx-auto mb-2 border-2 border-indigo-200 shadow-sm"
                 onClick={(e) => {
                   const pic = modalContactData?.profile_picture_url || selectedContactModalTarget?.avatarUrl;
                   if (pic) {
@@ -13669,6 +13587,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                   onClick={() => setLightboxMedia(null)}
                   className="p-1.5 rounded bg-white/15 hover:bg-white/25 text-white"
                   title="Tutup"
+                  aria-label="Tutup pratinjau media"
                 >
                   <X className="w-4 h-4" />
                 </button>

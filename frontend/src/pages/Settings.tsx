@@ -1708,10 +1708,22 @@ export const Settings: React.FC<SettingsProps> = ({
                         return (
                           <div
                             key={item.name}
+                            role={!isIgnored ? 'button' : undefined}
+                            tabIndex={!isIgnored ? 0 : undefined}
                             onClick={() => {
                               if (!isIgnored) setInspectedSessionName(item.name);
                             }}
-                            className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 text-xs transition-colors ${
+                            onKeyDown={
+                              !isIgnored
+                                ? (e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      setInspectedSessionName(item.name);
+                                    }
+                                  }
+                                : undefined
+                            }
+                            className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                               isIgnored
                                 ? 'bg-gray-50/90 text-gray-500'
                                 : isInspected
@@ -2809,7 +2821,7 @@ export const Settings: React.FC<SettingsProps> = ({
                     onClick={() => setAgentsSubTab('agents')}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-colors ${
                       agentsSubTab === 'agents'
-                        ? 'bg-white text-gray-900 shadow-xs'
+                        ? 'bg-white text-gray-900 shadow-sm'
                         : 'text-gray-600 hover:text-gray-900'
                     }`}
                   >
@@ -2821,7 +2833,7 @@ export const Settings: React.FC<SettingsProps> = ({
                     onClick={() => setAgentsSubTab('roles')}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-colors ${
                       agentsSubTab === 'roles'
-                        ? 'bg-white text-gray-900 shadow-xs'
+                        ? 'bg-white text-gray-900 shadow-sm'
                         : 'text-gray-600 hover:text-gray-900'
                     }`}
                   >
@@ -3037,7 +3049,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                             <div className="flex flex-wrap items-center gap-1.5">
                                               <span className="font-medium text-gray-800">{perm.label}</span>
                                               <span
-                                                className={`px-1 py-0.2 rounded text-[9px] font-semibold uppercase ${
+                                                className={`px-1 py-0.5 rounded text-[9px] font-semibold uppercase ${
                                                   perm.kind === 'menu'
                                                     ? 'bg-sky-50 text-sky-700 border border-sky-200'
                                                     : 'bg-amber-50 text-amber-700 border border-amber-200'
@@ -3281,7 +3293,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                   </div>
                                 </td>
                                 <td className="py-2.5 pl-3 text-right">
-                                  <div className="inline-flex items-center rounded-md border border-gray-200 bg-white divide-x divide-gray-200 overflow-hidden shadow-xs">
+                                  <div className="inline-flex items-center rounded-md border border-gray-200 bg-white divide-x divide-gray-200 overflow-hidden shadow-sm">
                                     <button
                                       type="button"
                                       disabled={cannotTouchAdmin}
@@ -3503,7 +3515,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                       <div className="flex flex-wrap items-center gap-1.5">
                                         <span className="font-medium text-gray-800">{perm.label}</span>
                                         <span
-                                          className={`px-1 py-0.2 rounded text-[9px] font-semibold uppercase ${
+                                          className={`px-1 py-0.5 rounded text-[9px] font-semibold uppercase ${
                                             perm.kind === 'menu'
                                               ? 'bg-sky-50 text-sky-700 border border-sky-200'
                                               : 'bg-amber-50 text-amber-700 border border-amber-200'

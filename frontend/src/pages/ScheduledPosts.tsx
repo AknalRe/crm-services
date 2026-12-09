@@ -186,6 +186,10 @@ export const ScheduledPosts: React.FC<ScheduledPostsProps> = ({
         setUploadingMedia(false);
       }
     };
+    reader.onerror = () => {
+      setUploadingMedia(false);
+      toast.error('Gagal membaca berkas media.');
+    };
     reader.readAsDataURL(file);
   };
 
@@ -234,7 +238,9 @@ export const ScheduledPosts: React.FC<ScheduledPostsProps> = ({
       const rawContacts = Array.isArray(contactRes) ? contactRes : contactRes?.data || [];
       setContactsList(rawContacts.filter((c: Contact) => Boolean(c.nomor_whatsapp)));
       setChannelAccountId((prev) => {
-        if (prev) return prev;
+        if (prev && (accList || []).some((a) => a.id === prev && a.channel === channel && a.isActive)) {
+          return prev;
+        }
         const first = (accList || []).find((a) => a.channel === channel && a.isActive);
         return first?.id || '';
       });
@@ -246,12 +252,12 @@ export const ScheduledPosts: React.FC<ScheduledPostsProps> = ({
           fetchedSessions[0];
         return preferred?.name || '';
       });
-    } catch {
-      // ignore initial error
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || 'Gagal memuat data jadwal postingan.');
     } finally {
       setLoading(false);
     }
-  }, [channel, viewMode, filterChannel, filterStatus, listPage, listLimit]);
+  }, [channel, viewMode, filterChannel, filterStatus, listPage, listLimit, toast]);
 
   useEffect(() => {
     loadData();
@@ -266,7 +272,7 @@ export const ScheduledPosts: React.FC<ScheduledPostsProps> = ({
     if (prefill.channel) {
       setChannel(prefill.channel);
       const first = accounts.find((a) => a.channel === prefill.channel && a.isActive);
-      if (first) setChannelAccountId(first.id);
+      setChannelAccountId(first?.id || '');
     }
     if (prefill.caption) setCaption(prefill.caption);
     if (prefill.mediaUrl) setMediaUrl(prefill.mediaUrl);
@@ -1821,6 +1827,7 @@ export const ScheduledPosts: React.FC<ScheduledPostsProps> = ({
                   if (!file) return;
                   const reader = new FileReader();
                   reader.onload = () => setCsvText(String(reader.result || ''));
+                  reader.onerror = () => toast.error('Gagal membaca berkas CSV.');
                   reader.readAsText(file);
                 }}
               />

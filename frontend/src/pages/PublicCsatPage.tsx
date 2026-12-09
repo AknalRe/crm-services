@@ -47,7 +47,7 @@ export const PublicCsatPage: React.FC = () => {
 
   useEffect(() => {
     if (!token) {
-      setError('Tautan penilaian tidak memiliki token yang valid.');
+      setError('Tautan penilaian tidak lengkap atau sudah tidak berlaku. Silakan buka ulang tautan dari pesan kami.');
       setLoading(false);
       return;
     }
@@ -255,11 +255,17 @@ export const PublicCsatPage: React.FC = () => {
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1.5 pt-0.5">
+                    <div
+                      role="radiogroup"
+                      aria-label={crit.label}
+                      className="flex items-center gap-1.5 pt-0.5"
+                    >
                       {[1, 2, 3, 4, 5].map((star) => (
                         <button
                           key={star}
                           type="button"
+                          role="radio"
+                          aria-checked={selected === star}
                           onMouseEnter={() =>
                             setHoverScores((prev) => ({ ...prev, [crit.key]: star }))
                           }
@@ -269,7 +275,7 @@ export const PublicCsatPage: React.FC = () => {
                           onClick={() =>
                             setCriteriaScores((prev) => ({ ...prev, [crit.key]: star }))
                           }
-                          className="p-1 rounded-md hover:bg-amber-50 transition-colors focus:outline-none"
+                          className="min-h-[44px] min-w-[44px] p-1.5 inline-flex items-center justify-center rounded-md hover:bg-amber-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                           aria-label={`${crit.label}: ${star} bintang`}
                         >
                           <Star
@@ -299,17 +305,18 @@ export const PublicCsatPage: React.FC = () => {
             )}
 
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1.5">
+              <label htmlFor="csat-feedback-textarea" className="block text-xs font-medium text-gray-700 mb-1.5">
                 {texts.feedbackLabel}
                 {requiresComment && <span className="text-red-600 ml-1">(Wajib)</span>}
               </label>
               <textarea
+                id="csat-feedback-textarea"
                 rows={3}
                 required={requiresComment}
                 value={feedback}
                 onChange={(e) => setFeedback(e.target.value)}
                 placeholder={texts.feedbackPlaceholder}
-                className="w-full p-3 bg-white border border-gray-200 rounded-md text-xs focus:outline-none focus:border-indigo-500"
+                className="w-full p-3 bg-white border border-gray-200 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
               />
             </div>
 

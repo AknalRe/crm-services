@@ -240,8 +240,11 @@ export const BirthdayAutomation: React.FC = () => {
                     min="0"
                     max="30"
                     value={delaySeconds}
-                    onChange={(e) => setDelaySeconds(parseInt(e.target.value, 10) || 5)}
-                    className="w-full h-9 pl-9 pr-3 bg-white border border-gray-200 rounded-md text-[13px] font-mono focus:outline-none focus:border-indigo-500"
+                    onChange={(e) => {
+                      const parsed = Number.parseInt(e.target.value, 10);
+                      setDelaySeconds(Number.isFinite(parsed) ? Math.max(0, Math.min(30, parsed)) : 0);
+                    }}
+                    className="w-full h-9 pl-9 pr-3 bg-white border border-gray-200 rounded-md text-[13px] font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                   />
                 </div>
                 <span className="text-[11px] text-gray-400 mt-1 block">

@@ -19,6 +19,7 @@ import {
 import api from '../services/api';
 import { subscribeLiveEvent } from '../services/liveEvents';
 import { hasPerm } from '../lib/permissions';
+import { sanitizeSafeUrl } from '../lib/url';
 import {
   AuthStatus,
   Campaign,
@@ -140,6 +141,11 @@ export const Broadcasts: React.FC<BroadcastsProps> = ({
           if (fileInputRef.current) fileInputRef.current.value = '';
         }
       };
+      reader.onerror = () => {
+        setUploadingMedia(false);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+        toast.error('Gagal membaca berkas media.');
+      };
       reader.readAsDataURL(file);
     } catch {
       setUploadingMedia(false);
@@ -249,7 +255,15 @@ export const Broadcasts: React.FC<BroadcastsProps> = ({
   if (recipientMode === 'MANUAL') {
     targetCount = selectedContactIds.length;
   } else if (recipientMode === 'TAGS' && selectedTag) {
-    targetCount = allContacts.filter((c) => c.tags?.includes(selectedTag)).length;
+    targetCount = allContacts.filter((c) => {
+      const tagsList = Array.isArray(c.tags)
+        ? c.tags
+        : String(c.tags || '')
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean);
+      return tagsList.includes(selectedTag);
+    }).length;
   } else if (recipientMode === 'TAGS' && !selectedTag) {
     targetCount = 0;
   }
@@ -830,9 +844,9 @@ export const Broadcasts: React.FC<BroadcastsProps> = ({
                           </span>
                           <span>•</span>
                           <a
-                            href={attachedMedia.url}
+                            href={sanitizeSafeUrl(attachedMedia.url) || undefined}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             className="text-indigo-600 hover:text-indigo-800 font-medium inline-flex items-center gap-0.5"
                           >
                             <span>Pratinjau</span>
@@ -1194,9 +1208,9 @@ export const Broadcasts: React.FC<BroadcastsProps> = ({
                                 {camp.mediaName || 'Berkas Lampiran'}
                               </span>
                               <a
-                                href={camp.mediaUrl}
+                                href={sanitizeSafeUrl(camp.mediaUrl) || undefined}
                                 target="_blank"
-                                rel="noreferrer"
+                                rel="noopener noreferrer"
                                 className="text-indigo-600 hover:text-indigo-800 font-medium inline-flex items-center gap-0.5 ml-1"
                               >
                                 <span>Buka</span>
@@ -1311,9 +1325,9 @@ export const Broadcasts: React.FC<BroadcastsProps> = ({
                       {selectedCampaign.mediaName || 'Berkas Lampiran'}
                     </span>
                     <a
-                      href={selectedCampaign.mediaUrl}
+                      href={sanitizeSafeUrl(selectedCampaign.mediaUrl) || undefined}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="text-indigo-600 hover:text-indigo-800 font-semibold inline-flex items-center gap-1 text-[11px]"
                     >
                       <span>Lihat Berkas</span>

@@ -100,7 +100,7 @@ export const Comments: React.FC = () => {
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold text-gray-900">Comments</h1>
+          <h1 className="text-lg font-semibold text-gray-900">Komentar</h1>
           <p className="text-xs text-gray-500 mt-0.5">
             Komentar dan balasan dari semua akun Instagram, Facebook, dan Threads di satu tempat.
           </p>
@@ -190,6 +190,7 @@ export const Comments: React.FC = () => {
                       onClick={() => setDeleteTarget(c)}
                       className="p-1 text-gray-400 hover:text-rose-600 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                       title="Hapus"
+                      aria-label={`Hapus komentar dari ${c.authorName}`}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -214,11 +215,20 @@ export const Comments: React.FC = () => {
                     <input
                       type="text"
                       placeholder="Tulis balasan komentar..."
+                      aria-label={`Balas komentar dari ${c.authorName}`}
                       value={replyDrafts[c.id] || ''}
                       onChange={(e) =>
                         setReplyDrafts((prev) => ({ ...prev, [c.id]: e.target.value }))
                       }
-                      className="flex-1 min-w-0 h-8 px-2.5 bg-white border border-gray-200 rounded text-xs focus:outline-none focus:border-indigo-500"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          if (busyId !== c.id && (replyDrafts[c.id] || '').trim()) {
+                            void handleReply(c.id);
+                          }
+                        }
+                      }}
+                      className="flex-1 min-w-0 h-8 px-2.5 bg-white border border-gray-200 rounded text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                     />
                     <Button
                       type="button"

@@ -482,7 +482,10 @@ export const CallProvider: React.FC<CallProviderProps> = ({
           }
 
           const rejoined = await api.rejoinCall(target.id, 'agent');
-          if (opts?.isCancelled?.()) return;
+          if (opts?.isCancelled?.()) {
+            groupEngine.destroy();
+            return;
+          }
           if (rejoined.expired) {
             cleanupEngine();
             writeStoredCallUi(null);
@@ -528,7 +531,10 @@ export const CallProvider: React.FC<CallProviderProps> = ({
         }
 
         const rejoined = await api.rejoinCall(target.id);
-        if (opts?.isCancelled?.()) return;
+        if (opts?.isCancelled?.()) {
+          engine.destroy();
+          return;
+        }
 
         if (rejoined.expired) {
           cleanupEngine();
@@ -602,9 +608,13 @@ export const CallProvider: React.FC<CallProviderProps> = ({
     };
   }, [enabled, currentAgentId, reconnectActiveCall]);
 
-  // Cleanup media tracks on unmount
+  // Cleanup media tracks and active recorder on unmount
   useEffect(() => {
     return () => {
+      if (recorderRef.current) {
+        void recorderRef.current.stop().catch(() => {});
+        recorderRef.current = null;
+      }
       cleanupEngine();
     };
   }, [cleanupEngine]);
@@ -669,6 +679,7 @@ export const CallProvider: React.FC<CallProviderProps> = ({
             mode: 'META_CLOUD',
             sdpOffer,
           });
+          activeEngineCallIdRef.current = res.call.id;
           setActiveCall(res.call);
           setIsExpanded(false);
           toast.success(`Menghubungi ${res.call.contactName} melalui WhatsApp Official...`);
@@ -743,9 +754,36 @@ export const CallProvider: React.FC<CallProviderProps> = ({
           const engine = createEngineForCall(target.id, incomingIceServers);
           const sdpAnswer = await engine.acceptMetaInboundOffer(target.remoteSdpOffer);
           const res = await api.acceptCall(target.id, sdpAnswer);
+          if (res.iceServers?.length) {
+            engine.updateIceServers(res.iceServers);
+          }
           setIncomingCall(null);
           setActiveCall(res.call);
           setIsExpanded(false);
+          return;
+        }
+
+        if (target.isGroup) {
+          const groupEngine = createGroupEngineForCall(target.id, incomingIceServers);
+          await groupEngine.acquireLocalMedia({
+            video: target.mediaType === 'VIDEO',
+            mediaType: target.mediaType,
+          });
+          const res = await api.acceptCall(target.id);
+          if (res.iceServers?.length) {
+            groupEngine.updateIceServers(res.iceServers);
+          }
+          setIncomingCall(null);
+          setActiveCall(res.call);
+          setIsExpanded(true);
+
+          const peers = (res.call.participants || []).filter((p) => p.participantId !== 'agent');
+          if (peers.length > 0) {
+            await groupEngine.connectToExistingPeers(peers, target.mediaType);
+          }
+          for (const sig of res.bufferedSignals || []) {
+            await groupEngine.handleIncomingSignal(sig);
+          }
           return;
         }
 
@@ -753,6 +791,9 @@ export const CallProvider: React.FC<CallProviderProps> = ({
         const engine = createEngineForCall(target.id, incomingIceServers);
         await engine.prepareRoomAsResponder(target.mediaType);
         const res = await api.acceptCall(target.id);
+        if (res.iceServers?.length) {
+          engine.updateIceServers(res.iceServers);
+        }
         setIncomingCall(null);
         setActiveCall(res.call);
         setIsExpanded(target.mediaType === 'VIDEO');
@@ -768,7 +809,7 @@ export const CallProvider: React.FC<CallProviderProps> = ({
         setBusy(false);
       }
     },
-    [createEngineForCall, cleanupEngine, incomingIceServers, toast]
+    [createEngineForCall, createGroupEngineForCall, cleanupEngine, incomingIceServers, toast]
   );
 
   const rejectIncomingCall = useCallback(

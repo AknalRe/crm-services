@@ -881,7 +881,7 @@ export const api = {
   deleteCannedResponse: async (id: string): Promise<void> => {
     await client.delete(`/conversations/canned/${id}`);
   },
-  setupAuth: async (payload: { name: string; email: string; password: string }): Promise<{ user: { name: string; email: string } }> => {
+  setupAuth: async (payload: { name: string; email: string; password: string }): Promise<{ user: NonNullable<AuthStatus['user']> }> => {
     const res = await client.post('/auth/setup', payload);
     return res.data.data;
   },
@@ -891,11 +891,11 @@ export const api = {
     email: string;
     password: string;
     phone?: string;
-  }): Promise<{ user: { name: string; email: string } }> => {
+  }): Promise<{ user: NonNullable<AuthStatus['user']> }> => {
     const res = await client.post('/auth/register-company', payload);
     return res.data.data;
   },
-  loginAuth: async (payload: { email: string; password: string }): Promise<{ user: { name: string; email: string } }> => {
+  loginAuth: async (payload: { email: string; password: string }): Promise<{ user: NonNullable<AuthStatus['user']> }> => {
     const res = await client.post('/auth/login', payload);
     return res.data.data;
   },
@@ -1036,7 +1036,7 @@ export const api = {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    window.URL.revokeObjectURL(url);
+    window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
   },
 
   // Omnichannel Accounts

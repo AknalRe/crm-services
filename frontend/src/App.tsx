@@ -31,11 +31,10 @@ import { ReneoCrmLogo } from './components/ReneoCrmLogo';
 import api from './services/api';
 import { hasAnyPerm, hasPerm, isMenuUnlockedByLicense, getMenuLockReason } from './lib/permissions';
 import { LockedFeatureCard } from './components/ui/LockedFeatureCard';
-import { subscribeLiveEvent } from './services/liveEvents';
+import { subscribeLiveEvent, disconnectLiveEvents, reconnectLiveEvents } from './services/liveEvents';
 import {
   buildGuidePath,
   buildTabPath,
-  getAppRootPath,
   getGuidePath,
   getLandingPath,
   getLoginPath,
@@ -45,7 +44,6 @@ import {
   isGuidePathname,
   isLandingPathname,
   isLoginPathname,
-  normalizeGuideSectionId,
   parseCompanyAndTabFromPathname,
   parseGuideSectionFromPathname,
   toCompanySlug,
@@ -175,8 +173,8 @@ function AppShell() {
     );
   });
   const [authGateInitialMode, setAuthGateInitialMode] = useState<'login' | 'setup'>('login');
+  const [workspaceEpoch, setWorkspaceEpoch] = useState(0);
 
-  const rootPath = getAppRootPath(currentPathname);
   const loginPath = getLoginPath(currentPathname);
   const landingPath = getLandingPath(currentPathname);
   const isLoginRoute = isLoginPathname(currentPathname);
@@ -258,15 +256,15 @@ function AppShell() {
     tab: string,
     section: SettingsSection,
     replace = false,
-    companySlugOverride?: string | null
+    companySlugOverride?: string | null,
+    forceLeaveGuide = false
   ) => {
     if (typeof window === 'undefined') return;
     if (
       isLoginPathname(window.location.pathname) ||
       isCsatPathname(window.location.pathname) ||
       isConnectChannelPathname(window.location.pathname) ||
-      isGuidePathname(window.location.pathname) ||
-      showGuidePage
+      (!forceLeaveGuide && (isGuidePathname(window.location.pathname) || showGuidePage))
     ) {
       return;
     }
@@ -285,15 +283,25 @@ function AppShell() {
     }
   };
 
-  const setCurrentTab = (tab: string, sectionOverride?: SettingsSection) => {
+  const setCurrentTab = (tab: string, sectionOverride?: SettingsSection, forceLeaveGuide = false) => {
     const next = VALID_TABS.has(tab) ? tab : 'dashboard';
     setCurrentTabState(next);
+    let effectiveSection = settingsSection;
+    if (sectionOverride !== undefined) {
+      effectiveSection = normalizeSettingsSection(sectionOverride);
+      setSettingsSectionState(effectiveSection);
+      try {
+        localStorage.setItem('crm_settings_section', effectiveSection);
+      } catch {
+        // Ignore storage error
+      }
+    }
     try {
       localStorage.setItem('crm_current_tab', next);
     } catch {
       // Ignore storage error
     }
-    syncRoutePath(next, sectionOverride ?? settingsSection);
+    syncRoutePath(next, effectiveSection, false, undefined, forceLeaveGuide);
   };
 
   const setSettingsSection = (section: SettingsSection) => {
@@ -304,7 +312,9 @@ function AppShell() {
     } catch {
       // Ignore storage error
     }
-    syncRoutePath('settings', next);
+    if (currentTab === 'settings') {
+      syncRoutePath('settings', next);
+    }
   };
 
   const [wahaStatus, setWahaStatus] = useState<WahaStatus | null>(null);
@@ -460,9 +470,9 @@ function AppShell() {
     const canSeeSettings = hasPerm(user, 'settings');
     const canManageAgents = hasPerm(user, 'settings.agents');
     if (settingsSection === 'agents' && !canManageAgents) {
-      setSettingsSection('whatsapp');
+      setSettingsSectionState('whatsapp');
     } else if (settingsSection !== 'agents' && !canSeeSettings && canManageAgents) {
-      setSettingsSection('agents');
+      setSettingsSectionState('agents');
     }
     if (!Array.isArray(user.permissions)) {
       return;
@@ -586,7 +596,7 @@ function AppShell() {
   if (accessRestriction) {
     return (
       <div className="min-h-screen bg-slate-50 text-slate-900 flex items-center justify-center p-4 font-sans">
-        <div className="max-w-md w-full bg-white border border-rose-200 rounded-xl p-6 space-y-3 shadow-xs">
+        <div className="max-w-md w-full bg-white border border-rose-200 rounded-xl p-6 space-y-3 shadow-sm">
           <div className="flex items-center gap-2.5 text-rose-700">
             <ShieldAlert className="w-5 h-5 shrink-0" />
             <h1 className="text-base font-bold">Akses Lingkungan &amp; Domain Dibatasi</h1>
@@ -621,8 +631,10 @@ function AppShell() {
         initialSectionId={currentGuideSection}
         onSectionChange={(secId) => {
           const nextUrl = buildGuidePath(currentPathname, secId);
+          if (typeof window !== 'undefined' && window.location.pathname !== nextUrl) {
+            window.history.replaceState(null, '', nextUrl);
+          }
           if (currentPathname !== nextUrl) {
-            window.history.pushState(null, '', nextUrl);
             setCurrentPathname(nextUrl);
           }
         }}
@@ -648,7 +660,7 @@ function AppShell() {
             ? (tab, section) => {
                 setShowGuidePage(false);
                 setShowLandingPage(false);
-                setCurrentTab(tab, section);
+                setCurrentTab(tab, section, true);
               }
             : undefined
         }
@@ -736,12 +748,18 @@ function AppShell() {
           }
           setShowLandingPage(false);
           setShowGuidePage(false);
+          setCurrentTabState('dashboard');
+          try {
+            localStorage.setItem('crm_current_tab', 'dashboard');
+          } catch {
+            // Ignore storage error
+          }
           setAuthStatus({
             initialized: true,
             authenticated: true,
             user,
           });
-          const companySlug = toCompanySlug((user as any).companySlug, (user as any).companyName);
+          const companySlug = toCompanySlug(user.companySlug, user.companyName);
           navigatePath(buildTabPath(currentPathname, 'dashboard', settingsSection, companySlug), '', true);
         }}
         onBackToLanding={() => {
@@ -769,6 +787,33 @@ function AppShell() {
     );
   }
 
+  const performLogout = async () => {
+    try {
+      await api.logoutAuth();
+    } catch {
+      // ignore
+    }
+    disconnectLiveEvents();
+    try {
+      localStorage.removeItem('crm_auth_hint');
+    } catch {
+      // ignore
+    }
+    setWahaStatus(null);
+    setLicenseInfo(null);
+    setPreselectedContactIds([]);
+    setTargetConversation(null);
+    setTargetContact(null);
+    setPrefillPost(null);
+    setIsPlansModalOpen(false);
+    setIsQrModalOpen(false);
+    setQrSessionName(undefined);
+    setShowLandingPage(false);
+    setShowGuidePage(false);
+    setAuthStatus({ initialized: true, authenticated: false, user: null });
+    navigatePath(loginPath, '', true);
+  };
+
   if (licenseInfo && (licenseInfo.status === 'UNLICENSED' || licenseInfo.isExpired)) {
     return (
       <>
@@ -783,23 +828,11 @@ function AppShell() {
             if (nextLicense) {
               setLicenseInfo(nextLicense);
             }
+            setWorkspaceEpoch((e) => e + 1);
+            reconnectLiveEvents();
             void handleGlobalRefresh();
           }}
-          onLogout={async () => {
-            try {
-              await api.logoutAuth();
-            } catch {
-              // ignore
-            }
-            try {
-              localStorage.removeItem('crm_auth_hint');
-            } catch {
-              // ignore
-            }
-            setShowLandingPage(false);
-            setAuthStatus({ initialized: true, authenticated: false, user: null });
-            navigatePath(loginPath, '', true);
-          }}
+          onLogout={performLogout}
         />
         <PlansModal
           isOpen={isPlansModalOpen}
@@ -814,13 +847,16 @@ function AppShell() {
   }
 
   return (
-    <CallProvider enabled={Boolean(authStatus?.authenticated)} currentAgentId={authStatus?.user?.id || null}>
+    <CallProvider
+      enabled={Boolean(authStatus?.authenticated && hasPerm(authStatus.user, 'conversations'))}
+      currentAgentId={authStatus?.user?.id || null}
+    >
     <div className="flex h-screen supports-[height:100dvh]:h-dvh bg-[#F5F6FA] text-gray-900 overflow-hidden font-sans">
       <Sidebar
         currentTab={currentTab}
-        setCurrentTab={(tab) => {
+        setCurrentTab={(tab, sectionOverride) => {
           if (tab !== 'broadcasts') setPreselectedContactIds([]);
-          setCurrentTab(tab);
+          setCurrentTab(tab, sectionOverride);
         }}
         settingsSection={settingsSection}
         onSelectSettingsSection={setSettingsSection}
@@ -837,25 +873,17 @@ function AppShell() {
           if (nextLicense) {
             setLicenseInfo(nextLicense);
           }
+          setPreselectedContactIds([]);
+          setTargetConversation(null);
+          setTargetContact(null);
+          setPrefillPost(null);
+          setWorkspaceEpoch((e) => e + 1);
+          reconnectLiveEvents();
           const nextSlug = toCompanySlug(nextUser.companySlug, nextUser.companyName);
           syncRoutePath(currentTab, settingsSection, false, nextSlug);
           void handleGlobalRefresh();
         }}
-        onLogout={async () => {
-          try {
-            await api.logoutAuth();
-          } catch {
-            // ignore
-          }
-          try {
-            localStorage.removeItem('crm_auth_hint');
-          } catch {
-            // ignore
-          }
-          setShowLandingPage(false);
-          setAuthStatus({ initialized: true, authenticated: false, user: null });
-          navigatePath(loginPath, '', true);
-        }}
+        onLogout={performLogout}
         isOpen={isSidebarOpen}
         onClose={() => setIsSidebarOpen(false)}
       />
@@ -880,6 +908,7 @@ function AppShell() {
           }
         >
           <div
+            key={`${authStatus.user?.companyId || 'none'}:${workspaceEpoch}`}
             className={
               currentTab === 'conversations'
                 ? 'w-full min-w-0 flex-1 min-h-0 flex flex-col'
@@ -973,9 +1002,9 @@ function AppShell() {
                     }}
                     onOpenPlans={() => openPlansModal('plans')}
                     onOpenSettings={(sec) => {
-                      setSettingsSection(sec);
                       setCurrentTab('settings', sec);
                     }}
+                    onOpenAiAgent={() => setCurrentTab('ai-agent')}
                   />
                 )}
                 {currentTab === 'settings' && (
@@ -1079,25 +1108,31 @@ export function App() {
 
   if (isCsatRoute) {
     return (
-      <ToastProvider>
-        <PublicCsatPage />
-      </ToastProvider>
+      <AppErrorBoundary>
+        <ToastProvider>
+          <PublicCsatPage />
+        </ToastProvider>
+      </AppErrorBoundary>
     );
   }
 
   if (isCallRoute) {
     return (
-      <ToastProvider>
-        <PublicCallPage />
-      </ToastProvider>
+      <AppErrorBoundary>
+        <ToastProvider>
+          <PublicCallPage />
+        </ToastProvider>
+      </AppErrorBoundary>
     );
   }
 
   if (isConnectChannelRoute) {
     return (
-      <ToastProvider>
-        <PublicChannelConnectPage />
-      </ToastProvider>
+      <AppErrorBoundary>
+        <ToastProvider>
+          <PublicChannelConnectPage />
+        </ToastProvider>
+      </AppErrorBoundary>
     );
   }
 

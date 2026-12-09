@@ -188,7 +188,7 @@ function MiniChatMessages({
     return (
       <div className="space-y-2 py-2">
         {fallbackLastMessage ? (
-          <div className="rounded-lg bg-white border border-gray-200 px-2.5 py-2 text-xs text-gray-800 whitespace-pre-wrap break-words shadow-2xs">
+          <div className="rounded-lg bg-white border border-gray-200 px-2.5 py-2 text-xs text-gray-800 whitespace-pre-wrap break-words shadow-sm">
             <div>{formatMessageText ? formatMessageText(fallbackLastMessage) : fallbackLastMessage}</div>
             {fallbackTime && (
               <div className="mt-1 text-right text-[10px] font-mono text-gray-400">
@@ -232,7 +232,7 @@ function MiniChatMessages({
         return (
           <div key={msg.id} className={`flex ${isOutbound ? 'justify-end' : 'justify-start'}`}>
             <div
-              className={`max-w-[88%] rounded-lg px-2.5 py-1.5 text-xs leading-snug border shadow-2xs ${
+              className={`max-w-[88%] rounded-lg px-2.5 py-1.5 text-xs leading-snug border shadow-sm ${
                 isRevoked
                   ? 'bg-rose-50 border-rose-200 text-rose-800 italic'
                   : isOutbound

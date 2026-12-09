@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Download,
@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import api from '../../services/api';
 import { subscribeLiveEvent } from '../../services/liveEvents';
+import { sanitizeSafeUrl } from '../../lib/url';
 import type { Conversation, ConversationMediaAssetItem } from '../../types';
 
 interface ConversationMediaAssetsPanelProps {
@@ -49,6 +50,7 @@ export const ConversationMediaAssetsPanel: React.FC<ConversationMediaAssetsPanel
   const [items, setItems] = useState<ConversationMediaAssetItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const fetchReqSeqRef = useRef(0);
 
   const sessionLabel =
     conversation.wahaSession ||
@@ -57,6 +59,7 @@ export const ConversationMediaAssetsPanel: React.FC<ConversationMediaAssetsPanel
 
   const fetchAssets = useCallback(async () => {
     if (!conversation.id) return;
+    const reqId = ++fetchReqSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -69,11 +72,15 @@ export const ConversationMediaAssetsPanel: React.FC<ConversationMediaAssetsPanel
         type: typeFilter,
         limit: 120,
       });
+      if (fetchReqSeqRef.current !== reqId) return;
       setItems(data.items || []);
     } catch (err: any) {
+      if (fetchReqSeqRef.current !== reqId) return;
       setError(err?.response?.data?.error || 'Gagal memuat daftar aset media.');
     } finally {
-      setLoading(false);
+      if (fetchReqSeqRef.current === reqId) {
+        setLoading(false);
+      }
     }
   }, [
     conversation.id,
@@ -116,7 +123,7 @@ export const ConversationMediaAssetsPanel: React.FC<ConversationMediaAssetsPanel
           onClick={() => setScope('conversation')}
           className={`h-7 px-2 rounded-md text-[11px] font-semibold transition-colors truncate ${
             scope === 'conversation'
-              ? 'bg-white text-indigo-700 shadow-2xs border border-gray-200/80'
+              ? 'bg-white text-indigo-700 shadow-sm border border-gray-200/80'
               : 'text-gray-600 hover:text-gray-900'
           }`}
         >
@@ -128,7 +135,7 @@ export const ConversationMediaAssetsPanel: React.FC<ConversationMediaAssetsPanel
           title={`Lihat seluruh media dari sesi ${sessionLabel}`}
           className={`h-7 px-2 rounded-md text-[11px] font-semibold transition-colors truncate ${
             scope === 'session'
-              ? 'bg-white text-indigo-700 shadow-2xs border border-gray-200/80'
+              ? 'bg-white text-indigo-700 shadow-sm border border-gray-200/80'
               : 'text-gray-600 hover:text-gray-900'
           }`}
         >
@@ -282,14 +289,17 @@ export const ConversationMediaAssetsPanel: React.FC<ConversationMediaAssetsPanel
                       <ArrowUpRight className="w-3 h-3" />
                       <span>Chat</span>
                     </button>
-                    <a
-                      href={url}
-                      download={item.mediaName || `aset-${item.id}`}
-                      title="Unduh file"
-                      className="h-6 w-6 rounded border border-gray-200 bg-white hover:bg-gray-50 text-gray-600 inline-flex items-center justify-center transition-colors"
-                    >
-                      <Download className="w-3 h-3" />
-                    </a>
+                    {sanitizeSafeUrl(url, { allowDataMedia: true, allowBlob: true }) && (
+                      <a
+                        href={sanitizeSafeUrl(url, { allowDataMedia: true, allowBlob: true })!}
+                        download={item.mediaName || `aset-${item.id}`}
+                        aria-label={`Unduh ${item.mediaName || 'file'}`}
+                        title="Unduh file"
+                        className="h-6 w-6 rounded border border-gray-200 bg-white hover:bg-gray-50 text-gray-600 inline-flex items-center justify-center transition-colors"
+                      >
+                        <Download className="w-3 h-3" />
+                      </a>
+                    )}
                   </div>
                 </div>
 
@@ -333,6 +343,7 @@ export const ConversationMediaAssetsPanel: React.FC<ConversationMediaAssetsPanel
                           type: 'video',
                         })
                       }
+                      aria-label="Perbesar Video"
                       title="Perbesar Video"
                       className="absolute top-1.5 right-1.5 h-6 px-1.5 rounded bg-black/70 hover:bg-black/85 text-white text-[10px] font-medium inline-flex items-center gap-1"
                     >

@@ -143,6 +143,16 @@ export class WebRtcCallEngine {
     private callbacks: WebRtcEngineCallbacks
   ) {}
 
+  public updateIceServers(iceServers: CallIceServer[]) {
+    if (!Array.isArray(iceServers) || iceServers.length === 0) return;
+    this.iceServers = iceServers;
+    try {
+      this.pc?.setConfiguration({ iceServers });
+    } catch {
+      // Ignore configuration errors on closing peer connections
+    }
+  }
+
   private enqueueSignal<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.signalQueue.then(fn, fn);
     this.signalQueue = run.then(
@@ -436,12 +446,13 @@ export class WebRtcCallEngine {
         : false,
     };
 
+    let acquired: MediaStream;
     try {
-      this.localStream = await navigator.mediaDevices.getUserMedia(constraints);
+      acquired = await navigator.mediaDevices.getUserMedia(constraints);
     } catch (err: any) {
       // Fallback to audio-only if camera failed on a video call
-      if (opts.video) {
-        this.localStream = await navigator.mediaDevices.getUserMedia({
+      if (opts.video && !this.destroyed) {
+        acquired = await navigator.mediaDevices.getUserMedia({
           audio: constraints.audio,
           video: false,
         });
@@ -455,9 +466,20 @@ export class WebRtcCallEngine {
       }
     }
 
+    if (this.destroyed) {
+      acquired.getTracks().forEach((t) => t.stop());
+      throw new Error('Panggilan telah dihentikan.');
+    }
+    this.localStream = acquired;
+
     const videoTrack = this.localStream.getVideoTracks()[0];
     if (videoTrack) {
       await ensurePortraitTrackIfNeeded(videoTrack);
+      if (this.destroyed) {
+        this.localStream.getTracks().forEach((t) => t.stop());
+        this.localStream = null;
+        throw new Error('Panggilan telah dihentikan.');
+      }
     }
 
     this.isVideoOn = this.localStream.getVideoTracks().length > 0;
@@ -719,9 +741,17 @@ export class WebRtcCallEngine {
         const camStream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: this.facingMode, ...dims },
         });
+        if (this.destroyed || !this.localStream || !this.pc) {
+          camStream.getTracks().forEach((t) => t.stop());
+          return false;
+        }
         const track = camStream.getVideoTracks()[0];
         if (track) {
           await ensurePortraitTrackIfNeeded(track);
+          if (this.destroyed || !this.localStream || !this.pc) {
+            track.stop();
+            return false;
+          }
           this.localStream.addTrack(track);
           this.isVideoOn = true;
           this.notifyLocalStreamUpdated(new MediaStream(this.localStream.getTracks()));
@@ -810,11 +840,17 @@ export class WebRtcCallEngine {
     let newStream: MediaStream | null = null;
     let lastError: unknown = null;
     for (const videoConstraint of attempts) {
+      if (this.destroyed) break;
       try {
         newStream = await navigator.mediaDevices.getUserMedia({
           video: videoConstraint === (attempts[attempts.length - 1]) ? true : videoConstraint,
           audio: false,
         });
+        if (this.destroyed) {
+          newStream.getTracks().forEach((t) => t.stop());
+          newStream = null;
+          return;
+        }
         if (newStream.getVideoTracks().length > 0) break;
       } catch (err) {
         lastError = err;
@@ -823,12 +859,18 @@ export class WebRtcCallEngine {
 
     const newTrack = newStream?.getVideoTracks()[0];
     if (!newTrack) {
+      this.isVideoOn = false;
+      this.notifyLocalStreamUpdated(new MediaStream(this.localStream.getTracks()));
       throw lastError instanceof Error
         ? lastError
         : new Error('Tidak dapat mengganti kamera pada perangkat ini.');
     }
 
     await ensurePortraitTrackIfNeeded(newTrack);
+    if (this.destroyed || !this.localStream || !this.pc) {
+      newTrack.stop();
+      return;
+    }
     this.facingMode =
       (newTrack.getSettings?.().facingMode as 'user' | 'environment' | undefined) || nextFacing;
     this.localStream.addTrack(newTrack);
@@ -837,12 +879,21 @@ export class WebRtcCallEngine {
       await videoSender.replaceTrack(newTrack);
     } else {
       this.pc.addTrack(newTrack, this.localStream);
-      const offer = await this.pc.createOffer();
-      await this.pc.setLocalDescription(offer);
-      await this.callbacks.onSignalOut?.({
-        kind: 'renegotiate',
-        sdp: offer.sdp,
-        mediaType: 'VIDEO',
+      const activePc = this.pc;
+      await this.enqueueSignal(async () => {
+        if (this.destroyed || !activePc) return;
+        this.makingOffer = true;
+        try {
+          const offer = await activePc.createOffer();
+          await activePc.setLocalDescription(offer);
+          await this.callbacks.onSignalOut?.({
+            kind: 'renegotiate',
+            sdp: offer.sdp,
+            mediaType: 'VIDEO',
+          });
+        } finally {
+          this.makingOffer = false;
+        }
       });
     }
 
@@ -877,6 +928,10 @@ export class WebRtcCallEngine {
     }
 
     const screen = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    if (this.destroyed || !this.pc) {
+      screen.getTracks().forEach((t) => t.stop());
+      return false;
+    }
     const screenTrack = screen.getVideoTracks()[0];
     if (!screenTrack) return false;
     this.screenStream = screen;

@@ -945,12 +945,25 @@ export const PublicCallPage: React.FC = () => {
           <>
             {/* Remote Video: Main stage by default, or tappable corner PiP when swapped */}
             <div
+              role={effectiveSwapped ? 'button' : undefined}
+              tabIndex={effectiveSwapped ? 0 : undefined}
+              aria-label={effectiveSwapped ? 'Perbesar tampilan video lawan bicara' : undefined}
               onClick={effectiveSwapped ? () => setIsSwapped(false) : undefined}
+              onKeyDown={
+                effectiveSwapped
+                  ? (e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setIsSwapped(false);
+                      }
+                    }
+                  : undefined
+              }
               className={
                 effectiveSwapped
                   ? `absolute bottom-3 right-3 z-20 ${
                       remoteIsWide ? 'w-36 sm:w-44 aspect-video' : 'w-24 sm:w-28 aspect-[3/4]'
-                    } rounded-xl overflow-hidden border border-white/25 bg-slate-900 shadow-lg cursor-pointer flex items-center justify-center`
+                    } rounded-xl overflow-hidden border border-white/25 bg-slate-900 shadow-lg cursor-pointer flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400`
                   : hasRemoteVideo
                   ? 'w-full h-full flex items-center justify-center'
                   : 'hidden'
@@ -1020,7 +1033,20 @@ export const PublicCallPage: React.FC = () => {
         {/* Local Video: Tappable corner PiP by default, or Main stage when swapped */}
         {hasLocalVideo && (
           <div
+            role={!effectiveSwapped ? 'button' : undefined}
+            tabIndex={!effectiveSwapped ? 0 : undefined}
+            aria-label={!effectiveSwapped ? 'Perbesar tampilan kamera Anda' : undefined}
             onClick={!effectiveSwapped ? () => setIsSwapped(true) : undefined}
+            onKeyDown={
+              !effectiveSwapped
+                ? (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setIsSwapped(true);
+                    }
+                  }
+                : undefined
+            }
             className={
               effectiveSwapped
                 ? 'w-full h-full flex items-center justify-center relative'
@@ -1028,7 +1054,7 @@ export const PublicCallPage: React.FC = () => {
                     isScreenSharing ? 'w-36 aspect-video' : 'w-24 aspect-[3/4]'
                   } ${
                     localIsWideDesktop ? 'sm:w-44 sm:aspect-video' : 'sm:w-28 sm:aspect-[3/4]'
-                  } rounded-xl overflow-hidden border border-white/25 bg-slate-900 shadow-lg cursor-pointer`
+                  } rounded-xl overflow-hidden border border-white/25 bg-slate-900 shadow-lg cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400`
             }
           >
             <video

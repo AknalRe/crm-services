@@ -88,6 +88,18 @@ export class MultiPeerWebRtcEngine {
     private callbacks: MultiPeerEngineCallbacks
   ) {}
 
+  public updateIceServers(iceServers: CallIceServer[]) {
+    if (!Array.isArray(iceServers) || iceServers.length === 0) return;
+    this.iceServers = iceServers;
+    for (const entry of this.peers.values()) {
+      try {
+        entry.pc.setConfiguration({ iceServers });
+      } catch {
+        // Ignore configuration errors on closing connections
+      }
+    }
+  }
+
   private activateWsRelayFallback() {
     if (this.destroyed || this.wsRelay || !this.callbacks.relayAuth) return;
 
@@ -458,11 +470,12 @@ export class MultiPeerWebRtcEngine {
       video: opts.video ? { facingMode: this.facingMode, ...dims } : false,
     };
 
+    let acquired: MediaStream;
     try {
-      this.localStream = await navigator.mediaDevices.getUserMedia(constraints);
+      acquired = await navigator.mediaDevices.getUserMedia(constraints);
     } catch (err: any) {
-      if (opts.video) {
-        this.localStream = await navigator.mediaDevices.getUserMedia({
+      if (opts.video && !this.destroyed) {
+        acquired = await navigator.mediaDevices.getUserMedia({
           audio: constraints.audio,
           video: false,
         });
@@ -476,9 +489,20 @@ export class MultiPeerWebRtcEngine {
       }
     }
 
+    if (this.destroyed) {
+      acquired.getTracks().forEach((t) => t.stop());
+      throw new Error('Panggilan telah dihentikan.');
+    }
+    this.localStream = acquired;
+
     const videoTrack = this.localStream.getVideoTracks()[0];
     if (videoTrack) {
       await ensurePortraitTrackIfNeeded(videoTrack);
+      if (this.destroyed) {
+        this.localStream.getTracks().forEach((t) => t.stop());
+        this.localStream = null;
+        throw new Error('Panggilan telah dihentikan.');
+      }
     }
 
     this.isVideoOn = this.localStream.getVideoTracks().length > 0;
@@ -704,9 +728,17 @@ export class MultiPeerWebRtcEngine {
         const camStream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: this.facingMode, ...dims },
         });
+        if (this.destroyed || !this.localStream) {
+          camStream.getTracks().forEach((t) => t.stop());
+          return false;
+        }
         const track = camStream.getVideoTracks()[0];
         if (track) {
           await ensurePortraitTrackIfNeeded(track);
+          if (this.destroyed || !this.localStream) {
+            track.stop();
+            return false;
+          }
           this.localStream.addTrack(track);
           this.isVideoOn = true;
           this.notifyLocalStreamUpdated(new MediaStream(this.localStream.getTracks()));
@@ -785,11 +817,17 @@ export class MultiPeerWebRtcEngine {
     let newStream: MediaStream | null = null;
     let lastError: unknown = null;
     for (const videoConstraint of attempts) {
+      if (this.destroyed) break;
       try {
         newStream = await navigator.mediaDevices.getUserMedia({
           video: videoConstraint === attempts[attempts.length - 1] ? true : videoConstraint,
           audio: false,
         });
+        if (this.destroyed) {
+          newStream.getTracks().forEach((t) => t.stop());
+          newStream = null;
+          return;
+        }
         if (newStream.getVideoTracks().length > 0) break;
       } catch (err) {
         lastError = err;
@@ -798,12 +836,18 @@ export class MultiPeerWebRtcEngine {
 
     const newTrack = newStream?.getVideoTracks()[0];
     if (!newTrack) {
+      this.isVideoOn = false;
+      this.notifyLocalStreamUpdated(new MediaStream(this.localStream.getTracks()));
       throw lastError instanceof Error
         ? lastError
         : new Error('Tidak dapat mengganti kamera pada perangkat ini.');
     }
 
     await ensurePortraitTrackIfNeeded(newTrack);
+    if (this.destroyed || !this.localStream) {
+      newTrack.stop();
+      return;
+    }
     this.facingMode =
       (newTrack.getSettings?.().facingMode as 'user' | 'environment' | undefined) || nextFacing;
     this.localStream.addTrack(newTrack);
@@ -859,6 +903,10 @@ export class MultiPeerWebRtcEngine {
     }
 
     const screen = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    if (this.destroyed || !this.localStream) {
+      screen.getTracks().forEach((t) => t.stop());
+      return false;
+    }
     const screenTrack = screen.getVideoTracks()[0];
     if (!screenTrack) return false;
     this.screenStream = screen;

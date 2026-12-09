@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { assertSafeExternalUrl } from './urlGuard';
 
 export interface KnowledgeBookPreset {
   id: string;
@@ -200,6 +201,17 @@ export const SKILL_PRESETS: SkillPreset[] = [
       'crm_search_knowledge',
     ],
   },
+  {
+    slug: 'ticket-resolver',
+    name: 'Penutup Tiket & Survei CSAT',
+    description:
+      'Menutup percakapan secara rapi ketika kendala atau pertanyaan pelanggan sudah selesai sekaligus mengirimkan survei kepuasan (CSAT).',
+    category: 'SUPPORT',
+    triggerHint: 'Saat pelanggan mengucapkan terima kasih, mengonfirmasi masalah sudah beres, atau menyatakan obrolan selesai.',
+    instructions:
+      '1. Pastikan terlebih dahulu dengan crm_get_chat_history bahwa tidak ada pertanyaan pelanggan yang masih menggantung.\n2. Panggil tool crm_resolve_conversation dengan ringkasan penyelesaian yang jelas dan aktifkan sendCsat bila sesuai.\n3. Sampaikan salam penutup yang hangat, sopan, dan tawarkan bantuan kembali di lain waktu.',
+    linkedTools: ['crm_resolve_conversation', 'crm_get_chat_history'],
+  },
 ];
 
 function assertPublicHttpUrl(rawUrl: string): URL {
@@ -264,7 +276,9 @@ export async function fetchPublicDocumentFromUrl(rawUrl: string): Promise<{
   isMarkdown: boolean;
 }> {
   const parsed = assertPublicHttpUrl(rawUrl);
+  await assertSafeExternalUrl(parsed.toString());
   const res = await axios.get<string>(parsed.toString(), {
+    maxRedirects: 0,
     timeout: 12000,
     maxContentLength: 1024 * 1024,
     responseType: 'text',

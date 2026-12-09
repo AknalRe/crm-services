@@ -15,6 +15,12 @@ import {
 import { licenseService } from '../services/license.service';
 
 const SESSION_COOKIE = 'crm_session';
+
+/** Atribut Secure hanya bila request datang lewat HTTPS (langsung atau via proxy). */
+function secureCookieSuffix(req: FastifyRequest): string {
+  const xfp = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  return xfp === 'https' || req.protocol === 'https' ? '; Secure' : '';
+}
 export const ALL_PERMISSIONS = [
   'dashboard',
   'dashboard.export',
@@ -794,7 +800,7 @@ export default async function authRouter(fastify: FastifyInstance) {
         .returning();
 
       const token = signSessionToken(email, secret, DEFAULT_COMPANY_ID);
-      reply.header('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`);
+      reply.header('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secureCookieSuffix(req)}`);
       const userSession = await resolveAgentRoleSession(created);
       return reply.send({
         success: true,
@@ -898,7 +904,7 @@ export default async function authRouter(fastify: FastifyInstance) {
       const token = signSessionToken(email, secret, companyId);
       reply.header(
         'Set-Cookie',
-        `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`
+        `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secureCookieSuffix(req)}`
       );
       const userSession = await resolveAgentRoleSession(agent);
       return reply.status(201).send({
@@ -943,7 +949,7 @@ export default async function authRouter(fastify: FastifyInstance) {
       }
 
       const token = signSessionToken(agent.email, secret, agent.companyId || DEFAULT_COMPANY_ID);
-      reply.header('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`);
+      reply.header('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secureCookieSuffix(req)}`);
       const userSession = await resolveAgentRoleSession(agent);
       return reply.send({
         success: true,
@@ -956,8 +962,8 @@ export default async function authRouter(fastify: FastifyInstance) {
     }
   });
 
-  fastify.post('/logout', async (_req: FastifyRequest, reply: FastifyReply) => {
-    reply.header('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  fastify.post('/logout', async (req: FastifyRequest, reply: FastifyReply) => {
+    reply.header('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureCookieSuffix(req)}`);
     return reply.send({ success: true });
   });
 

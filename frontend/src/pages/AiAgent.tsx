@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import api from '../services/api';
 import {
   AiAgentConfig,
@@ -263,6 +263,8 @@ export const AiAgent: React.FC<{ currentUser?: AuthStatus['user'] | null }> = ({
   const [testError, setTestError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [chatTurns, setChatTurns] = useState<AiSimulatorChatTurn[]>([]);
+  const simTurnSeqRef = useRef(0);
+  const simSessionRef = useRef(0);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -476,6 +478,7 @@ export const AiAgent: React.FC<{ currentUser?: AuthStatus['user'] | null }> = ({
   };
 
   const handleSaveBuiltinTools = async (nextTools: string[]) => {
+    const prevTools = config.enabledBuiltinTools;
     setConfig((prev) => ({ ...prev, enabledBuiltinTools: nextTools }));
     try {
       const saved = await api.saveAiAgentConfig({ enabledBuiltinTools: nextTools });
@@ -485,6 +488,7 @@ export const AiAgent: React.FC<{ currentUser?: AuthStatus['user'] | null }> = ({
       }));
       toast.success('Akses Tool Internal CRM diperbarui');
     } catch {
+      setConfig((prev) => ({ ...prev, enabledBuiltinTools: prevTools }));
       toast.error('Gagal menyimpan konfigurasi tool CRM');
     }
   };
@@ -503,6 +507,8 @@ export const AiAgent: React.FC<{ currentUser?: AuthStatus['user'] | null }> = ({
   };
 
   const handleChangePersonalityConfig = (patch: Partial<AiAgentConfig>) => {
+    const prevAutoReplyDm = config.autoReplyDm;
+    const prevAutoReplyComment = config.autoReplyComment;
     setConfig((prev) => ({ ...prev, ...patch }));
     // Immediately persist critical auto-reply switches so disabling takes effect without needing Save click
     if (patch.autoReplyDm !== undefined || patch.autoReplyComment !== undefined) {
@@ -519,6 +525,11 @@ export const AiAgent: React.FC<{ currentUser?: AuthStatus['user'] | null }> = ({
           }));
         })
         .catch(() => {
+          setConfig((prev) => ({
+            ...prev,
+            autoReplyDm: prevAutoReplyDm,
+            autoReplyComment: prevAutoReplyComment,
+          }));
           toast.error('Gagal menyimpan status balasan otomatis AI');
         });
     }
@@ -532,14 +543,16 @@ export const AiAgent: React.FC<{ currentUser?: AuthStatus['user'] | null }> = ({
     replyToPreview?: string | null;
     customerName: string;
   }) => {
+    if (testing) return;
     const cleanText = payload.text.trim();
     if (!cleanText && !payload.imageUrl) return;
 
+    const activeSession = simSessionRef.current;
     const nowTime = new Date().toLocaleTimeString('id-ID', {
       hour: '2-digit',
       minute: '2-digit',
     });
-    const userTurnId = `sim_msg_${chatTurns.length + 1}`;
+    const userTurnId = `sim_msg_${++simTurnSeqRef.current}`;
     const userTurn: AiSimulatorChatTurn = {
       id: userTurnId,
       role: 'user',
@@ -573,18 +586,21 @@ export const AiAgent: React.FC<{ currentUser?: AuthStatus['user'] | null }> = ({
         replyToMessageId: payload.replyToMessageId || null,
         contactName: payload.customerName,
       });
+      if (simSessionRef.current !== activeSession) {
+        return;
+      }
       setTestResult(res);
 
       const aiTurn: AiSimulatorChatTurn = {
-        id: `sim_msg_${chatTurns.length + 2}`,
+        id: `sim_msg_${++simTurnSeqRef.current}`,
         role: 'assistant',
         content: res.reply || '(Tidak ada teks balasan)',
         timestamp: new Date().toLocaleTimeString('id-ID', {
           hour: '2-digit',
           minute: '2-digit',
         }),
-        replyToMessageId: res.replyToMessageId || payload.replyToMessageId || null,
-        replyToPreview: res.replyToPreview || payload.replyToPreview || null,
+        replyToMessageId: res.replyToMessageId || null,
+        replyToPreview: res.replyToPreview || null,
         resultMeta: {
           source: res.source,
           providerLabel: res.providerLabel,
@@ -597,13 +613,16 @@ export const AiAgent: React.FC<{ currentUser?: AuthStatus['user'] | null }> = ({
       };
       setChatTurns((prev) => [...prev, aiTurn]);
     } catch (err: any) {
+      if (simSessionRef.current !== activeSession) {
+        return;
+      }
       const attempts = err.response?.data?.data?.attempts;
       const msg = err.response?.data?.error || 'Gagal menguji balasan AI';
       setTestError(msg);
       toast.error(msg);
 
       const errTurn: AiSimulatorChatTurn = {
-        id: `sim_msg_${chatTurns.length + 2}`,
+        id: `sim_msg_${++simTurnSeqRef.current}`,
         role: 'assistant',
         content: `Gagal memproses balasan: ${msg}`,
         timestamp: new Date().toLocaleTimeString('id-ID', {
@@ -622,12 +641,15 @@ export const AiAgent: React.FC<{ currentUser?: AuthStatus['user'] | null }> = ({
       };
       setChatTurns((prev) => [...prev, errTurn]);
     } finally {
-      setTesting(false);
+      if (simSessionRef.current === activeSession) {
+        setTesting(false);
+      }
     }
   };
 
   const handleTest = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (testing) return;
     if (!testMessage.trim()) return;
     const text = testMessage.trim();
     setTestMessage('');
@@ -638,6 +660,8 @@ export const AiAgent: React.FC<{ currentUser?: AuthStatus['user'] | null }> = ({
   };
 
   const handleClearChat = () => {
+    simSessionRef.current += 1;
+    setTesting(false);
     setChatTurns([]);
     setTestResult(null);
     setTestError(null);
@@ -653,7 +677,11 @@ export const AiAgent: React.FC<{ currentUser?: AuthStatus['user'] | null }> = ({
     (config.enabledBuiltinTools?.length || 0) +
     mcpServers
       .filter((s) => s.isActive)
-      .reduce((acc, s) => acc + (s.cachedTools?.length || 0), 0);
+      .reduce((acc, s) => {
+        const disabled = new Set(s.disabledTools || []);
+        const count = (s.cachedTools || []).filter((t) => !disabled.has(t.name)).length;
+        return acc + count;
+      }, 0);
 
   return (
     <div className="space-y-4">
@@ -796,18 +824,19 @@ export const AiAgent: React.FC<{ currentUser?: AuthStatus['user'] | null }> = ({
       )}
 
       {activeTab === 'knowledge' && (
-        <fieldset disabled={!canEdit} className="min-w-0">
+        <div className="min-w-0">
           <AiKnowledgeBooksPanel
             books={books}
             bookPresets={bookPresets}
             knowledge={knowledge}
             onRefreshKnowledge={refreshKnowledgeOnly}
+            readOnly={!canEdit}
           />
-        </fieldset>
+        </div>
       )}
 
       {activeTab === 'skills-mcp' && (
-        <fieldset disabled={!canEdit} className="min-w-0">
+        <div className="min-w-0">
           <AiSkillsMcpPanel
             config={config}
             skills={skills}
@@ -816,8 +845,9 @@ export const AiAgent: React.FC<{ currentUser?: AuthStatus['user'] | null }> = ({
             mcpServers={mcpServers}
             onRefreshSkillsAndMcp={refreshSkillsAndMcpOnly}
             onSaveBuiltinTools={handleSaveBuiltinTools}
+            readOnly={!canEdit}
           />
-        </fieldset>
+        </div>
       )}
 
       {activeTab === 'simulator' && (

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, AlertCircle, Info, AlertTriangle, X } from 'lucide-react';
 
 export type ToastVariant = 'success' | 'error' | 'info' | 'warning';
@@ -40,29 +40,47 @@ const VARIANT_STYLES: Record<ToastVariant, { icon: React.ReactNode; border: stri
 
 export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const timersRef = useRef<Map<string, number>>(new Map());
 
   const dismiss = useCallback((id: string) => {
+    const timer = timersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      timersRef.current.delete(id);
+    }
     setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+      timers.clear();
+    };
   }, []);
 
   const showToast = useCallback(
     (message: string, variant: ToastVariant = 'info') => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       setToasts((prev) => [...prev.slice(-4), { id, message, variant }]);
-      window.setTimeout(() => {
+      const timerId = window.setTimeout(() => {
+        timersRef.current.delete(id);
         dismiss(id);
       }, 4500);
+      timersRef.current.set(id, timerId);
     },
     [dismiss]
   );
 
-  const value: ToastContextValue = {
-    showToast,
-    success: useCallback((msg: string) => showToast(msg, 'success'), [showToast]),
-    error: useCallback((msg: string) => showToast(msg, 'error'), [showToast]),
-    info: useCallback((msg: string) => showToast(msg, 'info'), [showToast]),
-    warning: useCallback((msg: string) => showToast(msg, 'warning'), [showToast]),
-  };
+  const success = useCallback((msg: string) => showToast(msg, 'success'), [showToast]);
+  const error = useCallback((msg: string) => showToast(msg, 'error'), [showToast]);
+  const info = useCallback((msg: string) => showToast(msg, 'info'), [showToast]);
+  const warning = useCallback((msg: string) => showToast(msg, 'warning'), [showToast]);
+
+  const value = useMemo<ToastContextValue>(
+    () => ({ showToast, success, error, info, warning }),
+    [showToast, success, error, info, warning]
+  );
 
   return (
     <ToastContext.Provider value={value}>

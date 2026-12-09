@@ -22,6 +22,7 @@ interface AiSkillsMcpPanelProps {
   mcpServers: AiMcpServer[];
   onRefreshSkillsAndMcp: () => Promise<void>;
   onSaveBuiltinTools: (nextTools: string[]) => Promise<void>;
+  readOnly?: boolean;
 }
 
 export const AiSkillsMcpPanel: React.FC<AiSkillsMcpPanelProps> = ({
@@ -32,6 +33,7 @@ export const AiSkillsMcpPanel: React.FC<AiSkillsMcpPanelProps> = ({
   mcpServers,
   onRefreshSkillsAndMcp,
   onSaveBuiltinTools,
+  readOnly = false,
 }) => {
   const toast = useToast();
   const [skillMode, setSkillMode] = useState<'NONE' | 'CATALOG' | 'CUSTOM' | 'MARKDOWN'>('NONE');
@@ -334,52 +336,54 @@ export const AiSkillsMcpPanel: React.FC<AiSkillsMcpPanelProps> = ({
                 Install paket skill siap pakai, impor file <code className="font-mono">SKILL.md</code>, atau buat SOP khusus untuk Agent AI.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                type="button"
-                variant={skillMode === 'CATALOG' ? 'primary' : 'secondary'}
-                size="sm"
-                onClick={() => {
-                  setEditingSkillId(null);
-                  setSkillMode((m) => (m === 'CATALOG' ? 'NONE' : 'CATALOG'));
-                }}
-              >
-                Install Skill ({skillPresets.length})
-              </Button>
-              <Button
-                type="button"
-                variant={skillMode === 'MARKDOWN' ? 'primary' : 'secondary'}
-                size="sm"
-                onClick={() => {
-                  setEditingSkillId(null);
-                  setSkillMode((m) => (m === 'MARKDOWN' ? 'NONE' : 'MARKDOWN'));
-                }}
-              >
-                SKILL.md / URL
-              </Button>
-              <Button
-                type="button"
-                variant={skillMode === 'CUSTOM' && !editingSkillId ? 'primary' : 'secondary'}
-                size="sm"
-                onClick={() => {
-                  if (skillMode === 'CUSTOM') resetSkillForm();
-                  else {
+            {!readOnly && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant={skillMode === 'CATALOG' ? 'primary' : 'secondary'}
+                  size="sm"
+                  onClick={() => {
                     setEditingSkillId(null);
-                    setSkillName('');
-                    setSkillDesc('');
-                    setSkillTrigger('');
-                    setSkillInstructions('');
-                    setSkillTools([]);
-                    setSkillMode('CUSTOM');
-                  }
-                }}
-              >
-                Tambah Kustom
-              </Button>
-            </div>
+                    setSkillMode((m) => (m === 'CATALOG' ? 'NONE' : 'CATALOG'));
+                  }}
+                >
+                  Install Skill ({skillPresets.length})
+                </Button>
+                <Button
+                  type="button"
+                  variant={skillMode === 'MARKDOWN' ? 'primary' : 'secondary'}
+                  size="sm"
+                  onClick={() => {
+                    setEditingSkillId(null);
+                    setSkillMode((m) => (m === 'MARKDOWN' ? 'NONE' : 'MARKDOWN'));
+                  }}
+                >
+                  SKILL.md / URL
+                </Button>
+                <Button
+                  type="button"
+                  variant={skillMode === 'CUSTOM' && !editingSkillId ? 'primary' : 'secondary'}
+                  size="sm"
+                  onClick={() => {
+                    if (skillMode === 'CUSTOM') resetSkillForm();
+                    else {
+                      setEditingSkillId(null);
+                      setSkillName('');
+                      setSkillDesc('');
+                      setSkillTrigger('');
+                      setSkillInstructions('');
+                      setSkillTools([]);
+                      setSkillMode('CUSTOM');
+                    }
+                  }}
+                >
+                  Tambah Kustom
+                </Button>
+              </div>
+            )}
           </div>
 
-          {skillMode === 'CATALOG' && (
+          {!readOnly && skillMode === 'CATALOG' && (
             <div className="rounded-md border border-gray-200 bg-gray-50/70 p-3 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-gray-900">Katalog Skill Siap Install</span>
@@ -587,35 +591,38 @@ export const AiSkillsMcpPanel: React.FC<AiSkillsMcpPanelProps> = ({
                         </p>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        disabled={busyKey === `toggle-skill:${skill.id}`}
-                        onClick={() => void handleToggleSkillActive(skill)}
-                        className={`px-2 py-0.5 rounded text-[10px] font-medium border ${
-                          skill.isActive
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-gray-100 text-gray-600 border-gray-200'
-                        }`}
-                      >
-                        {skill.isActive ? 'Aktif' : 'Nonaktif'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => startEditSkill(skill)}
-                        className="px-2 py-0.5 rounded text-[10px] font-medium border border-gray-200 text-gray-700 hover:bg-gray-50"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteSkillTarget(skill)}
-                        className="p-1 text-gray-400 hover:text-rose-600 rounded"
-                        title="Hapus Skill"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    {!readOnly && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busyKey === `toggle-skill:${skill.id}`}
+                          onClick={() => void handleToggleSkillActive(skill)}
+                          className={`px-2 py-0.5 rounded text-[11px] font-medium border ${
+                            skill.isActive
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-gray-100 text-gray-600 border-gray-200'
+                          }`}
+                        >
+                          {skill.isActive ? 'Aktif' : 'Nonaktif'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startEditSkill(skill)}
+                          className="px-2 py-0.5 rounded text-[11px] font-medium border border-gray-200 text-gray-700 hover:bg-gray-50"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteSkillTarget(skill)}
+                          className="p-1.5 text-gray-500 hover:text-rose-600 rounded"
+                          aria-label={`Hapus skill ${skill.name}`}
+                          title="Hapus Skill"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                   <p className="text-[11px] text-gray-700 bg-gray-50 rounded border border-gray-100 px-2.5 py-1.5 whitespace-pre-wrap">
                     {skill.instructions}
@@ -639,7 +646,7 @@ export const AiSkillsMcpPanel: React.FC<AiSkillsMcpPanelProps> = ({
                 Izinkan model AI membaca riwayat WhatsApp, memeriksa foto pelanggan, mengutip/reply pesan, mengirim foto produk dari Galeri, mencatat profil, hingga eskalasi agen.
               </p>
             </div>
-            {builtinTools.length > 0 && (
+            {!readOnly && builtinTools.length > 0 && (
               <div className="flex items-center gap-1.5">
                 <Button
                   type="button"
@@ -666,10 +673,13 @@ export const AiSkillsMcpPanel: React.FC<AiSkillsMcpPanelProps> = ({
               return (
                 <label
                   key={tool.name}
-                  className="flex items-start gap-2.5 p-2.5 rounded-md border border-gray-200 hover:bg-gray-50 cursor-pointer"
+                  className={`flex items-start gap-2.5 p-2.5 rounded-md border border-gray-200 ${
+                    readOnly ? 'bg-gray-50/50 cursor-default' : 'hover:bg-gray-50 cursor-pointer'
+                  }`}
                 >
                   <input
                     type="checkbox"
+                    disabled={readOnly}
                     checked={checked}
                     onChange={() => void handleToggleBuiltinTool(tool.name)}
                     className="mt-0.5"
@@ -677,7 +687,7 @@ export const AiSkillsMcpPanel: React.FC<AiSkillsMcpPanelProps> = ({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs font-semibold text-gray-900">{tool.label}</span>
-                      <code className="text-[10px] font-mono text-gray-500">{tool.name}</code>
+                      <code className="text-[11px] font-mono text-gray-500">{tool.name}</code>
                     </div>
                     <p className="text-[11px] text-gray-600 mt-0.5">{tool.description}</p>
                   </div>
@@ -697,27 +707,29 @@ export const AiSkillsMcpPanel: React.FC<AiSkillsMcpPanelProps> = ({
                 Hubungkan server Model Context Protocol (Streamable HTTP / JSON-RPC) seperti MCP Reneo Panel atau server MCP bisnis Anda.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={applyReneoMcpTemplate}
-              >
-                Template MCP Reneo
-              </Button>
-              <Button
-                type="button"
-                variant={showMcpForm ? 'primary' : 'secondary'}
-                size="sm"
-                onClick={() => setShowMcpForm((v) => !v)}
-              >
-                Tambah Server MCP
-              </Button>
-            </div>
+            {!readOnly && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={applyReneoMcpTemplate}
+                >
+                  Template MCP Reneo
+                </Button>
+                <Button
+                  type="button"
+                  variant={showMcpForm ? 'primary' : 'secondary'}
+                  size="sm"
+                  onClick={() => setShowMcpForm((v) => !v)}
+                >
+                  Tambah Server MCP
+                </Button>
+              </div>
+            )}
           </div>
 
-          {showMcpForm && (
+          {!readOnly && showMcpForm && (
             <form
               onSubmit={handleSaveMcpServer}
               className="rounded-md border border-gray-200 bg-gray-50/70 p-3.5 space-y-2.5"
@@ -843,11 +855,11 @@ export const AiSkillsMcpPanel: React.FC<AiSkillsMcpPanelProps> = ({
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-xs font-semibold text-gray-900">{srv.name}</span>
-                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-mono font-semibold">
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[11px] font-mono font-semibold">
                             {enabledCount}/{srv.cachedTools.length} tool aktif
                           </span>
                           {srv.hasAuthToken && (
-                            <span className="text-[10px] font-mono text-gray-500">
+                            <span className="text-[11px] font-mono text-gray-500">
                               Auth: {srv.authType} ({srv.authTokenPreview})
                             </span>
                           )}
@@ -860,37 +872,40 @@ export const AiSkillsMcpPanel: React.FC<AiSkillsMcpPanelProps> = ({
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5 shrink-0 self-end sm:self-auto">
-                        <button
-                          type="button"
-                          disabled={busyKey === `toggle-mcp:${srv.id}`}
-                          onClick={() => void handleToggleMcpServer(srv)}
-                          className={`px-2 py-0.5 rounded text-[10px] font-medium border ${
-                            srv.isActive
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                              : 'bg-gray-100 text-gray-600 border-gray-200'
-                          }`}
-                        >
-                          {srv.isActive ? 'Aktif' : 'Nonaktif'}
-                        </button>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          isLoading={busyKey === `discover:${srv.id}`}
-                          onClick={() => void handleDiscoverMcp(srv.id)}
-                        >
-                          Sinkron Tool
-                        </Button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteMcpTarget(srv)}
-                          title="Hapus Server MCP"
-                          className="p-1 text-gray-400 hover:text-rose-600 rounded"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      {!readOnly && (
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0 self-end sm:self-auto">
+                          <button
+                            type="button"
+                            disabled={busyKey === `toggle-mcp:${srv.id}`}
+                            onClick={() => void handleToggleMcpServer(srv)}
+                            className={`px-2 py-0.5 rounded text-[11px] font-medium border ${
+                              srv.isActive
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-gray-100 text-gray-600 border-gray-200'
+                            }`}
+                          >
+                            {srv.isActive ? 'Aktif' : 'Nonaktif'}
+                          </button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            isLoading={busyKey === `discover:${srv.id}`}
+                            onClick={() => void handleDiscoverMcp(srv.id)}
+                          >
+                            Sinkron Tool
+                          </Button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteMcpTarget(srv)}
+                            aria-label={`Hapus server MCP ${srv.name}`}
+                            title="Hapus Server MCP"
+                            className="p-1.5 text-gray-500 hover:text-rose-600 rounded"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     {srv.lastError && (
@@ -906,10 +921,13 @@ export const AiSkillsMcpPanel: React.FC<AiSkillsMcpPanelProps> = ({
                           return (
                             <label
                               key={tool.name}
-                              className="flex items-start gap-2 text-[11px] cursor-pointer"
+                              className={`flex items-start gap-2 text-[11px] ${
+                                readOnly ? 'cursor-default' : 'cursor-pointer'
+                              }`}
                             >
                               <input
                                 type="checkbox"
+                                disabled={readOnly}
                                 checked={isEnabled}
                                 onChange={() => void handleToggleMcpTool(srv, tool.name)}
                                 className="mt-0.5"

@@ -198,60 +198,72 @@ export class CallSessionRecorder {
       recorderOpts.audioBitsPerSecond = 64_000;
     }
 
-    const recorder = new MediaRecorder(recordStream, recorderOpts);
-    this.mediaRecorder = recorder;
-    this.startedAt = Date.now();
+    try {
+      const recorder = new MediaRecorder(recordStream, recorderOpts);
+      this.mediaRecorder = recorder;
+      this.startedAt = Date.now();
 
-    recorder.ondataavailable = (ev) => {
-      if (ev.data && ev.data.size > 0) {
-        this.chunks.push(ev.data);
-        this.totalBytes += ev.data.size;
-        if (this.totalBytes >= MAX_RECORDING_BYTES && !this.maxSizeTriggered) {
-          this.maxSizeTriggered = true;
-          opts.onMaxSizeReached?.();
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          this.chunks.push(ev.data);
+          this.totalBytes += ev.data.size;
+          if (this.totalBytes >= MAX_RECORDING_BYTES && !this.maxSizeTriggered) {
+            this.maxSizeTriggered = true;
+            opts.onMaxSizeReached?.();
+          }
         }
-      }
-    };
+      };
 
-    recorder.onstop = () => {
-      const finalMime =
-        (recorder.mimeType || mimeType || (this.mode === 'video' ? 'video/webm' : 'audio/webm'))
-          .split(';')[0]
-          .trim() || (this.mode === 'video' ? 'video/webm' : 'audio/webm');
-      const durationSec = Math.max(1, Math.round((Date.now() - this.startedAt) / 1000));
-      const blob = new Blob(this.chunks, { type: finalMime });
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      const ext = finalMime.includes('mp4')
-        ? '.mp4'
-        : finalMime.includes('ogg')
-        ? '.ogg'
-        : this.mode === 'video'
-        ? '.webm'
-        : '.weba';
-      const fileName = `rekaman-${this.mode === 'video' ? 'vc' : 'telepon'}-${stamp}${ext}`;
+      recorder.onerror = () => {
+        this.cleanupInternals();
+        this.resolveStop?.(null);
+        this.resolveStop = null;
+        this.stopPromise = null;
+      };
 
-      const result: RecordedCallResult | null =
-        blob.size > 0
-          ? {
-              blob,
-              mimeType: finalMime,
-              mediaKind: this.mode,
-              durationSec,
-              fileName,
-            }
-          : null;
+      recorder.onstop = () => {
+        const finalMime =
+          (recorder.mimeType || mimeType || (this.mode === 'video' ? 'video/webm' : 'audio/webm'))
+            .split(';')[0]
+            .trim() || (this.mode === 'video' ? 'video/webm' : 'audio/webm');
+        const durationSec = Math.max(1, Math.round((Date.now() - this.startedAt) / 1000));
+        const blob = new Blob(this.chunks, { type: finalMime });
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const ext = finalMime.includes('mp4')
+          ? '.mp4'
+          : finalMime.includes('ogg')
+          ? '.ogg'
+          : this.mode === 'video'
+          ? '.webm'
+          : '.weba';
+        const fileName = `rekaman-${this.mode === 'video' ? 'vc' : 'telepon'}-${stamp}${ext}`;
 
+        const result: RecordedCallResult | null =
+          blob.size > 0
+            ? {
+                blob,
+                mimeType: finalMime,
+                mediaKind: this.mode,
+                durationSec,
+                fileName,
+              }
+            : null;
+
+        this.cleanupInternals();
+        this.resolveStop?.(result);
+        this.resolveStop = null;
+        this.stopPromise = null;
+      };
+
+      this.elapsedTimer = setInterval(() => {
+        opts.onElapsedChange?.(Math.max(0, Math.floor((Date.now() - this.startedAt) / 1000)));
+      }, 500);
+
+      recorder.start(1000);
+    } catch (err) {
       this.cleanupInternals();
-      this.resolveStop?.(result);
-      this.resolveStop = null;
-      this.stopPromise = null;
-    };
-
-    this.elapsedTimer = setInterval(() => {
-      opts.onElapsedChange?.(Math.max(0, Math.floor((Date.now() - this.startedAt) / 1000)));
-    }, 500);
-
-    recorder.start(1000);
+      throw err;
+    }
   }
 
   public updateSources(sources: {

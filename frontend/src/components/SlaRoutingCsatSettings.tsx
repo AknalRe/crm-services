@@ -733,7 +733,7 @@ export const SlaRoutingCsatSettings: React.FC<SlaRoutingCsatSettingsProps> = ({
                     >
                       <span>{prof.name}</span>
                       <span
-                        className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
                           isSelected ? 'bg-indigo-500 text-white' : 'bg-gray-100 text-gray-600'
                         }`}
                       >

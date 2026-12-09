@@ -234,6 +234,8 @@ export const MediaLibraryPickerModal: React.FC<MediaLibraryPickerModalProps> = (
               <button
                 type="button"
                 onClick={() => setSearch('')}
+                aria-label="Hapus pencarian media"
+                title="Hapus pencarian"
                 className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
               >
                 <X className="w-3.5 h-3.5" />
@@ -251,7 +253,7 @@ export const MediaLibraryPickerModal: React.FC<MediaLibraryPickerModalProps> = (
                     onClick={() => setFilterKind(kt.id)}
                     className={`px-2 py-1 rounded transition-colors cursor-pointer ${
                       filterKind === kt.id
-                        ? 'bg-white text-indigo-700 shadow-2xs font-semibold'
+                        ? 'bg-white text-indigo-700 shadow-sm font-semibold'
                         : 'text-gray-600 hover:text-gray-900'
                     }`}
                   >
@@ -338,13 +340,13 @@ export const MediaLibraryPickerModal: React.FC<MediaLibraryPickerModalProps> = (
                       ) : (
                         <div className="flex flex-col items-center gap-1">
                           <FileText className="w-7 h-7 text-amber-600" />
-                          <span className="text-[9px] font-mono font-bold uppercase px-1.5 py-0.2 rounded bg-white border border-gray-200 text-gray-700">
+                          <span className="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-white border border-gray-200 text-gray-700">
                             {extLabel}
                           </span>
                         </div>
                       )}
                       {item.label && (
-                        <span className="absolute top-1 left-1 px-1.5 py-0.2 rounded text-[9px] font-semibold bg-white/95 text-gray-800 border border-gray-200 truncate max-w-[75%]">
+                        <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded text-[9px] font-semibold bg-white/95 text-gray-800 border border-gray-200 truncate max-w-[75%]">
                           {item.label}
                         </span>
                       )}

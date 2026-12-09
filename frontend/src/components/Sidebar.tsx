@@ -52,7 +52,7 @@ import { useToast } from './ui/ToastProvider';
 
 interface SidebarProps {
   currentTab: string;
-  setCurrentTab: (tab: string) => void;
+  setCurrentTab: (tab: string, sectionOverride?: SettingsSection) => void;
   settingsSection?: SettingsSection;
   onSelectSettingsSection?: (section: SettingsSection) => void;
   licenseInfo?: LicenseInfo | null;
@@ -400,8 +400,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const handleOpenSettingsSub = (section: SettingsSection) => {
-    setCurrentTab('settings');
-    onSelectSettingsSection?.(section);
+    setCurrentTab('settings', section);
     onClose?.();
   };
 
@@ -434,7 +433,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="lg:hidden p-1 text-gray-400 hover:text-white rounded"
+              className="lg:hidden h-9 w-9 inline-flex items-center justify-center text-gray-400 hover:text-white rounded-md"
               aria-label="Tutup Menu"
             >
               <X className="w-4 h-4" />
@@ -536,7 +535,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             type="button"
                             disabled={Boolean(switchingWorkspaceId)}
                             onClick={() => void handleSwitchWorkspace(ws.id)}
-                            className="min-w-0 flex-1 text-left focus-visible:outline-none"
+                            className="min-w-0 flex-1 text-left rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                             title={`${ws.name} (${statusText})`}
                           >
                             <div className="text-xs font-medium truncate leading-snug">

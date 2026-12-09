@@ -469,7 +469,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({ currentUser, onUseIn
       </div>
 
       {/* Storage Summary & Filter Bar */}
-      <div className="bg-white rounded-lg border border-gray-200 p-3 sm:p-4 space-y-3 shadow-2xs">
+      <div className="bg-white rounded-lg border border-gray-200 p-3 sm:p-4 space-y-3 shadow-sm">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600">
             <span>Penyimpanan Terpakai:</span>
@@ -506,6 +506,8 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({ currentUser, onUseIn
                   setSearchTerm('');
                   setPage(1);
                 }}
+                aria-label="Hapus pencarian media"
+                title="Hapus pencarian"
                 className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
               >
                 <X className="w-3.5 h-3.5" />
@@ -536,7 +538,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({ currentUser, onUseIn
                 }}
                 className={`px-2.5 py-1 rounded transition-colors ${
                   filterKind === t.id
-                    ? 'bg-white text-indigo-700 shadow-2xs font-semibold'
+                    ? 'bg-white text-indigo-700 shadow-sm font-semibold'
                     : 'text-gray-600 hover:text-gray-900'
                 }`}
               >
@@ -696,7 +698,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({ currentUser, onUseIn
       </div>
 
       {/* Scrollable Media Grid + Pagination Container */}
-      <div className="bg-white rounded-lg border border-gray-200 shadow-2xs overflow-hidden flex flex-col">
+      <div className="bg-white rounded-lg border border-gray-200 shadow-sm overflow-hidden flex flex-col">
         <div
           ref={gridScrollRef}
           className="p-3.5 sm:p-5 max-h-[calc(100vh-300px)] min-h-[300px] overflow-y-auto"
@@ -768,7 +770,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({ currentUser, onUseIn
                       {/* Channel & Session Pill */}
                       <div className="absolute top-1.5 left-1.5 max-w-[76%]">
                         <span
-                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border shadow-2xs backdrop-blur-xs truncate ${badgeMeta.cls}`}
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border shadow-sm backdrop-blur-sm truncate ${badgeMeta.cls}`}
                           title={displayLabel}
                         >
                           <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${badgeMeta.dot}`} />
@@ -785,7 +787,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({ currentUser, onUseIn
                             e.stopPropagation();
                             toggleSelectFile(item.filename);
                           }}
-                          className={`absolute top-1.5 right-1.5 w-6 h-6 rounded-md border flex items-center justify-center shadow-xs transition-opacity ${
+                          className={`absolute top-1.5 right-1.5 w-6 h-6 rounded-md border flex items-center justify-center shadow-sm transition-opacity ${
                             isSelected
                               ? 'bg-indigo-600 border-indigo-600 text-white opacity-100'
                               : 'bg-white/95 border-gray-300 text-transparent opacity-85 sm:opacity-0 sm:group-hover:opacity-100 hover:border-indigo-500'
@@ -798,7 +800,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({ currentUser, onUseIn
                       {/* Source Indicator */}
                       {item.source && (
                         <div className="absolute bottom-1.5 right-1.5">
-                          <span className="px-1.5 py-0.2 rounded text-[9px] font-mono font-medium bg-black/60 text-white backdrop-blur-xs">
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-medium bg-black/60 text-white backdrop-blur-sm">
                             {item.source === 'INBOUND'
                               ? 'Masuk'
                               : item.source === 'OUTBOUND'
@@ -842,10 +844,11 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({ currentUser, onUseIn
                           <button
                             type="button"
                             onClick={() => {
-                              navigator.clipboard.writeText(item.url);
+                              navigator.clipboard?.writeText?.(item.url)?.catch(() => {});
                               toast.success('URL media disalin');
                             }}
                             title="Salin tautan media"
+                            aria-label={`Salin tautan ${item.originalFileName || item.filename}`}
                             className="p-1 rounded text-gray-600 hover:text-indigo-600 hover:bg-indigo-50 border border-gray-200 transition-colors cursor-pointer"
                           >
                             <Copy className="w-3.5 h-3.5" />
@@ -854,6 +857,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({ currentUser, onUseIn
                             type="button"
                             onClick={() => setSelectedPreview(item)}
                             title="Pratinjau media"
+                            aria-label={`Pratinjau ${item.originalFileName || item.filename}`}
                             className="p-1 rounded text-gray-600 hover:text-indigo-600 hover:bg-indigo-50 border border-gray-200 transition-colors cursor-pointer"
                           >
                             <Eye className="w-3.5 h-3.5" />
@@ -876,6 +880,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({ currentUser, onUseIn
                             onClick={() => setDeleteTarget(item)}
                             className="p-1 rounded text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                             title="Hapus berkas dari galeri"
+                            aria-label={`Hapus ${item.originalFileName || item.filename}`}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -943,6 +948,8 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({ currentUser, onUseIn
                   <button
                     type="button"
                     onClick={() => setSelectedPreview(null)}
+                    aria-label="Tutup pratinjau media"
+                    title="Tutup"
                     className="p-1.5 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors cursor-pointer"
                   >
                     <X className="w-4 h-4" />
@@ -962,7 +969,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({ currentUser, onUseIn
                       className="max-h-[65vh] max-w-full rounded"
                     />
                   ) : selectedPreview.mediaKind === 'audio' ? (
-                    <div className="w-full max-w-md bg-white rounded-xl border border-gray-200 shadow-2xs p-6 text-center space-y-4">
+                    <div className="w-full max-w-md bg-white rounded-xl border border-gray-200 shadow-sm p-6 text-center space-y-4">
                       <Music className="w-12 h-12 mx-auto text-emerald-600" />
                       <div className="text-xs font-mono text-gray-800 break-all">
                         {selectedPreview.originalFileName || selectedPreview.filename}
@@ -995,7 +1002,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({ currentUser, onUseIn
                         </div>
                       </object>
                     ) : (
-                      <div className="bg-white rounded-xl border border-gray-200 shadow-2xs p-6 text-center space-y-3 max-w-md w-full">
+                      <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 text-center space-y-3 max-w-md w-full">
                         <FileText className="w-12 h-12 mx-auto text-amber-600" />
                         <div className="text-sm font-semibold text-gray-900 break-all">
                           {selectedPreview.originalFileName || selectedPreview.filename}
@@ -1017,7 +1024,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({ currentUser, onUseIn
                     <img
                       src={previewSrc}
                       alt={selectedPreview.filename}
-                      className="max-h-[65vh] max-w-full object-contain rounded shadow-xs bg-white"
+                      className="max-h-[65vh] max-w-full object-contain rounded shadow-sm bg-white"
                     />
                   )}
                 </div>
@@ -1067,7 +1074,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({ currentUser, onUseIn
       {/* Single Delete Confirmation Dialog */}
       {deleteTarget && (
         <div
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setDeleteTarget(null)}
         >
           <div
@@ -1100,7 +1107,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({ currentUser, onUseIn
       {/* Confirm Selected Files Bulk Delete Dialog */}
       {confirmSelectedDeleteOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => !bulkDeletingSelected && setConfirmSelectedDeleteOpen(false)}
         >
           <div
@@ -1141,7 +1148,7 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({ currentUser, onUseIn
       {/* Bulk Delete by Criteria Modal */}
       {criteriaModalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => !bulkDeletingCriteria && setCriteriaModalOpen(false)}
         >
           <div
@@ -1157,6 +1164,8 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({ currentUser, onUseIn
                 type="button"
                 disabled={bulkDeletingCriteria}
                 onClick={() => setCriteriaModalOpen(false)}
+                aria-label="Tutup dialog hapus media berdasarkan kriteria"
+                title="Tutup"
                 className="p-1 rounded text-gray-400 hover:text-gray-600 hover:bg-gray-100"
               >
                 <X className="w-4 h-4" />

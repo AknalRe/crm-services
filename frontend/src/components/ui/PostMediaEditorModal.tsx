@@ -779,6 +779,7 @@ export const PostMediaEditorModal: React.FC<PostMediaEditorModalProps> = ({
                       }}
                       className="p-1 rounded border border-slate-200 bg-white text-slate-500 hover:text-slate-700"
                       title="Reset zoom & posisi"
+                      aria-label="Reset zoom dan posisi gambar"
                     >
                       <RotateCcw className="w-3 h-3" />
                     </button>
@@ -794,6 +795,8 @@ export const PostMediaEditorModal: React.FC<PostMediaEditorModalProps> = ({
                       key={hex}
                       type="button"
                       onClick={() => setBgColor(hex)}
+                      aria-label={`Pilih warna latar kanvas ${hex}`}
+                      title={`Warna latar ${hex}`}
                       style={{ backgroundColor: hex }}
                       className={`w-5 h-5 rounded-full border-2 ${
                         bgColor === hex ? 'border-indigo-600 scale-110' : 'border-slate-300'
@@ -802,6 +805,7 @@ export const PostMediaEditorModal: React.FC<PostMediaEditorModalProps> = ({
                   ))}
                   <input
                     type="color"
+                    aria-label="Pilih warna latar kanvas kustom"
                     value={bgColor}
                     onChange={(e) => setBgColor(e.target.value)}
                     className="w-6 h-5 p-0 border border-slate-300 rounded cursor-pointer"
@@ -845,6 +849,8 @@ export const PostMediaEditorModal: React.FC<PostMediaEditorModalProps> = ({
                       key={hex}
                       type="button"
                       onClick={() => setBrushColor(hex)}
+                      aria-label={`Pilih warna kuas ${hex}`}
+                      title={`Warna kuas ${hex}`}
                       style={{ backgroundColor: hex }}
                       className={`w-5 h-5 rounded-full border-2 ${
                         brushColor === hex ? 'border-indigo-600 scale-110' : 'border-slate-300'
@@ -853,6 +859,7 @@ export const PostMediaEditorModal: React.FC<PostMediaEditorModalProps> = ({
                   ))}
                   <input
                     type="color"
+                    aria-label="Pilih warna kuas kustom"
                     value={brushColor}
                     onChange={(e) => setBrushColor(e.target.value)}
                     className="w-6 h-5 p-0 border border-slate-300 rounded cursor-pointer"
@@ -956,6 +963,8 @@ export const PostMediaEditorModal: React.FC<PostMediaEditorModalProps> = ({
                           key={hex}
                           type="button"
                           onClick={() => updateSelectedText({ color: hex })}
+                          aria-label={`Pilih warna teks ${hex}`}
+                          title={`Warna ${hex}`}
                           style={{ backgroundColor: hex }}
                           className={`w-4 h-4 rounded-full border ${
                             selectedLayer.color === hex
@@ -966,6 +975,7 @@ export const PostMediaEditorModal: React.FC<PostMediaEditorModalProps> = ({
                       ))}
                       <input
                         type="color"
+                        aria-label="Warna teks kustom"
                         value={selectedLayer.color}
                         onChange={(e) => updateSelectedText({ color: e.target.value })}
                         className="w-5 h-4 p-0 border border-slate-300 rounded cursor-pointer"
@@ -974,9 +984,9 @@ export const PostMediaEditorModal: React.FC<PostMediaEditorModalProps> = ({
                     <div className="flex items-center gap-1">
                       {(
                         [
-                          { id: 'left', icon: AlignLeft },
-                          { id: 'center', icon: AlignCenter },
-                          { id: 'right', icon: AlignRight },
+                          { id: 'left', label: 'Rata kiri', icon: AlignLeft },
+                          { id: 'center', label: 'Rata tengah', icon: AlignCenter },
+                          { id: 'right', label: 'Rata kanan', icon: AlignRight },
                         ] as const
                       ).map((al) => {
                         const Icon = al.icon;
@@ -984,6 +994,8 @@ export const PostMediaEditorModal: React.FC<PostMediaEditorModalProps> = ({
                           <button
                             key={al.id}
                             type="button"
+                            aria-label={al.label}
+                            title={al.label}
                             onClick={() => updateSelectedText({ align: al.id })}
                             className={`p-1 rounded border ${
                               selectedLayer.align === al.id
