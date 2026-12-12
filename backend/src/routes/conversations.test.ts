@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   collectMentionTokens,
+  escapeLikePattern,
   selectWhatsAppConversationForSession,
+  summarizeConversationMessageMatches,
 } from './conversations';
 
 test('selectWhatsAppConversationForSession matches requested session case-insensitively', () => {
@@ -71,4 +73,51 @@ test('BroadcastService.personalizeMessage substitutes contact variables and fall
 
   const emptyFallback = BroadcastService.personalizeMessage('Halo {nama_panggilan}', {});
   assert.equal(emptyFallback, 'Halo Kak');
+});
+
+test('escapeLikePattern escapes SQL wildcard characters safely', () => {
+  assert.equal(escapeLikePattern('100%_off\\deal'), '100\\%\\_off\\\\deal');
+  assert.equal(escapeLikePattern('invoice 2026'), 'invoice 2026');
+});
+
+test('summarizeConversationMessageMatches groups by conversationId and picks latest match', () => {
+  const t1 = new Date('2026-12-01T10:00:00Z');
+  const t2 = new Date('2026-12-02T10:00:00Z');
+  const t3 = new Date('2026-12-03T10:00:00Z');
+  const summary = summarizeConversationMessageMatches([
+    {
+      id: 'm1',
+      conversationId: 'conv-a',
+      body: 'Halo invoice lama',
+      mediaName: null,
+      senderName: 'Budi',
+      direction: 'INBOUND',
+      createdAt: t1,
+    },
+    {
+      id: 'm2',
+      conversationId: 'conv-b',
+      body: 'Cek invoice terbaru',
+      mediaName: null,
+      senderName: 'Siti',
+      direction: 'INBOUND',
+      createdAt: t2,
+    },
+    {
+      id: 'm3',
+      conversationId: 'conv-a',
+      body: 'Invoice sudah dibayar',
+      mediaName: null,
+      senderName: 'Budi',
+      direction: 'OUTBOUND',
+      createdAt: t3,
+    },
+  ]);
+
+  assert.equal(summary.length, 2);
+  assert.equal(summary[0].conversationId, 'conv-a');
+  assert.equal(summary[0].matchCount, 2);
+  assert.equal(summary[0].latestMatch.id, 'm3');
+  assert.equal(summary[1].conversationId, 'conv-b');
+  assert.equal(summary[1].matchCount, 1);
 });

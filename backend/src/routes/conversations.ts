@@ -1,5 +1,5 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { and, eq, ne, desc, asc, gt, gte, lt, inArray, ilike, like, isNotNull, or, sql } from 'drizzle-orm';
+import { and, eq, ne, desc, asc, gt, gte, lt, lte, inArray, ilike, like, isNotNull, or, sql } from 'drizzle-orm';
 import { db } from '../db';
 import {
   conversations,
@@ -658,6 +658,71 @@ async function markWhatsAppConversationSeen(
     return { seenSent: false, error: res.error };
   }
   return { seenSent: true };
+}
+
+export function escapeLikePattern(raw: string): string {
+  return String(raw || '').replace(/[\\%_]/g, '\\$&');
+}
+
+export interface SearchableChatMessageRow {
+  id: string;
+  conversationId: string;
+  body: string | null;
+  mediaName: string | null;
+  senderName: string | null;
+  direction: string;
+  createdAt: Date;
+}
+
+export interface ConversationMessageSearchSummary {
+  conversationId: string;
+  matchCount: number;
+  latestMatch: {
+    id: string;
+    body: string | null;
+    mediaName: string | null;
+    senderName: string | null;
+    direction: string;
+    createdAt: Date;
+  };
+}
+
+export function summarizeConversationMessageMatches(
+  rows: SearchableChatMessageRow[]
+): ConversationMessageSearchSummary[] {
+  const byConv = new Map<string, ConversationMessageSearchSummary>();
+  for (const row of rows) {
+    const existing = byConv.get(row.conversationId);
+    if (!existing) {
+      byConv.set(row.conversationId, {
+        conversationId: row.conversationId,
+        matchCount: 1,
+        latestMatch: {
+          id: row.id,
+          body: row.body,
+          mediaName: row.mediaName,
+          senderName: row.senderName,
+          direction: row.direction,
+          createdAt: row.createdAt,
+        },
+      });
+    } else {
+      existing.matchCount += 1;
+      if (row.createdAt.getTime() > existing.latestMatch.createdAt.getTime()) {
+        existing.latestMatch = {
+          id: row.id,
+          body: row.body,
+          mediaName: row.mediaName,
+          senderName: row.senderName,
+          direction: row.direction,
+          createdAt: row.createdAt,
+        };
+      }
+    }
+  }
+  return Array.from(byConv.values()).sort(
+    (a, b) => b.latestMatch.createdAt.getTime() - a.latestMatch.createdAt.getTime()
+  );
 }
 
 export default async function conversationsRouter(fastify: FastifyInstance) {
@@ -1342,6 +1407,57 @@ export default async function conversationsRouter(fastify: FastifyInstance) {
     }
   });
 
+  // GET search messages across all conversations in the company
+  fastify.get<{ Querystring: { q?: string; limit?: string } }>(
+    '/search-messages',
+    async (req, reply) => {
+      try {
+        const companyId = getRequestCompanyId(req);
+        const query = String(req.query?.q || '').trim();
+        if (query.length < 2) {
+          return reply.send({ success: true, data: [] });
+        }
+        const parsedLimit = req.query?.limit ? Number(req.query.limit) : 200;
+        const limit =
+          Number.isFinite(parsedLimit) && parsedLimit > 0
+            ? Math.min(Math.floor(parsedLimit), 300)
+            : 200;
+        const pattern = `%${escapeLikePattern(query)}%`;
+
+        const rows = await db
+          .select({
+            id: chatMessages.id,
+            conversationId: chatMessages.conversationId,
+            body: chatMessages.body,
+            mediaName: chatMessages.mediaName,
+            senderName: chatMessages.senderName,
+            direction: chatMessages.direction,
+            createdAt: chatMessages.createdAt,
+          })
+          .from(chatMessages)
+          .where(
+            and(
+              eq(chatMessages.companyId, companyId),
+              or(
+                ilike(chatMessages.body, pattern),
+                ilike(chatMessages.mediaName, pattern),
+                ilike(chatMessages.senderName, pattern)
+              )
+            )
+          )
+          .orderBy(desc(chatMessages.createdAt))
+          .limit(limit);
+
+        return reply.send({
+          success: true,
+          data: summarizeConversationMessageMatches(rows),
+        });
+      } catch (error: any) {
+        return reply.status(500).send({ success: false, error: error.message });
+      }
+    }
+  );
+
   // GET all conversations
   fastify.get('/', async (req: FastifyRequest, reply: FastifyReply) => {
     try {
@@ -1662,7 +1778,13 @@ export default async function conversationsRouter(fastify: FastifyInstance) {
   fastify.get('/:id/messages', async (
     req: FastifyRequest<{
       Params: { id: string };
-      Querystring: { markRead?: string; forceSeen?: string; limit?: string; before?: string };
+      Querystring: {
+        markRead?: string;
+        forceSeen?: string;
+        limit?: string;
+        before?: string;
+        aroundMessageId?: string;
+      };
     }>,
     reply: FastifyReply
   ) => {
@@ -1673,10 +1795,64 @@ export default async function conversationsRouter(fastify: FastifyInstance) {
       const beforeRaw = req.query?.before ? String(req.query.before).trim() : '';
       const beforeDate = beforeRaw ? new Date(beforeRaw) : null;
       const hasValidBefore = Boolean(beforeDate && !Number.isNaN(beforeDate.getTime()));
+      const aroundMessageId = req.query?.aroundMessageId ? String(req.query.aroundMessageId).trim() : '';
 
       let messages: (typeof chatMessages.$inferSelect)[];
       let hasMore = false;
-      if (limit > 0) {
+      if (aroundMessageId) {
+        const [targetMsg] = await db
+          .select()
+          .from(chatMessages)
+          .where(
+            and(
+              eq(chatMessages.id, aroundMessageId),
+              eq(chatMessages.conversationId, req.params.id),
+              eq(chatMessages.companyId, companyId)
+            )
+          )
+          .limit(1);
+
+        if (targetMsg) {
+          const olderDesc = await db
+            .select()
+            .from(chatMessages)
+            .where(
+              and(
+                eq(chatMessages.conversationId, req.params.id),
+                eq(chatMessages.companyId, companyId),
+                lte(chatMessages.createdAt, targetMsg.createdAt)
+              )
+            )
+            .orderBy(desc(chatMessages.createdAt))
+            .limit(31);
+          hasMore = olderDesc.length > 30;
+          const olderAsc = olderDesc.slice(0, 30).reverse();
+
+          const newerAsc = await db
+            .select()
+            .from(chatMessages)
+            .where(
+              and(
+                eq(chatMessages.conversationId, req.params.id),
+                eq(chatMessages.companyId, companyId),
+                gt(chatMessages.createdAt, targetMsg.createdAt)
+              )
+            )
+            .orderBy(asc(chatMessages.createdAt))
+            .limit(50);
+
+          const seenIds = new Set<string>();
+          messages = [];
+          for (const item of [...olderAsc, ...newerAsc]) {
+            if (!seenIds.has(item.id)) {
+              seenIds.add(item.id);
+              messages.push(item);
+            }
+          }
+        } else {
+          messages = [];
+        }
+      } else if (limit > 0) {
         const rowsDesc = await db
           .select()
           .from(chatMessages)
@@ -1800,6 +1976,63 @@ export default async function conversationsRouter(fastify: FastifyInstance) {
       });
 
       return reply.send({ success: true, data: enriched, hasMore });
+    } catch (error: any) {
+      return reply.status(500).send({ success: false, error: error.message });
+    }
+  });
+
+  // GET search messages inside a specific conversation
+  fastify.get('/:id/messages/search', async (
+    req: FastifyRequest<{
+      Params: { id: string };
+      Querystring: { q?: string; limit?: string };
+    }>,
+    reply: FastifyReply
+  ) => {
+    try {
+      const companyId = getRequestCompanyId(req);
+      const query = String(req.query?.q || '').trim();
+      if (!query) {
+        return reply.send({ success: true, data: { items: [], total: 0 } });
+      }
+      const parsedLimit = req.query?.limit ? Number(req.query.limit) : 100;
+      const limit =
+        Number.isFinite(parsedLimit) && parsedLimit > 0
+          ? Math.min(Math.floor(parsedLimit), 100)
+          : 100;
+      const pattern = `%${escapeLikePattern(query)}%`;
+
+      const rows = await db
+        .select({
+          id: chatMessages.id,
+          body: chatMessages.body,
+          mediaName: chatMessages.mediaName,
+          senderName: chatMessages.senderName,
+          direction: chatMessages.direction,
+          createdAt: chatMessages.createdAt,
+        })
+        .from(chatMessages)
+        .where(
+          and(
+            eq(chatMessages.conversationId, req.params.id),
+            eq(chatMessages.companyId, companyId),
+            or(
+              ilike(chatMessages.body, pattern),
+              ilike(chatMessages.mediaName, pattern),
+              ilike(chatMessages.senderName, pattern)
+            )
+          )
+        )
+        .orderBy(desc(chatMessages.createdAt))
+        .limit(limit);
+
+      return reply.send({
+        success: true,
+        data: {
+          items: rows,
+          total: rows.length,
+        },
+      });
     } catch (error: any) {
       return reply.status(500).send({ success: false, error: error.message });
     }

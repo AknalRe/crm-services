@@ -250,18 +250,63 @@ export const api = {
   },
   getConversationMessagesPage: async (
     id: string,
-    opts?: { markRead?: boolean; forceSeen?: boolean; limit?: number; before?: string }
+    opts?: {
+      markRead?: boolean;
+      forceSeen?: boolean;
+      limit?: number;
+      before?: string;
+      aroundMessageId?: string;
+    }
   ): Promise<{ items: ChatMessage[]; hasMore: boolean }> => {
     const params: Record<string, string> = {};
     if (opts?.markRead === false) params.markRead = 'false';
     if (opts?.forceSeen) params.forceSeen = '1';
     if (opts?.limit) params.limit = String(opts.limit);
     if (opts?.before) params.before = opts.before;
+    if (opts?.aroundMessageId) params.aroundMessageId = opts.aroundMessageId;
     const res = await client.get(`/conversations/${id}/messages`, { params });
     return {
       items: res.data.data || [],
       hasMore: Boolean(res.data.hasMore),
     };
+  },
+  searchInboxMessages: async (
+    q: string,
+    limit = 200
+  ): Promise<
+    Array<{
+      conversationId: string;
+      matchCount: number;
+      latestMatch: {
+        id: string;
+        body: string | null;
+        mediaName: string | null;
+        senderName: string | null;
+        direction: string;
+        createdAt: string;
+      };
+    }>
+  > => {
+    const res = await client.get('/conversations/search-messages', { params: { q, limit } });
+    return res.data.data || [];
+  },
+  searchConversationMessages: async (
+    id: string,
+    q: string,
+    limit = 100
+  ): Promise<{
+    items: Array<{
+      id: string;
+      body: string | null;
+      mediaName: string | null;
+      senderName: string | null;
+      direction: string;
+      createdAt: string;
+    }>;
+    total: number;
+  }> => {
+    const res = await client.get(`/conversations/${id}/messages/search`, { params: { q, limit } });
+    return res.data.data || { items: [], total: 0 };
   },
   syncConversationHistory: async (
     id: string,

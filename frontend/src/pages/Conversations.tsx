@@ -1281,6 +1281,41 @@ export const Conversations: React.FC<ConversationsProps> = ({
   } | null>(null);
 
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const [inboxMessageMatches, setInboxMessageMatches] = useState<
+    Record<
+      string,
+      {
+        matchCount: number;
+        latestMatch: {
+          id: string;
+          body: string | null;
+          mediaName: string | null;
+          senderName: string | null;
+          direction: string;
+          createdAt: string;
+        };
+      }
+    >
+  >({});
+  const [searchingInboxMessages, setSearchingInboxMessages] = useState(false);
+  const inboxSearchSeqRef = useRef(0);
+  const [showChatSearch, setShowChatSearch] = useState(false);
+  const [chatSearchQuery, setChatSearchQuery] = useState('');
+  const [chatSearchResults, setChatSearchResults] = useState<
+    Array<{
+      id: string;
+      body: string | null;
+      mediaName: string | null;
+      senderName: string | null;
+      direction: string;
+      createdAt: string;
+    }>
+  >([]);
+  const [chatSearchIndex, setChatSearchIndex] = useState(0);
+  const [chatSearchLoading, setChatSearchLoading] = useState(false);
+  const chatSearchInputRef = useRef<HTMLInputElement>(null);
+  const chatSearchSeqRef = useRef(0);
+  const jumpingMsgIdRef = useRef<string | null>(null);
   const [showMentionPicker, setShowMentionPicker] = useState(false);
   const [mentionFilter, setMentionFilter] = useState('');
   const [mentionAnchorIndex, setMentionAnchorIndex] = useState<number | null>(null);
@@ -2295,15 +2330,139 @@ export const Conversations: React.FC<ConversationsProps> = ({
     }
   };
 
+  const jumpToConversationMessage = useCallback(
+    async (convId: string, messageId: string) => {
+      if (!convId || !messageId) return;
+      if (activeConvIdRef.current === convId && msgElementRefs.current[messageId]) {
+        handleJumpToMessage(messageId);
+        return;
+      }
+      pendingAssetJumpRef.current = { conversationId: convId, messageId };
+      jumpingMsgIdRef.current = messageId;
+      try {
+        const page = await api.getConversationMessagesPage(convId, {
+          markRead: false,
+          aroundMessageId: messageId,
+        });
+        if (activeConvIdRef.current !== convId) return;
+        loadedMsgsConvIdRef.current = convId;
+        if (page.items.length > 0) {
+          setMessages(page.items);
+          setHasMoreMessages(page.hasMore);
+        } else {
+          pendingAssetJumpRef.current = null;
+          jumpingMsgIdRef.current = null;
+        }
+      } catch {
+        pendingAssetJumpRef.current = null;
+        jumpingMsgIdRef.current = null;
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    const q = search.trim();
+    if (q.length < 2) {
+      inboxSearchSeqRef.current += 1;
+      setInboxMessageMatches({});
+      setSearchingInboxMessages(false);
+      return;
+    }
+    const seq = ++inboxSearchSeqRef.current;
+    setSearchingInboxMessages(true);
+    const timer = setTimeout(() => {
+      api
+        .searchInboxMessages(q, 200)
+        .then((rows) => {
+          if (inboxSearchSeqRef.current !== seq) return;
+          const map: typeof inboxMessageMatches = {};
+          for (const row of rows) {
+            map[row.conversationId] = {
+              matchCount: row.matchCount,
+              latestMatch: row.latestMatch,
+            };
+          }
+          setInboxMessageMatches(map);
+        })
+        .catch(() => {
+          if (inboxSearchSeqRef.current === seq) {
+            setInboxMessageMatches({});
+          }
+        })
+        .finally(() => {
+          if (inboxSearchSeqRef.current === seq) {
+            setSearchingInboxMessages(false);
+          }
+        });
+    }, 280);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    setShowChatSearch(false);
+    setChatSearchQuery('');
+    setChatSearchResults([]);
+    setChatSearchIndex(0);
+    setChatSearchLoading(false);
+    jumpingMsgIdRef.current = null;
+  }, [selectedConversation?.id]);
+
+  useEffect(() => {
+    const convId = selectedConversation?.id;
+    const q = chatSearchQuery.trim();
+    if (!showChatSearch || !convId || !q) {
+      chatSearchSeqRef.current += 1;
+      setChatSearchResults([]);
+      setChatSearchIndex(0);
+      setChatSearchLoading(false);
+      return;
+    }
+    const seq = ++chatSearchSeqRef.current;
+    setChatSearchLoading(true);
+    const timer = setTimeout(() => {
+      api
+        .searchConversationMessages(convId, q, 100)
+        .then((res) => {
+          if (chatSearchSeqRef.current !== seq) return;
+          const items = res.items || [];
+          setChatSearchResults(items);
+          setChatSearchIndex(0);
+          if (items.length > 0) {
+            void jumpToConversationMessage(convId, items[0].id);
+          }
+        })
+        .catch(() => {
+          if (chatSearchSeqRef.current === seq) {
+            setChatSearchResults([]);
+          }
+        })
+        .finally(() => {
+          if (chatSearchSeqRef.current === seq) {
+            setChatSearchLoading(false);
+          }
+        });
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [showChatSearch, chatSearchQuery, selectedConversation?.id, jumpToConversationMessage]);
+
   useEffect(() => {
     const pending = pendingAssetJumpRef.current;
     if (!pending || selectedConversation?.id !== pending.conversationId) return;
     if (messages.some((m) => m.id === pending.messageId)) {
       pendingAssetJumpRef.current = null;
+      jumpingMsgIdRef.current = null;
       const timerId = window.setTimeout(() => handleJumpToMessage(pending.messageId), 120);
       return () => window.clearTimeout(timerId);
     }
-  }, [messages, selectedConversation?.id]);
+    if (
+      !loadingMessages &&
+      loadedMsgsConvIdRef.current === pending.conversationId &&
+      jumpingMsgIdRef.current !== pending.messageId
+    ) {
+      void jumpToConversationMessage(pending.conversationId, pending.messageId);
+    }
+  }, [messages, loadingMessages, selectedConversation?.id, jumpToConversationMessage]);
 
   const handleJumpToAssetMessage = useCallback(
     async (conversationId: string, messageId: string) => {
@@ -4896,7 +5055,8 @@ export const Conversations: React.FC<ConversationsProps> = ({
       c.lastMessage?.toLowerCase().includes(q) ||
       c.labels?.toLowerCase().includes(cleanQ) ||
       c.wahaSession?.toLowerCase().includes(q) ||
-      c.assignedAgentName?.toLowerCase().includes(q)
+      c.assignedAgentName?.toLowerCase().includes(q) ||
+      Boolean(inboxMessageMatches[c.id])
     );
   });
 
@@ -4922,7 +5082,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
               <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
-                placeholder="Cari obrolan, kontak, atau sesi..."
+                placeholder="Cari obrolan, kontak, atau isi pesan..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="w-full h-8 pl-8 pr-7 bg-gray-50 border border-gray-200 rounded-md text-xs placeholder-gray-400 focus:outline-none focus:bg-white focus:border-indigo-500 transition-colors"
@@ -4932,7 +5092,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                   type="button"
                   onClick={() => setSearch('')}
                   title="Bersihkan pencarian"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -5338,8 +5498,15 @@ export const Conversations: React.FC<ConversationsProps> = ({
                       longPressTriggeredRef.current = false;
                       return;
                     }
+                    const matchedMsg = search.trim().length >= 2 ? inboxMessageMatches[conv.id] : undefined;
                     if (selectedConversation?.id !== conv.id) {
                       setHighlightedCsatWindow(null);
+                      if (matchedMsg) {
+                        pendingAssetJumpRef.current = {
+                          conversationId: conv.id,
+                          messageId: matchedMsg.latestMatch.id,
+                        };
+                      }
                       setReplyingToMessage(null);
                       setShowMobileChatActions(false);
                       setShowComposerTools(false);
@@ -5445,6 +5612,42 @@ export const Conversations: React.FC<ConversationsProps> = ({
                                   <span className="text-indigo-600 font-medium italic flex items-center gap-1">
                                     <Bot className="w-3 h-3 text-indigo-500 shrink-0" />
                                     <span>AI sedang mengetik...</span>
+                                  </span>
+                                );
+                              }
+                              const matchedMsg = search.trim().length >= 2 ? inboxMessageMatches[conv.id] : undefined;
+                              if (matchedMsg) {
+                                const rawSnippet =
+                                  matchedMsg.latestMatch.body ||
+                                  matchedMsg.latestMatch.mediaName ||
+                                  matchedMsg.latestMatch.senderName ||
+                                  previewText;
+                                const qClean = search.trim();
+                                const idx = rawSnippet.toLowerCase().indexOf(qClean.toLowerCase());
+                                const start = idx > 20 ? idx - 20 : 0;
+                                const sliced = (start > 0 ? '...' : '') + rawSnippet.slice(start, start + 90);
+                                const lowerSliced = sliced.toLowerCase();
+                                const hitIdx = lowerSliced.indexOf(qClean.toLowerCase());
+                                return (
+                                  <span className="flex items-center gap-1 min-w-0">
+                                    <span className="truncate">
+                                      {hitIdx >= 0 ? (
+                                        <>
+                                          {sliced.slice(0, hitIdx)}
+                                          <mark className="bg-amber-200/80 text-gray-900 rounded px-0.5">
+                                            {sliced.slice(hitIdx, hitIdx + qClean.length)}
+                                          </mark>
+                                          {sliced.slice(hitIdx + qClean.length)}
+                                        </>
+                                      ) : (
+                                        sliced
+                                      )}
+                                    </span>
+                                    {matchedMsg.matchCount > 1 && (
+                                      <span className="shrink-0 text-[10px] font-medium text-indigo-600 bg-indigo-50 px-1 rounded">
+                                        {matchedMsg.matchCount}
+                                      </span>
+                                    )}
                                   </span>
                                 );
                               }
@@ -5937,6 +6140,29 @@ export const Conversations: React.FC<ConversationsProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      setShowChatSearch((prev) => {
+                        const next = !prev;
+                        if (next) {
+                          setTimeout(() => chatSearchInputRef.current?.focus(), 40);
+                        }
+                        return next;
+                      });
+                    }}
+                    title="Cari pesan di obrolan ini"
+                    aria-label="Cari pesan di obrolan ini"
+                    className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors cursor-pointer ${
+                      showChatSearch
+                        ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                        : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-700'
+                    }`}
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                    <span className="hidden xl:inline">Cari</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
                       if (showContactPanel && rightPanelTab === 'media') {
                         toggleContactPanel(false);
                       } else {
@@ -5945,7 +6171,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                       }
                     }}
                     title="Lihat Aset Media Percakapan & Sesi Channel"
-                    className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors ${
+                    className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors cursor-pointer ${
                       showContactPanel && rightPanelTab === 'media'
                         ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
                         : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-700'
@@ -6187,6 +6413,28 @@ export const Conversations: React.FC<ConversationsProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      setShowChatSearch((prev) => {
+                        const next = !prev;
+                        if (next) {
+                          setTimeout(() => chatSearchInputRef.current?.focus(), 40);
+                        }
+                        return next;
+                      });
+                    }}
+                    title="Cari pesan di obrolan ini"
+                    aria-label="Cari pesan di obrolan ini"
+                    className={`h-8 w-8 rounded-md border inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                      showChatSearch
+                        ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                        : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-600'
+                    }`}
+                  >
+                    <Search className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
                       if (showContactPanel && rightPanelTab === 'media') {
                         toggleContactPanel(false);
                       } else {
@@ -6195,7 +6443,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                       }
                     }}
                     title="Lihat Aset Media"
-                    className={`h-8 w-8 rounded-md border inline-flex items-center justify-center shrink-0 transition-colors ${
+                    className={`h-8 w-8 rounded-md border inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                       showContactPanel && rightPanelTab === 'media'
                         ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
                         : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-600'
@@ -6240,6 +6488,100 @@ export const Conversations: React.FC<ConversationsProps> = ({
               </div>
             );
           })()}
+
+          {showChatSearch && (
+            <div className="px-3 py-2 bg-slate-50 border-b border-gray-200 flex items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  ref={chatSearchInputRef}
+                  type="text"
+                  value={chatSearchQuery}
+                  onChange={(e) => setChatSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setShowChatSearch(false);
+                      setChatSearchQuery('');
+                      return;
+                    }
+                    if (e.key === 'Enter' && chatSearchResults.length > 0 && selectedConversation) {
+                      e.preventDefault();
+                      const delta = e.shiftKey ? -1 : 1;
+                      const nextIdx =
+                        (chatSearchIndex + delta + chatSearchResults.length) %
+                        chatSearchResults.length;
+                      setChatSearchIndex(nextIdx);
+                      void jumpToConversationMessage(
+                        selectedConversation.id,
+                        chatSearchResults[nextIdx].id
+                      );
+                    }
+                  }}
+                  placeholder="Cari pesan di obrolan ini..."
+                  className="w-full h-8 pl-8 pr-2 bg-white border border-gray-200 rounded-md text-xs placeholder-gray-400 focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+              <span className="text-[11px] text-gray-500 tabular-nums shrink-0 min-w-[54px] text-center">
+                {chatSearchLoading
+                  ? 'Mencari...'
+                  : chatSearchQuery.trim()
+                  ? chatSearchResults.length > 0
+                    ? `${chatSearchIndex + 1} / ${chatSearchResults.length}`
+                    : '0 hasil'
+                  : ''}
+              </span>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  disabled={chatSearchResults.length === 0 || !selectedConversation}
+                  onClick={() => {
+                    if (!selectedConversation || chatSearchResults.length === 0) return;
+                    const nextIdx =
+                      (chatSearchIndex + 1) % chatSearchResults.length;
+                    setChatSearchIndex(nextIdx);
+                    void jumpToConversationMessage(
+                      selectedConversation.id,
+                      chatSearchResults[nextIdx].id
+                    );
+                  }}
+                  title="Pesan lebih lama (Enter)"
+                  className="h-7 w-7 rounded border border-gray-200 bg-white hover:bg-gray-100 text-gray-600 inline-flex items-center justify-center disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <ChevronUp className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={chatSearchResults.length === 0 || !selectedConversation}
+                  onClick={() => {
+                    if (!selectedConversation || chatSearchResults.length === 0) return;
+                    const nextIdx =
+                      (chatSearchIndex - 1 + chatSearchResults.length) %
+                      chatSearchResults.length;
+                    setChatSearchIndex(nextIdx);
+                    void jumpToConversationMessage(
+                      selectedConversation.id,
+                      chatSearchResults[nextIdx].id
+                    );
+                  }}
+                  title="Pesan lebih baru (Shift+Enter)"
+                  className="h-7 w-7 rounded border border-gray-200 bg-white hover:bg-gray-100 text-gray-600 inline-flex items-center justify-center disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowChatSearch(false);
+                    setChatSearchQuery('');
+                  }}
+                  title="Tutup pencarian obrolan"
+                  className="h-7 w-7 rounded border border-gray-200 bg-white hover:bg-rose-50 hover:text-rose-600 text-gray-500 inline-flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {highlightedCsatWindow && (
             <div className="px-4 py-1.5 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-2 text-[11px] text-amber-900">
