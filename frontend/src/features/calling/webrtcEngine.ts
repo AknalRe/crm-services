@@ -1,4 +1,9 @@
 import type { CallIceServer, CallMediaType, CallSignalPayload } from '../../types';
+import {
+  buildOptimalAudioConstraints,
+  enhanceOpusSdp,
+  tuneAudioSender,
+} from './audioQuality';
 import { WsMediaRelayClient, type WsRelayAuth } from './wsMediaFallback';
 
 export type WebRtcConnectionState =
@@ -229,6 +234,23 @@ export class WebRtcCallEngine {
     }
   }
 
+  private async setLocalSdpWithOpus(
+    pc: RTCPeerConnection,
+    desc: RTCSessionDescriptionInit
+  ): Promise<string | undefined> {
+    if (desc.sdp) {
+      const enhancedSdp = enhanceOpusSdp(desc.sdp, 64_000);
+      try {
+        await pc.setLocalDescription({ type: desc.type, sdp: enhancedSdp });
+        return enhancedSdp;
+      } catch {
+        // Fallback to unmodified SDP if browser rejects Opus fmtp modification
+      }
+    }
+    await pc.setLocalDescription(desc);
+    return desc.sdp;
+  }
+
   private findVideoTransceiver(): RTCRtpTransceiver | null {
     if (!this.pc) return null;
     return (
@@ -270,10 +292,10 @@ export class WebRtcCallEngine {
         }
         const offer = await this.pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
         if (this.pc.signalingState !== 'stable') return;
-        await this.pc.setLocalDescription(offer);
+        const sdpOut = await this.setLocalSdpWithOpus(this.pc, offer);
         await this.callbacks.onSignalOut?.({
           kind: 'renegotiate',
-          sdp: offer.sdp,
+          sdp: sdpOut,
           mediaType: 'VIDEO',
         });
       } finally {
@@ -435,9 +457,7 @@ export class WebRtcCallEngine {
 
     const dims = getPreferredCameraDimensions();
     const constraints: MediaStreamConstraints = {
-      audio: opts.audioDeviceId
-        ? { deviceId: { exact: opts.audioDeviceId }, echoCancellation: true, noiseSuppression: true }
-        : { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      audio: buildOptimalAudioConstraints(opts.audioDeviceId),
       video: opts.video
         ? {
             facingMode: this.facingMode,
@@ -471,6 +491,13 @@ export class WebRtcCallEngine {
       throw new Error('Panggilan telah dihentikan.');
     }
     this.localStream = acquired;
+    for (const audioTrack of this.localStream.getAudioTracks()) {
+      try {
+        if ('contentHint' in audioTrack) audioTrack.contentHint = 'speech';
+      } catch {
+        // ignore unsupported contentHint
+      }
+    }
 
     const videoTrack = this.localStream.getVideoTracks()[0];
     if (videoTrack) {
@@ -491,7 +518,10 @@ export class WebRtcCallEngine {
   private attachLocalTracks(pc: RTCPeerConnection) {
     if (!this.localStream) return;
     for (const track of this.localStream.getTracks()) {
-      pc.addTrack(track, this.localStream);
+      const sender = pc.addTrack(track, this.localStream);
+      if (track.kind === 'audio') {
+        void tuneAudioSender(sender, 96_000);
+      }
     }
   }
 
@@ -502,9 +532,9 @@ export class WebRtcCallEngine {
     const pc = this.createPeerConnection(false);
     this.attachLocalTracks(pc);
     const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
-    await pc.setLocalDescription(offer);
+    const sdpOut = await this.setLocalSdpWithOpus(pc, offer);
     await waitForIceGathering(pc, 3000);
-    return pc.localDescription?.sdp || offer.sdp || '';
+    return pc.localDescription?.sdp || sdpOut || offer.sdp || '';
   }
 
   // Meta Cloud API: Accept incoming remote SDP Offer and return complete non-trickle SDP Answer
@@ -515,9 +545,9 @@ export class WebRtcCallEngine {
     this.attachLocalTracks(pc);
     await pc.setRemoteDescription({ type: 'offer', sdp: remoteSdpOffer });
     const answer = await pc.createAnswer();
-    await pc.setLocalDescription(answer);
+    const sdpOut = await this.setLocalSdpWithOpus(pc, answer);
     await waitForIceGathering(pc, 3000);
-    return pc.localDescription?.sdp || answer.sdp || '';
+    return pc.localDescription?.sdp || sdpOut || answer.sdp || '';
   }
 
   // WebRTC Room: Prepare peer connection as initiator (creates offer and sends via signaling callback)
@@ -536,10 +566,10 @@ export class WebRtcCallEngine {
           offerToReceiveAudio: true,
           offerToReceiveVideo: true,
         });
-        await pc.setLocalDescription(offer);
+        const sdpOut = await this.setLocalSdpWithOpus(pc, offer);
         await this.callbacks.onSignalOut?.({
           kind: 'offer',
-          sdp: offer.sdp,
+          sdp: sdpOut,
           mediaType,
         });
       } finally {
@@ -613,7 +643,8 @@ export class WebRtcCallEngine {
     const pc = this.createPeerConnection(true);
 
     for (const audioTrack of this.localStream.getAudioTracks()) {
-      pc.addTrack(audioTrack, this.localStream);
+      const audioSender = pc.addTrack(audioTrack, this.localStream);
+      void tuneAudioSender(audioSender, 96_000);
     }
 
     const activeVideoTrack = this.isScreenSharing
@@ -631,10 +662,10 @@ export class WebRtcCallEngine {
           offerToReceiveAudio: true,
           offerToReceiveVideo: true,
         });
-        await pc.setLocalDescription(offer);
+        const sdpOut = await this.setLocalSdpWithOpus(pc, offer);
         await this.callbacks.onSignalOut?.({
           kind: 'offer',
-          sdp: offer.sdp,
+          sdp: sdpOut,
           mediaType,
         });
       } finally {
@@ -672,10 +703,10 @@ export class WebRtcCallEngine {
         await pc.setRemoteDescription({ type: 'offer', sdp: signal.sdp });
         await this.flushPendingIce();
         const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
+        const sdpOut = await this.setLocalSdpWithOpus(pc, answer);
         await this.callbacks.onSignalOut?.({
           kind: 'answer',
-          sdp: answer.sdp,
+          sdp: sdpOut,
         });
         return;
       }
@@ -885,10 +916,10 @@ export class WebRtcCallEngine {
         this.makingOffer = true;
         try {
           const offer = await activePc.createOffer();
-          await activePc.setLocalDescription(offer);
+          const sdpOut = await this.setLocalSdpWithOpus(activePc, offer);
           await this.callbacks.onSignalOut?.({
             kind: 'renegotiate',
-            sdp: offer.sdp,
+            sdp: sdpOut,
             mediaType: 'VIDEO',
           });
         } finally {

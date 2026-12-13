@@ -23,6 +23,8 @@ export interface RecorderStartOptions {
 interface AttachedAudioTrack {
   trackId: string;
   source: MediaStreamAudioSourceNode;
+  filter: BiquadFilterNode;
+  gain: GainNode;
 }
 
 interface VideoElementEntry {
@@ -37,8 +39,8 @@ function pickSupportedRecorderMime(mode: 'audio' | 'video'): string {
   const candidates =
     mode === 'video'
       ? [
-          'video/webm;codecs=vp9,opus',
           'video/webm;codecs=vp8,opus',
+          'video/webm;codecs=vp9,opus',
           'video/webm',
           'video/mp4',
         ]
@@ -115,7 +117,12 @@ function drawContainOrCover(
 export class CallSessionRecorder {
   private audioCtx: AudioContext | null = null;
   private destNode: MediaStreamAudioDestinationNode | null = null;
+  private masterCompressor: DynamicsCompressorNode | null = null;
+  private masterGain: GainNode | null = null;
+  private keepaliveOsc: OscillatorNode | null = null;
+  private keepaliveGain: GainNode | null = null;
   private attachedAudio = new Map<string, AttachedAudioTrack>();
+  private streamTrackListeners: Array<{ stream: MediaStream; handler: () => void }> = [];
   private mediaRecorder: MediaRecorder | null = null;
   private chunks: Blob[] = [];
   private totalBytes = 0;
@@ -125,6 +132,7 @@ export class CallSessionRecorder {
   private drawTimer: ReturnType<typeof setInterval> | null = null;
   private canvas: HTMLCanvasElement | null = null;
   private canvasStream: MediaStream | null = null;
+  private videoHostEl: HTMLDivElement | null = null;
   private videoPool = new Map<string, VideoElementEntry>();
   private localStream: MediaStream | null = null;
   private remoteStream: MediaStream | null = null;
@@ -155,12 +163,47 @@ export class CallSessionRecorder {
     this.totalBytes = 0;
     this.maxSizeTriggered = false;
 
-    const ctx = new AudioCtxClass();
+    let ctx: AudioContext;
+    try {
+      ctx = new AudioCtxClass({ sampleRate: 48000 });
+    } catch {
+      ctx = new AudioCtxClass();
+    }
     if (ctx.state === 'suspended') {
       await ctx.resume().catch(() => {});
     }
     this.audioCtx = ctx;
     this.destNode = ctx.createMediaStreamDestination();
+
+    const masterCompressor = ctx.createDynamicsCompressor();
+    masterCompressor.threshold.value = -18;
+    masterCompressor.knee.value = 12;
+    masterCompressor.ratio.value = 3.5;
+    masterCompressor.attack.value = 0.005;
+    masterCompressor.release.value = 0.15;
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.value = 1.15;
+
+    masterCompressor.connect(masterGain);
+    masterGain.connect(this.destNode);
+    this.masterCompressor = masterCompressor;
+    this.masterGain = masterGain;
+
+    // Keep destination stream active even during silent pauses so MediaRecorder never stalls
+    try {
+      const osc = ctx.createOscillator();
+      osc.frequency.value = 1;
+      const keepGain = ctx.createGain();
+      keepGain.gain.value = 0.00001;
+      osc.connect(keepGain);
+      keepGain.connect(this.destNode);
+      osc.start();
+      this.keepaliveOsc = osc;
+      this.keepaliveGain = keepGain;
+    } catch {
+      // ignore optional keepalive
+    }
 
     this.updateSources({
       localStream: opts.localStream,
@@ -180,8 +223,8 @@ export class CallSessionRecorder {
       canvas.height = dims.height;
       this.canvas = canvas;
       this.renderCanvasFrame();
-      this.drawTimer = setInterval(() => this.renderCanvasFrame(), 50);
-      this.canvasStream = canvas.captureStream(20);
+      this.drawTimer = setInterval(() => this.renderCanvasFrame(), 40);
+      this.canvasStream = canvas.captureStream(25);
       const canvasVideoTrack = this.canvasStream.getVideoTracks()[0];
       if (canvasVideoTrack) {
         recordStream.addTrack(canvasVideoTrack);
@@ -192,10 +235,10 @@ export class CallSessionRecorder {
     const recorderOpts: MediaRecorderOptions = {};
     if (mimeType) recorderOpts.mimeType = mimeType;
     if (this.mode === 'video') {
-      recorderOpts.videoBitsPerSecond = 850_000;
-      recorderOpts.audioBitsPerSecond = 64_000;
+      recorderOpts.videoBitsPerSecond = 1_800_000;
+      recorderOpts.audioBitsPerSecond = 128_000;
     } else {
-      recorderOpts.audioBitsPerSecond = 64_000;
+      recorderOpts.audioBitsPerSecond = 128_000;
     }
 
     try {
@@ -233,9 +276,7 @@ export class CallSessionRecorder {
           ? '.mp4'
           : finalMime.includes('ogg')
           ? '.ogg'
-          : this.mode === 'video'
-          ? '.webm'
-          : '.weba';
+          : '.webm';
         const fileName = `rekaman-${this.mode === 'video' ? 'vc' : 'telepon'}-${stamp}${ext}`;
 
         const result: RecordedCallResult | null =
@@ -266,6 +307,36 @@ export class CallSessionRecorder {
     }
   }
 
+  private clearStreamTrackListeners() {
+    for (const entry of this.streamTrackListeners) {
+      entry.stream.removeEventListener('addtrack', entry.handler);
+      entry.stream.removeEventListener('removetrack', entry.handler);
+    }
+    this.streamTrackListeners = [];
+  }
+
+  private bindStreamTrackListeners() {
+    this.clearStreamTrackListeners();
+    const bind = (stream: MediaStream | null) => {
+      if (!stream) return;
+      const handler = () => {
+        this.updateSources({
+          localStream: this.localStream,
+          remoteStream: this.remoteStream,
+          remotePeers: this.remotePeers,
+        });
+      };
+      stream.addEventListener('addtrack', handler);
+      stream.addEventListener('removetrack', handler);
+      this.streamTrackListeners.push({ stream, handler });
+    };
+    bind(this.localStream);
+    bind(this.remoteStream);
+    for (const p of this.remotePeers) {
+      bind(p.stream);
+    }
+  }
+
   public updateSources(sources: {
     localStream: MediaStream | null;
     remoteStream: MediaStream | null;
@@ -274,29 +345,33 @@ export class CallSessionRecorder {
     this.localStream = sources.localStream;
     this.remoteStream = sources.remoteStream;
     this.remotePeers = sources.remotePeers;
+    this.bindStreamTrackListeners();
 
     if (!this.audioCtx || !this.destNode) return;
+    const mixTarget: AudioNode = this.masterCompressor || this.destNode;
 
-    const currentTracks = new Map<string, MediaStreamTrack>();
-    const collect = (stream: MediaStream | null) => {
+    const currentTracks = new Map<string, { track: MediaStreamTrack; isLocal: boolean }>();
+    const collect = (stream: MediaStream | null, isLocal: boolean) => {
       if (!stream) return;
       for (const track of stream.getAudioTracks()) {
         if (track.readyState === 'live') {
-          currentTracks.set(track.id, track);
+          currentTracks.set(track.id, { track, isLocal });
         }
       }
     };
 
-    collect(sources.localStream);
-    collect(sources.remoteStream);
+    collect(sources.localStream, true);
+    collect(sources.remoteStream, false);
     for (const p of sources.remotePeers) {
-      collect(p.stream);
+      collect(p.stream, false);
     }
 
     for (const [trackId, entry] of this.attachedAudio.entries()) {
       if (!currentTracks.has(trackId)) {
         try {
           entry.source.disconnect();
+          entry.filter.disconnect();
+          entry.gain.disconnect();
         } catch {
           // ignore
         }
@@ -304,18 +379,40 @@ export class CallSessionRecorder {
       }
     }
 
-    for (const [trackId, track] of currentTracks.entries()) {
+    for (const [trackId, info] of currentTracks.entries()) {
       if (!this.attachedAudio.has(trackId)) {
         try {
-          const singleStream = new MediaStream([track]);
+          const singleStream = new MediaStream([info.track]);
           const source = this.audioCtx.createMediaStreamSource(singleStream);
-          source.connect(this.destNode);
-          this.attachedAudio.set(trackId, { trackId, source });
+          const filter = this.audioCtx.createBiquadFilter();
+          filter.type = 'highpass';
+          filter.frequency.value = 85;
+          filter.Q.value = 0.7;
+
+          const gain = this.audioCtx.createGain();
+          gain.gain.value = info.isLocal ? 1.0 : 1.2;
+
+          source.connect(filter);
+          filter.connect(gain);
+          gain.connect(mixTarget);
+          this.attachedAudio.set(trackId, { trackId, source, filter, gain });
         } catch {
           // Ignore unavailable track source
         }
       }
     }
+  }
+
+  private ensureVideoHostEl(): HTMLDivElement | null {
+    if (typeof document === 'undefined') return null;
+    if (this.videoHostEl && this.videoHostEl.isConnected) return this.videoHostEl;
+    const host = document.createElement('div');
+    host.setAttribute('aria-hidden', 'true');
+    host.style.cssText =
+      'position:fixed;left:-9999px;top:-9999px;width:2px;height:2px;opacity:0.01;pointer-events:none;overflow:hidden;';
+    document.body.appendChild(host);
+    this.videoHostEl = host;
+    return host;
   }
 
   private getOrCreateVideoEl(key: string, stream: MediaStream): HTMLVideoElement {
@@ -334,6 +431,10 @@ export class CallSessionRecorder {
     video.playsInline = true;
     video.autoplay = true;
     video.srcObject = stream;
+    const host = this.ensureVideoHostEl();
+    if (host) {
+      host.appendChild(video);
+    }
     void video.play().catch(() => {});
     this.videoPool.set(key, { stream, video });
     return video;
@@ -519,6 +620,9 @@ export class CallSessionRecorder {
     this.stopPromise = new Promise<RecordedCallResult | null>((resolve) => {
       this.resolveStop = resolve;
       try {
+        if (typeof rec.requestData === 'function' && rec.state === 'recording') {
+          rec.requestData();
+        }
         rec.stop();
       } catch {
         this.cleanupInternals();
@@ -529,6 +633,7 @@ export class CallSessionRecorder {
   }
 
   private cleanupInternals() {
+    this.clearStreamTrackListeners();
     if (this.elapsedTimer) {
       clearInterval(this.elapsedTimer);
       this.elapsedTimer = null;
@@ -544,17 +649,58 @@ export class CallSessionRecorder {
     this.canvas = null;
     for (const entry of this.videoPool.values()) {
       entry.video.srcObject = null;
+      entry.video.remove();
     }
     this.videoPool.clear();
+    if (this.videoHostEl) {
+      this.videoHostEl.remove();
+      this.videoHostEl = null;
+    }
 
     for (const entry of this.attachedAudio.values()) {
       try {
         entry.source.disconnect();
+        entry.filter.disconnect();
+        entry.gain.disconnect();
       } catch {
         // ignore
       }
     }
     this.attachedAudio.clear();
+
+    if (this.keepaliveOsc) {
+      try {
+        this.keepaliveOsc.stop();
+        this.keepaliveOsc.disconnect();
+      } catch {
+        // ignore
+      }
+      this.keepaliveOsc = null;
+    }
+    if (this.keepaliveGain) {
+      try {
+        this.keepaliveGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.keepaliveGain = null;
+    }
+    if (this.masterCompressor) {
+      try {
+        this.masterCompressor.disconnect();
+      } catch {
+        // ignore
+      }
+      this.masterCompressor = null;
+    }
+    if (this.masterGain) {
+      try {
+        this.masterGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.masterGain = null;
+    }
 
     if (this.audioCtx) {
       void this.audioCtx.close().catch(() => {});

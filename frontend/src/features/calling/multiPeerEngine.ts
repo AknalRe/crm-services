@@ -10,6 +10,11 @@ import {
   hasTurnServerConfigured,
   WebRtcConnectionState,
 } from './webrtcEngine';
+import {
+  buildOptimalAudioConstraints,
+  enhanceOpusSdp,
+  tuneAudioSender,
+} from './audioQuality';
 import { WsMediaRelayClient, type WsRelayAuth } from './wsMediaFallback';
 
 export interface RemotePeerState {
@@ -254,10 +259,28 @@ export class MultiPeerWebRtcEngine {
     }
   }
 
+  private async setLocalSdpWithOpus(
+    pc: RTCPeerConnection,
+    desc: RTCSessionDescriptionInit
+  ): Promise<string | undefined> {
+    if (desc.sdp) {
+      const enhancedSdp = enhanceOpusSdp(desc.sdp, 64_000);
+      try {
+        await pc.setLocalDescription({ type: desc.type, sdp: enhancedSdp });
+        return enhancedSdp;
+      } catch {
+        // Fallback to unmodified SDP if rejected
+      }
+    }
+    await pc.setLocalDescription(desc);
+    return desc.sdp;
+  }
+
   private attachLocalTracksToPc(pc: RTCPeerConnection) {
     if (!this.localStream) return;
     for (const audioTrack of this.localStream.getAudioTracks()) {
-      pc.addTrack(audioTrack, this.localStream);
+      const sender = pc.addTrack(audioTrack, this.localStream);
+      void tuneAudioSender(sender, 96_000);
     }
     const activeVideo = this.isScreenSharing
       ? this.screenStream?.getVideoTracks()[0]
@@ -275,10 +298,10 @@ export class MultiPeerWebRtcEngine {
       entry.makingOffer = true;
       try {
         const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
-        await pc.setLocalDescription(offer);
+        const sdpOut = await this.setLocalSdpWithOpus(pc, offer);
         await this.callbacks.onSignalOut?.({
           kind: 'renegotiate',
-          sdp: offer.sdp,
+          sdp: sdpOut,
           fromParticipantId: this.localParticipantId,
           toParticipantId: entry.participantId,
         });
@@ -466,7 +489,7 @@ export class MultiPeerWebRtcEngine {
 
     const dims = getPreferredCameraDimensions();
     const constraints: MediaStreamConstraints = {
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      audio: buildOptimalAudioConstraints(),
       video: opts.video ? { facingMode: this.facingMode, ...dims } : false,
     };
 
@@ -494,6 +517,13 @@ export class MultiPeerWebRtcEngine {
       throw new Error('Panggilan telah dihentikan.');
     }
     this.localStream = acquired;
+    for (const audioTrack of this.localStream.getAudioTracks()) {
+      try {
+        if ('contentHint' in audioTrack) audioTrack.contentHint = 'speech';
+      } catch {
+        // ignore unsupported contentHint
+      }
+    }
 
     const videoTrack = this.localStream.getVideoTracks()[0];
     if (videoTrack) {
@@ -539,10 +569,10 @@ export class MultiPeerWebRtcEngine {
           offerToReceiveAudio: true,
           offerToReceiveVideo: true,
         });
-        await entry.pc.setLocalDescription(offer);
+        const sdpOut = await this.setLocalSdpWithOpus(entry.pc, offer);
         await this.callbacks.onSignalOut?.({
           kind: 'offer',
-          sdp: offer.sdp,
+          sdp: sdpOut,
           mediaType,
           fromParticipantId: this.localParticipantId,
           toParticipantId: peerInfo.participantId,
@@ -657,10 +687,10 @@ export class MultiPeerWebRtcEngine {
         await pc.setRemoteDescription({ type: 'offer', sdp: signal.sdp });
         await this.flushPendingIce(entry!);
         const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
+        const sdpOut = await this.setLocalSdpWithOpus(pc, answer);
         await this.callbacks.onSignalOut?.({
           kind: 'answer',
-          sdp: answer.sdp,
+          sdp: sdpOut,
           fromParticipantId: this.localParticipantId,
           toParticipantId: fromPid,
         });

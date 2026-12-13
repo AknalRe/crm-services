@@ -1,4 +1,5 @@
 import { getApiBaseUrl } from '../../services/paths';
+import { downsampleWithAntiAliasing } from './audioQuality';
 
 export interface WsRelayAuth {
   callId?: string;
@@ -25,28 +26,7 @@ interface RemotePeerMediaSlot {
   decodingFrame: boolean;
 }
 
-const TARGET_SAMPLE_RATE = 16000;
-
-function downsampleToInt16(input: Float32Array, sourceRate: number): Int16Array {
-  if (sourceRate === TARGET_SAMPLE_RATE) {
-    const out = new Int16Array(input.length);
-    for (let i = 0; i < input.length; i += 1) {
-      const s = Math.max(-1, Math.min(1, input[i]));
-      out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-    }
-    return out;
-  }
-
-  const ratio = sourceRate / TARGET_SAMPLE_RATE;
-  const outLen = Math.max(1, Math.floor(input.length / ratio));
-  const out = new Int16Array(outLen);
-  for (let i = 0; i < outLen; i += 1) {
-    const idx = Math.min(input.length - 1, Math.floor(i * ratio));
-    const s = Math.max(-1, Math.min(1, input[idx]));
-    out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-  }
-  return out;
-}
+const TARGET_SAMPLE_RATE = 24000;
 
 /**
  * Automatic HTTPS/WSS Port-443 Media Relay Fallback when direct UDP/TURN ICE fails
@@ -200,6 +180,17 @@ export class WsMediaRelayClient {
     try {
       const audioOnlyStream = new MediaStream([audioTracks[0]]);
       const source = ctx.createMediaStreamSource(audioOnlyStream);
+      const highpass = ctx.createBiquadFilter();
+      highpass.type = 'highpass';
+      highpass.frequency.value = 85;
+      highpass.Q.value = 0.7;
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = -20;
+      compressor.knee.value = 12;
+      compressor.ratio.value = 3;
+      compressor.attack.value = 0.005;
+      compressor.release.value = 0.15;
+
       const proc = ctx.createScriptProcessor(2048, 1, 1);
       const zeroGain = ctx.createGain();
       zeroGain.gain.value = 0;
@@ -210,9 +201,9 @@ export class WsMediaRelayClient {
         if (!track || !track.enabled) return;
 
         const input = ev.inputBuffer.getChannelData(0);
-        const pcm16 = downsampleToInt16(input, ctx.sampleRate);
+        const pcm16 = downsampleWithAntiAliasing(input, ctx.sampleRate, TARGET_SAMPLE_RATE);
         const packet = new Uint8Array(1 + pcm16.byteLength);
-        packet[0] = 1; // kind = audio PCM16 16kHz
+        packet[0] = 1; // kind = audio PCM16 24kHz
         packet.set(new Uint8Array(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength), 1);
         try {
           this.ws.send(packet.buffer);
@@ -221,7 +212,9 @@ export class WsMediaRelayClient {
         }
       };
 
-      source.connect(proc);
+      source.connect(highpass);
+      highpass.connect(compressor);
+      compressor.connect(proc);
       proc.connect(zeroGain);
       zeroGain.connect(ctx.destination);
 
@@ -357,8 +350,15 @@ export class WsMediaRelayClient {
       }
 
       const now = ctx.currentTime;
-      if (slot.nextAudioTime < now || slot.nextAudioTime > now + 0.35) {
+      const didReset = slot.nextAudioTime < now || slot.nextAudioTime > now + 0.35;
+      if (didReset) {
         slot.nextAudioTime = now + 0.03;
+        const fadeSamples = Math.min(Math.floor(TARGET_SAMPLE_RATE * 0.002), Math.floor(sampleCount / 2));
+        for (let i = 0; i < fadeSamples; i += 1) {
+          const factor = i / Math.max(1, fadeSamples);
+          ch[i] *= factor;
+          ch[sampleCount - 1 - i] *= factor;
+        }
       }
       const src = ctx.createBufferSource();
       src.buffer = audioBuf;
