@@ -49,15 +49,6 @@ interface ActiveCallDockProps {
   onEnd: () => void;
 }
 
-function getTrackDimensions(stream: MediaStream | null): { w: number; h: number } {
-  const track = stream?.getVideoTracks()?.[0];
-  const s = track?.getSettings?.();
-  return {
-    w: typeof s?.width === 'number' ? s.width : 0,
-    h: typeof s?.height === 'number' ? s.height : 0,
-  };
-}
-
 function formatTimer(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = seconds % 60;
@@ -93,8 +84,6 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [isSwapped, setIsSwapped] = useState(false);
-  const [remoteVideoSize, setRemoteVideoSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
-  const [localVideoSize, setLocalVideoSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   // Draggable offset for the floating mini-dock so it never blocks CRM controls
   const [dockOffset, setDockOffset] = useState({ x: 0, y: 0 });
@@ -125,7 +114,6 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
   }, [hasLocalVideo, isSwapped]);
 
   useEffect(() => {
-    setRemoteVideoSize(getTrackDimensions(effectiveRemoteStream));
     if (!isGroup && remoteAudioRef.current) {
       remoteAudioRef.current.srcObject = remoteStream || null;
       if (remoteStream) {
@@ -141,7 +129,6 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
   }, [isGroup, effectiveRemoteStream, remoteStream, isExpanded, hasRemoteVideo, effectiveSwapped]);
 
   useEffect(() => {
-    setLocalVideoSize(getTrackDimensions(localStream));
     if (localVideoRef.current) {
       localVideoRef.current.srcObject = localStream || null;
       if (localStream) {
@@ -149,16 +136,6 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
       }
     }
   }, [localStream, isExpanded, isVideoOn, isScreenSharing, effectiveSwapped]);
-
-  const remoteIsWide =
-    remoteVideoSize.w > 0 && remoteVideoSize.h > 0
-      ? remoteVideoSize.w > remoteVideoSize.h * 1.45
-      : false;
-  const localIsWideDesktop =
-    isScreenSharing ||
-    (localVideoSize.w > 0 && localVideoSize.h > 0
-      ? localVideoSize.w > localVideoSize.h * 1.4
-      : false);
 
   useEffect(() => {
     if (call.status !== 'ACTIVE' && connectionState !== 'connected') {
@@ -293,9 +270,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     title={effectiveSwapped ? 'Klik untuk menukar tampilan video' : undefined}
                     className={
                       effectiveSwapped
-                        ? `absolute bottom-24 right-3.5 z-20 ${
-                            remoteIsWide ? 'w-32 aspect-video' : 'w-24 aspect-[3/4]'
-                          } rounded-2xl overflow-hidden border border-white/25 bg-slate-950 shadow-xl cursor-pointer hover:border-emerald-400 transition-colors flex items-center justify-center`
+                        ? 'absolute bottom-24 right-3.5 z-20 w-24 aspect-[3/4] rounded-2xl overflow-hidden border border-white/25 bg-slate-950 shadow-xl cursor-pointer hover:border-emerald-400 transition-colors flex items-center justify-center'
                         : hasRemoteVideo
                         ? 'w-full h-full flex items-center justify-center'
                         : 'hidden'
@@ -306,25 +281,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                       autoPlay
                       muted
                       playsInline
-                      onLoadedMetadata={(e) => {
-                        const v = e.currentTarget;
-                        if (v.videoWidth > 0 && v.videoHeight > 0) {
-                          setRemoteVideoSize({ w: v.videoWidth, h: v.videoHeight });
-                        }
-                      }}
-                      onResize={(e) => {
-                        const v = e.currentTarget;
-                        if (v.videoWidth > 0 && v.videoHeight > 0) {
-                          setRemoteVideoSize({ w: v.videoWidth, h: v.videoHeight });
-                        }
-                      }}
-                      className={
-                        effectiveSwapped
-                          ? `w-full h-full object-cover ${hasRemoteVideo ? 'block' : 'hidden'}`
-                          : `w-full h-full ${
-                              remoteIsWide ? 'object-contain' : 'object-cover'
-                            } bg-[#0b141a] ${hasRemoteVideo ? 'block' : 'hidden'}`
-                      }
+                      className={`w-full h-full object-cover bg-[#0b141a] ${hasRemoteVideo ? 'block' : 'hidden'}`}
                     />
                     {effectiveSwapped && !hasRemoteVideo && (
                       <div className="flex flex-col items-center justify-center text-white text-xs font-semibold">
@@ -392,7 +349,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     effectiveSwapped
                       ? 'w-full h-full flex items-center justify-center relative'
                       : `absolute bottom-24 right-3.5 z-20 ${
-                          localIsWideDesktop ? 'w-36 aspect-video' : 'w-24 aspect-[3/4]'
+                          isScreenSharing ? 'w-36 aspect-video' : 'w-24 aspect-[3/4]'
                         } rounded-2xl overflow-hidden border border-white/25 bg-slate-950 shadow-xl cursor-pointer hover:border-emerald-400 transition-colors`
                   }
                 >
@@ -401,22 +358,10 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                     autoPlay
                     muted
                     playsInline
-                    onLoadedMetadata={(e) => {
-                      const v = e.currentTarget;
-                      if (v.videoWidth > 0 && v.videoHeight > 0) {
-                        setLocalVideoSize({ w: v.videoWidth, h: v.videoHeight });
-                      }
-                    }}
-                    onResize={(e) => {
-                      const v = e.currentTarget;
-                      if (v.videoWidth > 0 && v.videoHeight > 0) {
-                        setLocalVideoSize({ w: v.videoWidth, h: v.videoHeight });
-                      }
-                    }}
                     className={
                       effectiveSwapped
                         ? `w-full h-full ${
-                            isScreenSharing || localIsWideDesktop ? 'object-contain' : 'object-cover'
+                            isScreenSharing ? 'object-contain' : 'object-cover'
                           } bg-[#0b141a] ${mirrorLocal ? '-scale-x-100' : ''}`
                         : `w-full h-full object-cover ${mirrorLocal ? '-scale-x-100' : ''}`
                     }
@@ -623,7 +568,7 @@ export const ActiveCallDock: React.FC<ActiveCallDockProps> = ({
                   autoPlay
                   muted
                   playsInline
-                  className={`w-full h-full ${remoteIsWide ? 'object-contain' : 'object-cover'}`}
+                  className="w-full h-full object-cover"
                 />
               ) : (
                 <video

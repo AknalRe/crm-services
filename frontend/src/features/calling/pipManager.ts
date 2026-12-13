@@ -31,13 +31,25 @@ interface FloatingWindowState {
   videoEls: Map<string, HTMLVideoElement>;
 }
 
-const PORTRAIT_PIP_W = 280;
-const PORTRAIT_PIP_H = 496;
+const PORTRAIT_PIP_W = 300;
+const PORTRAIT_PIP_H = 534;
 
 function hasLiveVideoTrack(stream: MediaStream | null | undefined): boolean {
   return Boolean(
     stream && stream.getVideoTracks().some((t) => t.readyState === 'live' && t.enabled && !t.muted)
   );
+}
+
+function isDisplayShareStream(stream: MediaStream | null | undefined): boolean {
+  if (!stream) return false;
+  return stream.getVideoTracks().some((t) => {
+    try {
+      const settings = t.getSettings?.() as (MediaTrackSettings & { displaySurface?: string }) | undefined;
+      return Boolean(settings?.displaySurface);
+    } catch {
+      return false;
+    }
+  });
 }
 
 function drawPortraitCoverOrContain(
@@ -171,9 +183,6 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
         const pad = count > 1 ? 2 : 0;
         if (tile.stream && hasLiveVideoTrack(tile.stream)) {
           const vel = getPoolVideoEl(tile.key, tile.stream);
-          const vw = vel.videoWidth || 3;
-          const vh = vel.videoHeight || 4;
-          const isLandscapeSrc = vw > vh * 1.3;
           drawPortraitCoverOrContain(
             ctx,
             vel,
@@ -181,7 +190,7 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
             y + pad,
             cellW - pad * 2,
             cellH - pad * 2,
-            isLandscapeSrc ? 'contain' : 'cover'
+            isDisplayShareStream(tile.stream) ? 'contain' : 'cover'
           );
         } else {
           ctx.fillStyle = '#111b21';
@@ -211,8 +220,8 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
       // Local portrait PiP corner (WhatsApp floating self-view)
       if (cur.localStream && (cur.isVideoOn || cur.isScreenSharing) && hasLiveVideoTrack(cur.localStream)) {
         const lVel = getPoolVideoEl('local', cur.localStream);
-        const pipW = 68;
-        const pipH = 92;
+        const pipW = cur.isScreenSharing ? 108 : 74;
+        const pipH = cur.isScreenSharing ? 62 : 98;
         const px = w - pipW - 12;
         const py = h - pipH - 44;
         ctx.save();
@@ -221,7 +230,15 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
         ctx.fillStyle = '#020617';
         ctx.fill();
         ctx.clip();
-        drawPortraitCoverOrContain(ctx, lVel, px, py, pipW, pipH, 'cover');
+        drawPortraitCoverOrContain(
+          ctx,
+          lVel,
+          px,
+          py,
+          pipW,
+          pipH,
+          cur.isScreenSharing ? 'contain' : 'cover'
+        );
         ctx.restore();
         ctx.strokeStyle = 'rgba(255,255,255,0.4)';
         ctx.lineWidth = 1.5;
@@ -387,8 +404,7 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
           vel.srcObject = tile.stream;
           void vel.play().catch(() => {});
         }
-        const isWide = vel.videoWidth > vel.videoHeight * 1.3;
-        vel.style.objectFit = isWide ? 'contain' : 'cover';
+        vel.style.objectFit = isDisplayShareStream(tile.stream) ? 'contain' : 'cover';
         vel.style.display = 'block';
         avatar.style.display = 'none';
       } else {
@@ -417,7 +433,7 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
         localBox = doc.createElement('div');
         localBox.id = 'local-pip-box';
         localBox.style.cssText =
-          'position:absolute;bottom:72px;right:12px;width:68px;aspect-ratio:3/4;border-radius:12px;overflow:hidden;border:1.5px solid rgba(255,255,255,0.4);background:#020617;box-shadow:0 8px 24px rgba(0,0,0,0.55);z-index:15;';
+          'position:absolute;bottom:76px;right:12px;width:74px;aspect-ratio:3/4;border-radius:12px;overflow:hidden;border:1.5px solid rgba(255,255,255,0.4);background:#020617;box-shadow:0 8px 24px rgba(0,0,0,0.55);z-index:15;';
         const lv = doc.createElement('video');
         lv.autoplay = true;
         lv.muted = true;
@@ -433,12 +449,14 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
         void lv.play().catch(() => {});
       }
       if (cur.isScreenSharing) {
-        localBox.style.width = '104px';
+        localBox.style.width = '108px';
         localBox.style.aspectRatio = '16/9';
+        lv.style.objectFit = 'contain';
         lv.style.transform = 'none';
       } else {
-        localBox.style.width = '68px';
+        localBox.style.width = '74px';
         localBox.style.aspectRatio = '3/4';
+        lv.style.objectFit = 'cover';
         lv.style.transform = 'scaleX(-1)';
       }
       localBox.style.display = 'block';
@@ -451,9 +469,23 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
     (win: Window, isDocPip: boolean) => {
       const doc = win.document;
       doc.title = `${latestOptsRef.current.title || 'Panggilan'} - CRM`;
+      doc.documentElement.style.cssText =
+        'margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#0b141a;';
       doc.body.innerHTML = '';
       doc.body.style.cssText =
-        'margin:0;padding:0;background:#0b141a;color:#fff;font-family:system-ui,-apple-system,sans-serif;height:100vh;width:100vw;position:relative;overflow:hidden;user-select:none;';
+        'margin:0;padding:0;background:#0b141a;color:#fff;font-family:system-ui,-apple-system,sans-serif;height:100%;width:100%;position:relative;overflow:hidden;user-select:none;';
+
+      if (!isDocPip) {
+        try {
+          const chromeW = Math.max(0, win.outerWidth - win.innerWidth);
+          const chromeH = Math.max(0, win.outerHeight - win.innerHeight);
+          if (chromeW > 0 || chromeH > 0) {
+            win.resizeTo(PORTRAIT_PIP_W + chromeW, PORTRAIT_PIP_H + chromeH);
+          }
+        } catch {
+          // Ignore if browser blocks resizeTo
+        }
+      }
 
       const stageEl = doc.createElement('div');
       stageEl.style.cssText = 'position:absolute;inset:0;overflow:hidden;';
@@ -560,10 +592,19 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
     const docPip = (window as any).documentPictureInPicture;
     if (docPip && typeof docPip.requestWindow === 'function') {
       try {
-        const pipWin = (await docPip.requestWindow({
-          width: PORTRAIT_PIP_W,
-          height: PORTRAIT_PIP_H,
-        })) as Window;
+        let pipWin: Window;
+        try {
+          pipWin = (await docPip.requestWindow({
+            width: PORTRAIT_PIP_W,
+            height: PORTRAIT_PIP_H,
+            preferInitialWindowPlacement: true,
+          })) as Window;
+        } catch {
+          pipWin = (await docPip.requestWindow({
+            width: PORTRAIT_PIP_W,
+            height: PORTRAIT_PIP_H,
+          })) as Window;
+        }
         mountPortraitWindowUi(pipWin, true);
         return true;
       } catch {
@@ -577,9 +618,11 @@ export function useCallBackgroundSupport(opts: CallPipOptions) {
       const isDirectPortraitVideo =
         cur.hasRemoteVideo &&
         !cur.isGroup &&
+        !cur.isVideoOn &&
+        !cur.isScreenSharing &&
         vid &&
         vid.readyState >= 1 &&
-        vid.videoHeight >= vid.videoWidth;
+        vid.videoHeight > vid.videoWidth * 1.25;
 
       if (isDirectPortraitVideo && vid) {
         if (typeof (vid as any).requestPictureInPicture === 'function') {

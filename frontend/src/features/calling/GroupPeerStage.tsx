@@ -96,11 +96,11 @@ export const PeerVideoTile: React.FC<PeerTileProps> = ({
         className={
           hasLiveVideo
             ? `w-full h-full ${
-                peer.screenSharing || isWide
+                peer.screenSharing
                   ? 'object-contain'
                   : portraitMode
                   ? 'object-cover'
-                  : isSpotlight
+                  : isWide || isSpotlight
                   ? 'object-contain'
                   : 'object-cover sm:object-contain'
               }`

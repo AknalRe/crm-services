@@ -110,6 +110,18 @@ function drawContainOrCover(
   ctx.drawImage(video, rx, ry, rw, rh);
 }
 
+function isDisplayShareStream(stream: MediaStream | null | undefined): boolean {
+  if (!stream) return false;
+  return stream.getVideoTracks().some((t) => {
+    try {
+      const settings = t.getSettings?.() as (MediaTrackSettings & { displaySurface?: string }) | undefined;
+      return Boolean(settings?.displaySurface);
+    } catch {
+      return false;
+    }
+  });
+}
+
 /**
  * Mixes local and remote audio (+ optional multi-peer / PiP video canvas) on the CRM agent side
  * into a downloadable & archivable WebM recording.
@@ -547,7 +559,15 @@ export class CallSessionRecorder {
 
         if (tile.stream && hasLiveVideo(tile.stream)) {
           const vel = this.getOrCreateVideoEl(tile.key, tile.stream);
-          drawContainOrCover(ctx, vel, x + pad, y + pad, cellW - pad * 2, cellH - pad * 2, 'contain');
+          drawContainOrCover(
+            ctx,
+            vel,
+            x + pad,
+            y + pad,
+            cellW - pad * 2,
+            cellH - pad * 2,
+            isDisplayShareStream(tile.stream) ? 'contain' : 'cover'
+          );
         } else {
           this.drawAvatarPlaceholder(ctx, tile.name, x + pad, y + pad, cellW - pad * 2, cellH - pad * 2);
         }
@@ -557,15 +577,18 @@ export class CallSessionRecorder {
       return;
     }
 
-    // 1-to-1 layout: full remote stage + bottom-right local PiP
-    const canvasIsPortrait = H > W;
+    // 1-to-1 layout: full-bleed portrait remote stage + bottom-right portrait local PiP
     if (this.remoteStream && hasLiveVideo(this.remoteStream)) {
       const rVel = this.getOrCreateVideoEl('remote', this.remoteStream);
-      const rvw = rVel.videoWidth || 0;
-      const rvh = rVel.videoHeight || 0;
-      const remoteSameOrientation =
-        rvw > 0 && rvh > 0 ? (canvasIsPortrait ? rvh >= rvw : rvw >= rvh * 1.1) : canvasIsPortrait;
-      drawContainOrCover(ctx, rVel, 0, 0, W, H, remoteSameOrientation ? 'cover' : 'contain');
+      drawContainOrCover(
+        ctx,
+        rVel,
+        0,
+        0,
+        W,
+        H,
+        isDisplayShareStream(this.remoteStream) ? 'contain' : 'cover'
+      );
     } else {
       this.drawAvatarPlaceholder(ctx, this.remoteName, 0, 0, W, H);
     }
@@ -573,18 +596,10 @@ export class CallSessionRecorder {
 
     if (this.localStream && hasLiveVideo(this.localStream)) {
       const lVel = this.getOrCreateVideoEl('local', this.localStream);
-      const vw = lVel.videoWidth || (canvasIsPortrait ? 3 : 4);
-      const vh = lVel.videoHeight || (canvasIsPortrait ? 4 : 3);
-      const isLocalPortrait = vh > vw;
-      const targetMaxW = canvasIsPortrait ? Math.round(W * 0.27) : Math.round(W * 0.22);
-      const targetMaxH = Math.round(H * 0.28);
-      let pipW = isLocalPortrait ? Math.round(targetMaxW * 0.85) : targetMaxW;
-      let pipH = Math.round(pipW * (vh / vw));
-      if (pipH > targetMaxH) {
-        pipH = targetMaxH;
-        pipW = Math.round(pipH * (vw / vh));
-      }
-      const margin = canvasIsPortrait ? 16 : 20;
+      const localIsScreen = isDisplayShareStream(this.localStream);
+      const pipW = localIsScreen ? Math.round(W * 0.34) : Math.round(W * 0.25);
+      const pipH = localIsScreen ? Math.round(pipW * (9 / 16)) : Math.round(pipW * (4 / 3));
+      const margin = 20;
       const px = W - pipW - margin;
       const py = H - pipH - margin;
 
@@ -596,7 +611,7 @@ export class CallSessionRecorder {
       ctx.roundRect(px, py, pipW, pipH, 12);
       ctx.fill();
       ctx.clip();
-      drawContainOrCover(ctx, lVel, px, py, pipW, pipH, 'cover');
+      drawContainOrCover(ctx, lVel, px, py, pipW, pipH, localIsScreen ? 'contain' : 'cover');
       ctx.restore();
 
       ctx.save();
