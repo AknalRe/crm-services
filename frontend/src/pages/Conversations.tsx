@@ -5890,7 +5890,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                     onClick={() => closeSelectedConversation()}
                     aria-label="Kembali ke Daftar Obrolan"
                     title="Kembali ke Daftar Obrolan"
-                    className="md:hidden h-9 w-9 -ml-1 rounded-md text-gray-600 hover:bg-gray-100 inline-flex items-center justify-center shrink-0 cursor-pointer"
+                    className="md:hidden h-8 w-8 -ml-1 rounded-md text-gray-600 hover:bg-gray-100 inline-flex items-center justify-center shrink-0 cursor-pointer"
                   >
                     <ArrowLeft className="w-4 h-4" />
                   </button>
@@ -6035,6 +6035,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                     conversation={selectedConversation}
                     canCall={canReplyConversation || canManageConversation}
                     compact={showContactPanel}
+                    size="sm"
                   />
 
                   {selectedConversation.isGroup && (
@@ -6171,6 +6172,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                     conversation={selectedConversation}
                     canCall={canReplyConversation || canManageConversation}
                     compact
+                    size="md"
                   />
 
                   <button
