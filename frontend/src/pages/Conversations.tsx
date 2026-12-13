@@ -976,6 +976,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
   const [resolvingStatus, setResolvingStatus] = useState(false);
 
   const [sessions, setSessions] = useState<WahaSessionItem[]>([]);
+  const [refreshingWahaSessions, setRefreshingWahaSessions] = useState(false);
   const [defaultWahaSession, setDefaultWahaSession] = useState<string>('');
   const [selectedSession, setSelectedSession] = useState<string>('');
   const [wahaPrivacy, setWahaPrivacy] = useState<WahaPrivacyConfig | null>(null);
@@ -1787,22 +1788,30 @@ export const Conversations: React.FC<ConversationsProps> = ({
     };
   }, [fetchConversations, isLiveChatUnlocked]);
 
+  const refreshWahaSessions = useCallback(async () => {
+    if (!isLiveChatUnlocked) return;
+    setRefreshingWahaSessions(true);
+    try {
+      const res = await api.getWahaSessions();
+      const list = res.sessions || [];
+      setSessions(list);
+      const preferred =
+        (res.activeSession && list.some((s) => s.name === res.activeSession) ? res.activeSession : '') ||
+        list.find((s) => s.status === 'WORKING')?.name ||
+        list[0]?.name ||
+        res.activeSession ||
+        '';
+      setDefaultWahaSession(preferred);
+    } catch {
+      // ignore transient session fetch failures
+    } finally {
+      setRefreshingWahaSessions(false);
+    }
+  }, [isLiveChatUnlocked]);
+
   useEffect(() => {
     if (!isLiveChatUnlocked) return;
-    api
-      .getWahaSessions()
-      .then((res) => {
-        const list = res.sessions || [];
-        setSessions(list);
-        const preferred =
-          (res.activeSession && list.some((s) => s.name === res.activeSession) ? res.activeSession : '') ||
-          list.find((s) => s.status === 'WORKING')?.name ||
-          list[0]?.name ||
-          res.activeSession ||
-          '';
-        setDefaultWahaSession(preferred);
-      })
-      .catch(() => {});
+    void refreshWahaSessions();
     api
       .getCrmSettings()
       .then((res) => {
@@ -1831,11 +1840,32 @@ export const Conversations: React.FC<ConversationsProps> = ({
     const unsubCsat = subscribeLiveEvent('csat:low', (data: any) => {
       toast.error(`Peringatan: Rating CSAT rendah (${data?.rating || '?'}/5)`);
     });
+    const unsubWahaStatus = subscribeLiveEvent('waha:status', () => {
+      void refreshWahaSessions();
+    });
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshWahaSessions();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       unsubSla();
       unsubCsat();
+      unsubWahaStatus();
+      document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [isLiveChatUnlocked, fetchConversations, toast]);
+  }, [isLiveChatUnlocked, fetchConversations, refreshWahaSessions, toast]);
+
+  const hasStartingWahaSession = sessions.some((s) => s.status === 'STARTING');
+  useEffect(() => {
+    if (!isLiveChatUnlocked || !hasStartingWahaSession) return;
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void refreshWahaSessions();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [isLiveChatUnlocked, hasStartingWahaSession, refreshWahaSessions]);
 
   useEffect(() => {
     if (!selectedConversation) return;
@@ -1844,6 +1874,9 @@ export const Conversations: React.FC<ConversationsProps> = ({
       const exactMatch = convSession ? sessions.find((s) => s.name === convSession) : undefined;
       if (exactMatch) {
         setSelectedSession(exactMatch.name);
+        if ((selectedConversation.channel || 'WHATSAPP') === 'WHATSAPP' && exactMatch.status !== 'WORKING') {
+          void refreshWahaSessions();
+        }
       } else {
         const workingMatch =
           sessions.find((s) => s.name === defaultWahaSession && s.status === 'WORKING')?.name ||
@@ -8788,12 +8821,23 @@ export const Conversations: React.FC<ConversationsProps> = ({
                 const activeItem = sessions.find((s) => s.name === selectedSession);
                 if (!activeItem || activeItem.status === 'WORKING') return null;
                 return (
-                  <div className="px-2.5 py-1.5 rounded-md bg-amber-50 border border-amber-200 text-[11px] text-amber-800 flex items-center gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600" />
-                    <span>
-                      Sesi <strong className="font-mono">{activeItem.name}</strong> berstatus{' '}
-                      <strong className="font-mono">{activeItem.status}</strong>. Pilih sesi yang aktif di header atau hidupkan sesi di Pengaturan WAHA sebelum mengirim balasan.
-                    </span>
+                  <div className="px-2.5 py-1.5 rounded-md bg-amber-50 border border-amber-200 text-[11px] text-amber-800 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                      <span>
+                        Sesi <strong className="font-mono">{activeItem.name}</strong> berstatus{' '}
+                        <strong className="font-mono">{activeItem.status}</strong>. Pilih sesi yang aktif atau hidupkan sesi di Pengaturan WAHA sebelum mengirim balasan.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={refreshingWahaSessions}
+                      onClick={() => void refreshWahaSessions()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 text-[11px] font-medium shrink-0 cursor-pointer disabled:opacity-60"
+                    >
+                      <RotateCcw className={`w-3 h-3 ${refreshingWahaSessions ? 'animate-spin' : ''}`} />
+                      <span>Muat Ulang</span>
+                    </button>
                   </div>
                 );
               })()}
