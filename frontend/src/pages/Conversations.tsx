@@ -1316,6 +1316,51 @@ export const Conversations: React.FC<ConversationsProps> = ({
   const chatSearchInputRef = useRef<HTMLInputElement>(null);
   const chatSearchSeqRef = useRef(0);
   const jumpingMsgIdRef = useRef<string | null>(null);
+  const mobileConvHistoryPushedRef = useRef(false);
+  const edgeSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const closeSelectedConversation = useCallback((fromPopstate = false) => {
+    setSelectedConversation(null);
+    setShowMobileChatActions(false);
+    setShowChatSearch(false);
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setShowContactPanel(false);
+    }
+    if (!fromPopstate && mobileConvHistoryPushedRef.current && typeof window !== 'undefined') {
+      mobileConvHistoryPushedRef.current = false;
+      window.history.back();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!selectedConversation?.id) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.innerWidth < 768 &&
+      !mobileConvHistoryPushedRef.current
+    ) {
+      window.history.pushState({ crmConversationId: selectedConversation.id }, '');
+      mobileConvHistoryPushedRef.current = true;
+    }
+  }, [selectedConversation?.id]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (!activeConvIdRef.current) {
+        mobileConvHistoryPushedRef.current = false;
+        return;
+      }
+      if (
+        mobileConvHistoryPushedRef.current ||
+        (typeof window !== 'undefined' && window.innerWidth < 768)
+      ) {
+        mobileConvHistoryPushedRef.current = false;
+        closeSelectedConversation(true);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [closeSelectedConversation]);
   const [showMentionPicker, setShowMentionPicker] = useState(false);
   const [mentionFilter, setMentionFilter] = useState('');
   const [mentionAnchorIndex, setMentionAnchorIndex] = useState<number | null>(null);
@@ -5805,7 +5850,30 @@ export const Conversations: React.FC<ConversationsProps> = ({
 
       {/* Middle Chat Feed */}
       {selectedConversation ? (
-        <div className="flex flex-1 flex-col bg-gray-50 min-w-0 min-h-0">
+        <div
+          className="flex flex-1 flex-col bg-gray-50 min-w-0 min-h-0"
+          onTouchStart={(e) => {
+            if (typeof window === 'undefined' || window.innerWidth >= 768) return;
+            if (e.touches.length !== 1) return;
+            const touch = e.touches[0];
+            if (touch.clientX <= 36) {
+              edgeSwipeStartRef.current = { x: touch.clientX, y: touch.clientY };
+            } else {
+              edgeSwipeStartRef.current = null;
+            }
+          }}
+          onTouchEnd={(e) => {
+            const start = edgeSwipeStartRef.current;
+            edgeSwipeStartRef.current = null;
+            if (!start || e.changedTouches.length === 0) return;
+            const touch = e.changedTouches[0];
+            const dx = touch.clientX - start.x;
+            const dy = Math.abs(touch.clientY - start.y);
+            if (dx >= 70 && dy < 50) {
+              closeSelectedConversation();
+            }
+          }}
+        >
           {(() => {
             const isExcludedConv = Boolean(
               selectedConversation.excludeFromMetrics || selectedConversation.isGroup
@@ -5819,13 +5887,10 @@ export const Conversations: React.FC<ConversationsProps> = ({
                 <div className="flex items-center gap-2 min-w-0 flex-1">
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedConversation(null);
-                      setShowMobileChatActions(false);
-                    }}
+                    onClick={() => closeSelectedConversation()}
                     aria-label="Kembali ke Daftar Obrolan"
                     title="Kembali ke Daftar Obrolan"
-                    className="md:hidden h-9 w-9 -ml-1 rounded-md text-gray-600 hover:bg-gray-100 inline-flex items-center justify-center shrink-0"
+                    className="md:hidden h-9 w-9 -ml-1 rounded-md text-gray-600 hover:bg-gray-100 inline-flex items-center justify-center shrink-0 cursor-pointer"
                   >
                     <ArrowLeft className="w-4 h-4" />
                   </button>
@@ -5872,91 +5937,12 @@ export const Conversations: React.FC<ConversationsProps> = ({
                             <VerifiedMetaBadge contact={selectedConversation.contact} />
                           )}
                         </button>
-                        {(() => {
-                          const headerSessionOrAccount =
-                            ch === 'WHATSAPP'
-                              ? selectedConversation.wahaSession
-                              : selectedConversation.channelAccountName ||
-                                channelAccounts.find((a) => a.id === selectedConversation.channelAccountId)?.name ||
-                                selectedConversation.wahaSession;
-                          return (
-                            <span
-                              title={
-                                headerSessionOrAccount
-                                  ? `${channelMeta.label} • ${headerSessionOrAccount}`
-                                  : channelMeta.label
-                              }
-                              className={`hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium border shrink-0 max-w-[180px] ${
-                                ch === 'WHATSAPP' && selectedConversation.wahaSession
-                                  ? getWahaSessionBadgeClass(selectedConversation.wahaSession, sessions, channelMeta.cls)
-                                  : channelMeta.cls
-                              }`}
-                            >
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                  ch === 'WHATSAPP' && selectedConversation.wahaSession
-                                    ? getWahaSessionDotClass(selectedConversation.wahaSession, sessions, channelMeta.dot)
-                                    : channelMeta.dot
-                                }`}
-                              />
-                              <span className="truncate">
-                                {channelMeta.short}
-                                {headerSessionOrAccount ? ` • ${headerSessionOrAccount}` : ''}
-                              </span>
-                            </span>
-                          );
-                        })()}
-                        {selectedConversation.excludeFromMetrics ? (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-medium bg-slate-50 text-slate-600 border border-slate-200 shrink-0">
-                            <EyeOff className="w-2.5 h-2.5 text-slate-400" />
-                            <span className="hidden sm:inline">Non-Penilaian</span>
-                          </span>
-                        ) : !selectedConversation.isGroup ? (
-                          <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-medium bg-white text-slate-700 border border-slate-200 shrink-0">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                            Dinilai
-                          </span>
-                        ) : null}
-                        {convAiStatus && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenProfileSections((prev) => ({ ...prev, aiStatus: !prev.aiStatus }));
-                              toggleContactPanel(true);
-                            }}
-                            title={`Status Agent AI: ${convAiStatus.statusLabel} (${convAiStatus.aiName}). Klik untuk kelola di panel samping.`}
-                            className={`hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-medium border shrink-0 transition-colors cursor-pointer ${
-                              convAiStatus.status === 'ACTIVE'
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                                : convAiStatus.status === 'ESCALATED'
-                                ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                            }`}
-                          >
-                            <Bot className="w-2.5 h-2.5 shrink-0" />
-                            <span>{convAiStatus.statusLabel}</span>
-                          </button>
-                        )}
-                        {/* Active Labels in Chat Header */}
-                        {activeLabels.map((lbl, idx) => {
-                          if (idx >= 3) return null;
-                          const style = getLabelStyle(lbl);
-                          return (
-                            <span
-                              key={lbl}
-                              className={`hidden md:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium border shrink-0 shadow-sm ${style.badge}`}
-                            >
-                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${style.dot}`} />
-                              #{lbl}
-                            </span>
-                          );
-                        })}
-                        {activeLabels.length > 3 && (
+                        {selectedConversation.excludeFromMetrics && (
                           <span
-                            title={activeLabels.slice(3).map((l) => `#${l}`).join(', ')}
-                            className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-semibold bg-gray-100 text-gray-700 border border-gray-200 shrink-0"
+                            title="Obrolan Non-Penilaian"
+                            className="inline-flex items-center justify-center w-4 h-4 rounded bg-slate-100 text-slate-500 border border-slate-200 shrink-0"
                           >
-                            +{activeLabels.length - 3}
+                            <EyeOff className="w-2.5 h-2.5" />
                           </span>
                         )}
                         {(ch === 'INSTAGRAM' || ch === 'FACEBOOK') && (() => {
@@ -5966,30 +5952,14 @@ export const Conversations: React.FC<ConversationsProps> = ({
                             selectedConversation.firstInboundAt;
                           if (!latestInbound) return null;
                           const remainingMs = new Date(latestInbound).getTime() + 24 * 3600_000 - Date.now();
-                          if (remainingMs <= 0) {
-                            return (
-                              <span
-                                title="Jendela balas 24 jam Meta telah berakhir."
-                                className="hidden lg:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 shrink-0 whitespace-nowrap"
-                              >
-                                <Clock className="w-2.5 h-2.5" />
-                                Jendela 24j Berakhir
-                              </span>
-                            );
-                          }
-                          const hrs = Math.floor(remainingMs / 3600_000);
-                          const mins = Math.floor((remainingMs % 3600_000) / 60_000);
+                          if (remainingMs > 0) return null;
                           return (
                             <span
-                              title="Sisa waktu jendela balas 24 jam Meta"
-                              className={`hidden lg:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold border shrink-0 whitespace-nowrap ${
-                                hrs < 4
-                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                  : 'bg-sky-50 text-sky-700 border-sky-200'
-                              }`}
+                              title="Jendela balas 24 jam Meta telah berakhir."
+                              className="hidden xl:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 shrink-0 whitespace-nowrap"
                             >
                               <Clock className="w-2.5 h-2.5" />
-                              {hrs}j {mins}m
+                              Jendela 24j Berakhir
                             </span>
                           );
                         })()}
@@ -6064,6 +6034,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                   <ConversationCallActions
                     conversation={selectedConversation}
                     canCall={canReplyConversation || canManageConversation}
+                    compact={showContactPanel}
                   />
 
                   {selectedConversation.isGroup && (
@@ -6074,7 +6045,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                         void fetchParticipants(selectedConversation.id, true);
                       }}
                       title="Lihat daftar partisipan grup"
-                      className="h-7 px-2 rounded-md border border-gray-200 bg-white hover:bg-gray-50 text-slate-700 text-[11px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors"
+                      className="h-7 px-2 rounded-md border border-gray-200 bg-white hover:bg-gray-50 text-slate-700 text-[11px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors cursor-pointer"
                     >
                       <Users className="w-3 h-3 text-slate-500" />
                       <span>
@@ -6096,7 +6067,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                           ? 'Tugaskan ke Agent'
                           : 'Role Anda tidak memiliki izin menugaskan CS'
                       }
-                      className="h-7 px-2 bg-white border border-gray-200 rounded-md text-[11px] text-gray-700 focus:outline-none focus:border-indigo-500 max-w-[140px] disabled:opacity-60 disabled:cursor-not-allowed"
+                      className="h-7 px-2 bg-white border border-gray-200 rounded-md text-[11px] text-gray-700 focus:outline-none focus:border-indigo-500 max-w-[125px] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <option value="">Belum Ditugaskan</option>
                       {assignableAgents.map((ag) => {
@@ -6123,7 +6094,7 @@ export const Conversations: React.FC<ConversationsProps> = ({
                           ? 'Status Percakapan'
                           : 'Role Anda tidak memiliki izin mengubah status percakapan'
                       }
-                      className={`h-7 px-2 rounded-md text-[11px] font-medium border focus:outline-none focus:ring-2 focus:ring-indigo-500 shrink-0 disabled:opacity-70 disabled:cursor-not-allowed ${
+                      className={`h-7 px-2 rounded-md text-[11px] font-medium border focus:outline-none focus:ring-2 focus:ring-indigo-500 shrink-0 disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer ${
                         selectedConversation.status === 'RESOLVED'
                           ? 'bg-white text-emerald-700 border-emerald-300'
                           : selectedConversation.status === 'PENDING'
@@ -6150,35 +6121,13 @@ export const Conversations: React.FC<ConversationsProps> = ({
                     }}
                     title="Cari pesan di obrolan ini"
                     aria-label="Cari pesan di obrolan ini"
-                    className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors cursor-pointer ${
+                    className={`h-7 w-7 rounded-md border inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                       showChatSearch
                         ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
-                        : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-700'
+                        : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-600'
                     }`}
                   >
                     <Search className="w-3.5 h-3.5" />
-                    <span className="hidden xl:inline">Cari</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (showContactPanel && rightPanelTab === 'media') {
-                        toggleContactPanel(false);
-                      } else {
-                        setRightPanelTab('media');
-                        toggleContactPanel(true);
-                      }
-                    }}
-                    title="Lihat Aset Media Percakapan & Sesi Channel"
-                    className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors cursor-pointer ${
-                      showContactPanel && rightPanelTab === 'media'
-                        ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
-                        : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-700'
-                    }`}
-                  >
-                    <FolderOpen className="w-3.5 h-3.5" />
-                    <span className="hidden xl:inline">Aset Media</span>
                   </button>
 
                   <button
@@ -6191,10 +6140,14 @@ export const Conversations: React.FC<ConversationsProps> = ({
                         toggleContactPanel(true);
                       }
                     }}
-                    title={showContactPanel && rightPanelTab === 'profile' ? 'Tutup Detail Kontak' : 'Buka Detail Kontak'}
-                    className="h-7 w-7 rounded-md border border-gray-200 bg-white hover:bg-gray-50 text-gray-600 inline-flex items-center justify-center shrink-0"
+                    title={showContactPanel ? 'Tutup Detail Kontak & Aset' : 'Buka Detail Kontak & Aset'}
+                    className={`h-7 w-7 rounded-md border inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                      showContactPanel
+                        ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                        : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-600'
+                    }`}
                   >
-                    {showContactPanel && rightPanelTab === 'profile' ? (
+                    {showContactPanel ? (
                       <PanelRightClose className="w-3.5 h-3.5" />
                     ) : (
                       <PanelRightOpen className="w-3.5 h-3.5" />
@@ -6203,13 +6156,10 @@ export const Conversations: React.FC<ConversationsProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedConversation(null);
-                      setShowMobileChatActions(false);
-                    }}
+                    onClick={() => closeSelectedConversation()}
                     title="Tutup Obrolan (Esc)"
                     aria-label="Tutup Obrolan"
-                    className="h-7 w-7 rounded-md border border-gray-200 bg-white hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 text-gray-600 inline-flex items-center justify-center shrink-0 transition-colors"
+                    className="h-7 w-7 rounded-md border border-gray-200 bg-white hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 text-gray-600 inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -6222,193 +6172,6 @@ export const Conversations: React.FC<ConversationsProps> = ({
                     canCall={canReplyConversation || canManageConversation}
                     compact
                   />
-
-                  {selectedConversation.isGroup && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowParticipantsModal(true);
-                        void fetchParticipants(selectedConversation.id, true);
-                      }}
-                      title="Partisipan Grup"
-                      className="h-8 px-2 rounded-md border border-teal-200 bg-teal-50 text-teal-800 text-[11px] font-semibold inline-flex items-center gap-1"
-                    >
-                      <Users className="w-3.5 h-3.5" />
-                      {participantsData && participantsData.participants.length > 0 && (
-                        <span className="tabular-nums">{participantsData.participants.length}</span>
-                      )}
-                    </button>
-                  )}
-
-                  {!isExcludedConv && (
-                    <div className="relative">
-                      <button
-                        type="button"
-                        onClick={() => setShowMobileChatActions((v) => !v)}
-                        title="Aksi Percakapan (Status, Agent)"
-                        className={`h-8 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
-                          selectedConversation.status === 'RESOLVED'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : selectedConversation.status === 'PENDING'
-                            ? 'bg-amber-50 text-amber-700 border-amber-200'
-                            : 'bg-blue-50 text-blue-700 border-blue-200'
-                        }`}
-                      >
-                        <span>
-                          {selectedConversation.status === 'RESOLVED'
-                            ? 'Resolved'
-                            : selectedConversation.status === 'PENDING'
-                            ? 'Pending'
-                            : 'Open'}
-                        </span>
-                        <MoreVertical className="w-3.5 h-3.5" />
-                      </button>
-
-                      {showMobileChatActions && (
-                        <>
-                          <div
-                            className="fixed inset-0 z-20"
-                            onClick={() => setShowMobileChatActions(false)}
-                          />
-                          <div className="absolute right-0 mt-1.5 w-72 max-w-[calc(100vw-1.5rem)] rounded-lg bg-white border border-gray-200 shadow-xl p-3 z-30 space-y-2.5 text-xs">
-                            <div className="flex items-center justify-between gap-2 pb-2 border-b border-gray-100">
-                              <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold border truncate max-w-[180px] ${channelMeta.cls}`}>
-                                {channelMeta.label}
-                                {(ch === 'WHATSAPP'
-                                  ? selectedConversation.wahaSession
-                                  : selectedConversation.channelAccountName ||
-                                    channelAccounts.find((a) => a.id === selectedConversation.channelAccountId)?.name)
-                                  ? ` • ${
-                                      ch === 'WHATSAPP'
-                                        ? selectedConversation.wahaSession
-                                        : selectedConversation.channelAccountName ||
-                                          channelAccounts.find((a) => a.id === selectedConversation.channelAccountId)?.name
-                                    }`
-                                  : ''}
-                              </span>
-                              {selectedConversation.contact?.nomor_whatsapp && (
-                                <a
-                                  href={`https://wa.me/${selectedConversation.contact.nomor_whatsapp}`}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="text-[11px] font-mono text-indigo-600 hover:underline inline-flex items-center gap-1"
-                                >
-                                  <Phone className="w-3 h-3" />
-                                  +{selectedConversation.contact.nomor_whatsapp}
-                                </a>
-                              )}
-                            </div>
-
-                            {(ch === 'INSTAGRAM' || ch === 'FACEBOOK') && (() => {
-                              const latestInbound =
-                                selectedConversation.lastInboundAt ||
-                                [...messages].reverse().find((m) => m.direction === 'INBOUND')?.createdAt ||
-                                selectedConversation.firstInboundAt;
-                              if (!latestInbound) return null;
-                              const remainingMs = new Date(latestInbound).getTime() + 24 * 3600_000 - Date.now();
-                              const hrs = Math.max(0, Math.floor(remainingMs / 3600_000));
-                              const mins = Math.max(0, Math.floor((remainingMs % 3600_000) / 60_000));
-                              return (
-                                <div
-                                  className={`px-2 py-1 rounded border text-[10px] font-semibold flex items-center gap-1.5 ${
-                                    remainingMs <= 0
-                                      ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                      : hrs < 4
-                                      ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                      : 'bg-sky-50 text-sky-700 border-sky-200'
-                                  }`}
-                                >
-                                  <Clock className="w-3 h-3 shrink-0" />
-                                  <span>
-                                    {remainingMs <= 0
-                                      ? 'Jendela balas 24 jam Meta berakhir'
-                                      : `Jendela Meta tersisa: ${hrs}j ${mins}m`}
-                                  </span>
-                                </div>
-                              );
-                            })()}
-
-                            {assignableAgents.length > 0 && (
-                              <div className="space-y-1">
-                                <span className="block text-[10px] font-medium text-gray-500">
-                                  Tugaskan CS
-                                </span>
-                                <select
-                                  value={selectedConversation.assignedAgentId || ''}
-                                  disabled={!canManageConversation}
-                                  onChange={(e) => {
-                                    void handleAssignAgent(e.target.value || null);
-                                    setShowMobileChatActions(false);
-                                  }}
-                                  className="w-full h-8 px-2 bg-gray-50 border border-gray-200 rounded text-[11px] text-gray-700 disabled:opacity-60"
-                                >
-                                  <option value="">Belum Ditugaskan</option>
-                                  {assignableAgents.map((ag) => (
-                                    <option key={ag.id} value={ag.id}>
-                                      {ag.name}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-                            )}
-
-                            <div className="space-y-1">
-                              <span className="block text-[10px] font-medium text-gray-500">
-                                Status Percakapan
-                              </span>
-                              <div className="grid grid-cols-3 gap-1">
-                                {(['OPEN', 'PENDING', 'RESOLVED'] as const).map((st) => (
-                                  <button
-                                    key={st}
-                                    type="button"
-                                    disabled={!canManageConversation || resolvingStatus}
-                                    onClick={() => {
-                                      setShowMobileChatActions(false);
-                                      handleSelectConversationStatus(st);
-                                    }}
-                                    className={`h-7 rounded border text-[11px] font-medium transition-colors disabled:opacity-60 ${
-                                      selectedConversation.status === st
-                                        ? 'border-indigo-600 bg-indigo-50 text-indigo-700 font-semibold'
-                                        : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
-                                    }`}
-                                  >
-                                    {st === 'OPEN' ? 'Open' : st === 'PENDING' ? 'Pending' : 'Resolved'}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-
-                            <div className="pt-1 border-t border-gray-100 space-y-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setShowMobileChatActions(false);
-                                  setRightPanelTab('media');
-                                  toggleContactPanel(true);
-                                }}
-                                className="w-full h-8 px-2.5 rounded border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-[11px] font-semibold flex items-center gap-2"
-                              >
-                                <FolderOpen className="w-3.5 h-3.5 text-indigo-600" />
-                                <span>Lihat Aset Media</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setShowMobileChatActions(false);
-                                  setRightPanelTab('profile');
-                                  toggleContactPanel(true);
-                                }}
-                                className="w-full h-8 px-2.5 rounded border border-indigo-200 bg-indigo-50 text-indigo-700 text-[11px] font-semibold flex items-center gap-2"
-                              >
-                                <Info className="w-3.5 h-3.5" />
-                                <span>Lihat Detail Kontak</span>
-                              </button>
-                            </div>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  )}
 
                   <button
                     type="button"
@@ -6432,55 +6195,200 @@ export const Conversations: React.FC<ConversationsProps> = ({
                     <Search className="w-4 h-4" />
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (showContactPanel && rightPanelTab === 'media') {
-                        toggleContactPanel(false);
-                      } else {
-                        setRightPanelTab('media');
-                        toggleContactPanel(true);
-                      }
-                    }}
-                    title="Lihat Aset Media"
-                    className={`h-8 w-8 rounded-md border inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-                      showContactPanel && rightPanelTab === 'media'
-                        ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
-                        : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-600'
-                    }`}
-                  >
-                    <FolderOpen className="w-4 h-4" />
-                  </button>
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setShowMobileChatActions((v) => !v)}
+                      title="Opsi Percakapan & Detail Kontak"
+                      aria-label="Opsi Percakapan"
+                      className="h-8 w-8 rounded-md border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 inline-flex items-center justify-center relative cursor-pointer"
+                    >
+                      <MoreVertical className="w-4 h-4" />
+                      {!isExcludedConv && (
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full absolute top-1.5 right-1.5 ${
+                            selectedConversation.status === 'RESOLVED'
+                              ? 'bg-emerald-500'
+                              : selectedConversation.status === 'PENDING'
+                              ? 'bg-amber-500'
+                              : 'bg-blue-500'
+                          }`}
+                        />
+                      )}
+                    </button>
+
+                    {showMobileChatActions && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-20"
+                          onClick={() => setShowMobileChatActions(false)}
+                        />
+                        <div className="absolute right-0 mt-1.5 w-72 max-w-[calc(100vw-1.5rem)] rounded-lg bg-white border border-gray-200 shadow-xl p-3 z-30 space-y-2.5 text-xs">
+                          <div className="flex items-center justify-between gap-2 pb-2 border-b border-gray-100">
+                            <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold border truncate max-w-[180px] ${channelMeta.cls}`}>
+                              {channelMeta.label}
+                              {(ch === 'WHATSAPP'
+                                ? selectedConversation.wahaSession
+                                : selectedConversation.channelAccountName ||
+                                  channelAccounts.find((a) => a.id === selectedConversation.channelAccountId)?.name)
+                                ? ` • ${
+                                    ch === 'WHATSAPP'
+                                      ? selectedConversation.wahaSession
+                                      : selectedConversation.channelAccountName ||
+                                        channelAccounts.find((a) => a.id === selectedConversation.channelAccountId)?.name
+                                  }`
+                                : ''}
+                            </span>
+                            {selectedConversation.contact?.nomor_whatsapp && (
+                              <a
+                                href={`https://wa.me/${selectedConversation.contact.nomor_whatsapp}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-[11px] font-mono text-indigo-600 hover:underline inline-flex items-center gap-1"
+                              >
+                                <Phone className="w-3 h-3" />
+                                +{selectedConversation.contact.nomor_whatsapp}
+                              </a>
+                            )}
+                          </div>
+
+                          {(ch === 'INSTAGRAM' || ch === 'FACEBOOK') && (() => {
+                            const latestInbound =
+                              selectedConversation.lastInboundAt ||
+                              [...messages].reverse().find((m) => m.direction === 'INBOUND')?.createdAt ||
+                              selectedConversation.firstInboundAt;
+                            if (!latestInbound) return null;
+                            const remainingMs = new Date(latestInbound).getTime() + 24 * 3600_000 - Date.now();
+                            const hrs = Math.max(0, Math.floor(remainingMs / 3600_000));
+                            const mins = Math.max(0, Math.floor((remainingMs % 3600_000) / 60_000));
+                            return (
+                              <div
+                                className={`px-2 py-1 rounded border text-[10px] font-semibold flex items-center gap-1.5 ${
+                                  remainingMs <= 0
+                                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                    : hrs < 4
+                                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                    : 'bg-sky-50 text-sky-700 border-sky-200'
+                                }`}
+                              >
+                                <Clock className="w-3 h-3 shrink-0" />
+                                <span>
+                                  {remainingMs <= 0
+                                    ? 'Jendela balas 24 jam Meta berakhir'
+                                    : `Jendela Meta tersisa: ${hrs}j ${mins}m`}
+                                </span>
+                              </div>
+                            );
+                          })()}
+
+                          {!isExcludedConv && assignableAgents.length > 0 && (
+                            <div className="space-y-1">
+                              <span className="block text-[10px] font-medium text-gray-500">
+                                Tugaskan CS
+                              </span>
+                              <select
+                                value={selectedConversation.assignedAgentId || ''}
+                                disabled={!canManageConversation}
+                                onChange={(e) => {
+                                  void handleAssignAgent(e.target.value || null);
+                                  setShowMobileChatActions(false);
+                                }}
+                                className="w-full h-8 px-2 bg-gray-50 border border-gray-200 rounded text-[11px] text-gray-700 disabled:opacity-60"
+                              >
+                                <option value="">Belum Ditugaskan</option>
+                                {assignableAgents.map((ag) => (
+                                  <option key={ag.id} value={ag.id}>
+                                    {ag.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+
+                          {!isExcludedConv && (
+                            <div className="space-y-1">
+                              <span className="block text-[10px] font-medium text-gray-500">
+                                Status Percakapan
+                              </span>
+                              <div className="grid grid-cols-3 gap-1">
+                                {(['OPEN', 'PENDING', 'RESOLVED'] as const).map((st) => (
+                                  <button
+                                    key={st}
+                                    type="button"
+                                    disabled={!canManageConversation || resolvingStatus}
+                                    onClick={() => {
+                                      setShowMobileChatActions(false);
+                                      handleSelectConversationStatus(st);
+                                    }}
+                                    className={`h-7 rounded border text-[11px] font-medium transition-colors disabled:opacity-60 cursor-pointer ${
+                                      selectedConversation.status === st
+                                        ? 'border-indigo-600 bg-indigo-50 text-indigo-700 font-semibold'
+                                        : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
+                                    }`}
+                                  >
+                                    {st === 'OPEN' ? 'Open' : st === 'PENDING' ? 'Pending' : 'Resolved'}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="pt-1 border-t border-gray-100 space-y-1">
+                            {selectedConversation.isGroup && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowMobileChatActions(false);
+                                  setShowParticipantsModal(true);
+                                  void fetchParticipants(selectedConversation.id, true);
+                                }}
+                                className="w-full h-8 px-2.5 rounded border border-teal-200 bg-teal-50 text-teal-800 text-[11px] font-semibold flex items-center gap-2 cursor-pointer"
+                              >
+                                <Users className="w-3.5 h-3.5" />
+                                <span>
+                                  Partisipan Grup
+                                  {participantsData && participantsData.participants.length > 0
+                                    ? ` (${participantsData.participants.length})`
+                                    : ''}
+                                </span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowMobileChatActions(false);
+                                setRightPanelTab('media');
+                                toggleContactPanel(true);
+                              }}
+                              className="w-full h-8 px-2.5 rounded border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-[11px] font-semibold flex items-center gap-2 cursor-pointer"
+                            >
+                              <FolderOpen className="w-3.5 h-3.5 text-indigo-600" />
+                              <span>Lihat Aset Media</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowMobileChatActions(false);
+                                setRightPanelTab('profile');
+                                toggleContactPanel(true);
+                              }}
+                              className="w-full h-8 px-2.5 rounded border border-indigo-200 bg-indigo-50 text-indigo-700 text-[11px] font-semibold flex items-center gap-2 cursor-pointer"
+                            >
+                              <Info className="w-3.5 h-3.5" />
+                              <span>Lihat Detail Kontak</span>
+                            </button>
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
 
                   <button
                     type="button"
-                    onClick={() => {
-                      if (showContactPanel && rightPanelTab === 'profile') {
-                        toggleContactPanel(false);
-                      } else {
-                        setRightPanelTab('profile');
-                        toggleContactPanel(true);
-                      }
-                    }}
-                    title={showContactPanel ? 'Tutup Detail Kontak' : 'Buka Detail Kontak'}
-                    className={`h-8 w-8 rounded-md border inline-flex items-center justify-center shrink-0 transition-colors ${
-                      showContactPanel && rightPanelTab === 'profile'
-                        ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
-                        : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-600'
-                    }`}
-                  >
-                    <Info className="w-4 h-4" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedConversation(null);
-                      setShowMobileChatActions(false);
-                    }}
+                    onClick={() => closeSelectedConversation()}
                     title="Tutup Obrolan"
                     aria-label="Tutup Obrolan"
-                    className="hidden md:inline-flex h-8 w-8 rounded-md border border-gray-200 bg-white hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 text-gray-600 items-center justify-center shrink-0 transition-colors"
+                    className="hidden md:inline-flex h-8 w-8 rounded-md border border-gray-200 bg-white hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 text-gray-600 items-center justify-center shrink-0 transition-colors cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
